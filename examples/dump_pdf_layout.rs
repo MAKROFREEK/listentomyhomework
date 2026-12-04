@@ -33,6 +33,7 @@ fn main() {
             "width": page.width,
             "height": page.height,
             "chars": chars,
+            "structure_order": page.structure_order,
         }))
         .unwrap()
     );

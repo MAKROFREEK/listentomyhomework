@@ -2,14 +2,25 @@ use std::path::{Path, PathBuf};
 
 use listentomyhomework::app_data::AppData;
 use listentomyhomework::pdf::{PDFIUM_LIBRARY_ENV, PdfEngine, PdfError, PdfiumEngine};
+use listentomyhomework::pdf_layout;
 
 fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pdf/simple.pdf")
+    fixture_named("simple.pdf")
+}
+
+fn fixture_named(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pdf")
+        .join(name)
 }
 
 fn open_fixture() -> Option<PdfiumEngine> {
+    open_pdf("simple.pdf")
+}
+
+fn open_pdf(name: &str) -> Option<PdfiumEngine> {
     let app_data = AppData::from_root(std::env::temp_dir().join("ltmh-pdf-engine-tests"));
-    match PdfiumEngine::open(&fixture(), &app_data) {
+    match PdfiumEngine::open(&fixture_named(name), &app_data) {
         Ok(engine) => Some(engine),
         Err(PdfError::LibraryNotFound { searched }) => {
             eprintln!(
@@ -95,4 +106,61 @@ fn explicit_library_path_reports_a_load_error() {
     };
 
     assert!(matches!(error, PdfError::Library { .. }));
+}
+
+#[test]
+fn tagged_pdf_uses_structure_tree_order() {
+    let Some(engine) = open_pdf("tagged-structure.pdf") else {
+        return;
+    };
+
+    let page = engine.page(0).expect("tagged page");
+    let order = page
+        .structure_order
+        .as_ref()
+        .expect("tagged page should expose structure order");
+    assert_eq!(order.len(), page.chars.len());
+
+    let lines = pdf_layout::lines(&page);
+    assert_eq!(
+        lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>(),
+        ["Second paragraph.", "First paragraph."]
+    );
+}
+
+#[test]
+fn untagged_pdf_has_no_structure_order() {
+    let Some(engine) = open_fixture() else {
+        return;
+    };
+
+    let page = engine.page(0).expect("first page");
+    assert!(page.structure_order.is_none());
+    assert_eq!(
+        pdf_layout::lines(&page)
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>(),
+        ["Hello, PDF.", "Second line."]
+    );
+}
+
+#[test]
+fn malformed_structure_tree_falls_back_to_geometry() {
+    let Some(engine) = open_pdf("malformed-structure.pdf") else {
+        return;
+    };
+
+    let page = engine.page(0).expect("malformed tagged page");
+    assert!(page.structure_order.is_none());
+    assert_eq!(
+        pdf_layout::lines(&page)
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>(),
+        ["First paragraph.", "Second paragraph."]
+    );
 }

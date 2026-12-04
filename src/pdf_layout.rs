@@ -24,7 +24,18 @@ pub struct PdfParagraph {
 /// Reconstructs lines in geometric reading order: spanning lines first when
 /// they sit above the columns, then each column top-to-bottom, left-to-right.
 pub fn lines(page: &PdfPage) -> Vec<PdfLine> {
-    let mut lines = cluster_lines(&page.chars);
+    let ranks = structure_ranks(page);
+    let uses_structure = ranks
+        .as_ref()
+        .is_some_and(|ranks| ranks.iter().any(Option::is_some));
+    let clustered = cluster_lines(&page.chars, ranks.as_deref());
+    let mut lines: Vec<PdfLine> = if uses_structure {
+        let mut ranked = clustered;
+        ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| descending_top(&a.1, &b.1)));
+        ranked.into_iter().map(|(_, line)| line).collect()
+    } else {
+        clustered.into_iter().map(|(_, line)| line).collect()
+    };
     if lines.is_empty() {
         return lines;
     }
@@ -47,6 +58,10 @@ pub fn lines(page: &PdfPage) -> Vec<PdfLine> {
         let (column, spans) = assign_column(line, &boundaries, content_left, content_width);
         line.column = column;
         line.spans_columns = spans && columns > 1;
+    }
+
+    if uses_structure {
+        return lines;
     }
 
     let body_top = lines
@@ -132,7 +147,7 @@ fn starts_new_paragraph(previous: &PdfLine, line: &PdfLine, body_left: &[f32]) -
 
     let reference = previous.font_size.max(line.font_size).max(1.0);
     let baseline_gap = previous.baseline - line.baseline;
-    if baseline_gap > 1.9 * reference {
+    if baseline_gap > 1.9 * reference || -baseline_gap > reference {
         return true;
     }
 
@@ -184,27 +199,50 @@ fn descending_top(a: &PdfLine, b: &PdfLine) -> std::cmp::Ordering {
         })
 }
 
-fn cluster_lines(chars: &[PdfChar]) -> Vec<PdfLine> {
-    let mut ordered: Vec<&PdfChar> = chars.iter().collect();
+fn structure_ranks(page: &PdfPage) -> Option<Vec<Option<usize>>> {
+    let order = page.structure_order.as_ref()?;
+    let mut ranks = vec![None; page.chars.len()];
+    for (rank, &index) in order.iter().enumerate() {
+        if let Some(slot) = ranks.get_mut(index)
+            && slot.is_none()
+        {
+            *slot = Some(rank);
+        }
+    }
+    Some(ranks)
+}
+
+fn cluster_lines(chars: &[PdfChar], ranks: Option<&[Option<usize>]>) -> Vec<(usize, PdfLine)> {
+    let mut ordered: Vec<(usize, &PdfChar)> = chars.iter().enumerate().collect();
     ordered.sort_by(|a, b| {
-        b.origin_y
-            .partial_cmp(&a.origin_y)
+        b.1.origin_y
+            .partial_cmp(&a.1.origin_y)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| {
-                a.bounds
+                a.1.bounds
                     .left
-                    .partial_cmp(&b.bounds.left)
+                    .partial_cmp(&b.1.bounds.left)
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
     });
 
-    let mut groups: Vec<Vec<PdfChar>> = Vec::new();
+    let mut groups: Vec<Vec<(usize, PdfChar)>> = Vec::new();
 
-    for character in ordered {
+    for (index, character) in ordered {
         let mut best: Option<(usize, f32)> = None;
-        for (index, group) in groups.iter().enumerate() {
-            let baseline = median(group.iter().map(|item| item.origin_y).collect::<Vec<_>>());
-            let font = median(group.iter().map(|item| item.font_size).collect::<Vec<_>>());
+        for (group_index, group) in groups.iter().enumerate() {
+            let baseline = median(
+                group
+                    .iter()
+                    .map(|(_, item)| item.origin_y)
+                    .collect::<Vec<_>>(),
+            );
+            let font = median(
+                group
+                    .iter()
+                    .map(|(_, item)| item.font_size)
+                    .collect::<Vec<_>>(),
+            );
             let tolerance = 0.3 * font.max(character.font_size).max(1.0);
             if (baseline - character.origin_y).abs() > tolerance {
                 continue;
@@ -212,11 +250,11 @@ fn cluster_lines(chars: &[PdfChar]) -> Vec<PdfLine> {
 
             let left = group
                 .iter()
-                .map(|item| item.bounds.left)
+                .map(|(_, item)| item.bounds.left)
                 .fold(f32::INFINITY, f32::min);
             let right = group
                 .iter()
-                .map(|item| item.bounds.right)
+                .map(|(_, item)| item.bounds.right)
                 .fold(f32::NEG_INFINITY, f32::max);
             let gap = horizontal_gap(character, left, right);
             let max_gap = 2.5 * font.max(character.font_size).max(1.0) + 2.0;
@@ -226,13 +264,13 @@ fn cluster_lines(chars: &[PdfChar]) -> Vec<PdfLine> {
 
             let distance = (baseline - character.origin_y).abs();
             if best.is_none_or(|(_, current)| distance < current) {
-                best = Some((index, distance));
+                best = Some((group_index, distance));
             }
         }
 
         match best {
-            Some((index, _)) => groups[index].push(character.clone()),
-            None => groups.push(vec![character.clone()]),
+            Some((group_index, _)) => groups[group_index].push((index, character.clone())),
+            None => groups.push(vec![(index, character.clone())]),
         }
     }
 
@@ -240,28 +278,52 @@ fn cluster_lines(chars: &[PdfChar]) -> Vec<PdfLine> {
         .into_iter()
         .filter_map(|mut group| {
             group.sort_by(|a, b| {
-                a.bounds
+                a.1.bounds
                     .left
-                    .partial_cmp(&b.bounds.left)
+                    .partial_cmp(&b.1.bounds.left)
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
-            let text = line_text(&group);
+            let characters = group
+                .iter()
+                .map(|(_, item)| item.clone())
+                .collect::<Vec<_>>();
+            let text = line_text(&characters);
             if text.is_empty() {
                 return None;
             }
-            let bounds = union_bounds(group.iter().map(|item| item.bounds));
-            let font_size = median(group.iter().map(|item| item.font_size).collect::<Vec<_>>());
-            let baseline = median(group.iter().map(|item| item.origin_y).collect::<Vec<_>>());
+            let rank = group
+                .iter()
+                .filter_map(|(index, _)| {
+                    ranks.and_then(|ranks| ranks.get(*index)).copied().flatten()
+                })
+                .min()
+                .unwrap_or(usize::MAX);
+            let bounds = union_bounds(characters.iter().map(|item| item.bounds));
+            let font_size = median(
+                characters
+                    .iter()
+                    .map(|item| item.font_size)
+                    .collect::<Vec<_>>(),
+            );
+            let baseline = median(
+                characters
+                    .iter()
+                    .map(|item| item.origin_y)
+                    .collect::<Vec<_>>(),
+            );
 
-            Some(PdfLine {
-                text,
-                bounds,
-                baseline,
-                font_size,
-                column: 0,
-                spans_columns: false,
-                chars: group,
-            })
+            Some((
+                rank,
+                PdfLine {
+                    text,
+                    bounds,
+                    baseline,
+                    font_size,
+                    column: 0,
+                    spans_columns: false,
+                    chars: characters,
+                },
+            ))
         })
         .collect()
 }
@@ -451,6 +513,12 @@ mod tests {
             chars,
             width: value["width"].as_f64().unwrap() as f32,
             height: value["height"].as_f64().unwrap() as f32,
+            structure_order: value["structure_order"].as_array().map(|order| {
+                order
+                    .iter()
+                    .map(|index| index.as_u64().unwrap() as usize)
+                    .collect()
+            }),
         }
     }
 
@@ -476,6 +544,7 @@ mod tests {
             "two-column",
             "two-column-heading",
             "headings",
+            "tagged",
         ] {
             let page = load_page(name);
             let expected = expected(name);
@@ -521,6 +590,7 @@ mod tests {
             "two-column",
             "two-column-heading",
             "headings",
+            "tagged",
         ] {
             let page = load_page(name);
 
@@ -530,12 +600,28 @@ mod tests {
     }
 
     #[test]
+    fn invalid_structure_order_falls_back_to_geometric_order() {
+        let mut page = load_page("tagged");
+        page.structure_order = Some(vec![999]);
+
+        let reconstructed = lines(&page);
+        assert_eq!(
+            reconstructed
+                .iter()
+                .map(|line| line.text.clone())
+                .collect::<Vec<_>>(),
+            ["First paragraph.", "Second paragraph."]
+        );
+    }
+
+    #[test]
     fn empty_page_has_no_lines_or_paragraphs() {
         let page = PdfPage {
             text: String::new(),
             chars: Vec::new(),
             width: 612.0,
             height: 792.0,
+            structure_order: None,
         };
 
         assert!(lines(&page).is_empty());

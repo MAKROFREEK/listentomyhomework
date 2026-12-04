@@ -5,7 +5,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use pdfium_render::prelude::{PdfDocument, Pdfium, PdfiumError, PdfiumLibraryBindings};
+use pdfium_render::prelude::{
+    FPDF_DOCUMENT, FPDF_PAGE, FPDF_STRUCTELEMENT, PdfDocument, Pdfium, PdfiumError,
+    PdfiumLibraryBindings, PdfiumLibraryBindingsAccessor,
+};
 
 use crate::app_data::AppData;
 
@@ -49,6 +52,10 @@ pub struct PdfPage {
     pub chars: Vec<PdfChar>,
     pub width: f32,
     pub height: f32,
+    /// Indices into `chars` in tagged structure-tree order. `None` when the
+    /// page has no usable structure tree, in which case callers fall back to
+    /// geometric order.
+    pub structure_order: Option<Vec<usize>>,
 }
 
 /// Seam over a PDF extraction backend. Reading order and paragraph
@@ -118,6 +125,22 @@ impl From<PdfiumError> for PdfError {
 
 pub struct PdfiumEngine {
     document: PdfDocument<'static>,
+    structure: Option<StructureDocument>,
+}
+
+/// A second, low-level handle to the same file. The high-level `PdfDocument`
+/// does not expose its page handles, but the structure tree walk needs one.
+struct StructureDocument {
+    document: FPDF_DOCUMENT,
+    bindings: &'static dyn PdfiumLibraryBindings,
+}
+
+impl Drop for StructureDocument {
+    fn drop(&mut self) {
+        unsafe {
+            self.bindings.FPDF_CloseDocument(self.document);
+        }
+    }
 }
 
 impl PdfiumEngine {
@@ -172,9 +195,163 @@ impl PdfiumEngine {
         // lifetime. One leaked, process-wide instance keeps that borrow valid.
         static PDFIUM: OnceLock<&'static Pdfium> = OnceLock::new();
         let pdfium = PDFIUM.get_or_init(|| Box::leak(Box::new(Pdfium::new(bindings))));
+        let bindings = pdfium.bindings();
+        let structure = StructureDocument::open(path, bindings);
         let document = pdfium.load_pdf_from_byte_vec(bytes, None)?;
 
-        Ok(Self { document })
+        Ok(Self {
+            document,
+            structure,
+        })
+    }
+
+    fn structure_order(
+        &self,
+        page_index: usize,
+        text_indices: &[usize],
+        char_count: usize,
+    ) -> Option<Vec<usize>> {
+        let structure = self.structure.as_ref()?;
+        let bindings = structure.bindings;
+        let index = i32::try_from(page_index).ok()?;
+
+        unsafe {
+            let page = bindings.FPDF_LoadPage(structure.document, index);
+            if page.is_null() {
+                return None;
+            }
+            let order = structure_order_for_page(bindings, page, text_indices, char_count);
+            bindings.FPDF_ClosePage(page);
+            order
+        }
+    }
+}
+
+impl StructureDocument {
+    fn open(path: &Path, bindings: &'static dyn PdfiumLibraryBindings) -> Option<Self> {
+        let path = path.to_str()?;
+        let document = unsafe { bindings.FPDF_LoadDocument(path, None) };
+        if document.is_null() {
+            return None;
+        }
+        Some(Self { document, bindings })
+    }
+}
+
+unsafe fn structure_order_for_page(
+    bindings: &dyn PdfiumLibraryBindings,
+    page: FPDF_PAGE,
+    text_indices: &[usize],
+    char_count: usize,
+) -> Option<Vec<usize>> {
+    if text_indices.is_empty() {
+        return None;
+    }
+
+    let tree = unsafe { bindings.FPDF_StructTree_GetForPage(page) };
+    if tree.is_null() {
+        return None;
+    }
+
+    let mut marked_content = Vec::new();
+    let children = unsafe { bindings.FPDF_StructTree_CountChildren(tree) };
+    if children > 0 {
+        for index in 0..children {
+            let element = unsafe { bindings.FPDF_StructTree_GetChildAtIndex(tree, index) };
+            if !element.is_null() {
+                unsafe { collect_marked_content(bindings, element, 0, &mut marked_content) };
+            }
+        }
+    }
+    unsafe { bindings.FPDF_StructTree_Close(tree) };
+
+    if marked_content.is_empty() {
+        return None;
+    }
+
+    let text_page = unsafe { bindings.FPDFText_LoadPage(page) };
+    if text_page.is_null() {
+        return None;
+    }
+
+    let text_count = unsafe { bindings.FPDFText_CountChars(text_page) }.max(0);
+    let mut marked_content_by_text = vec![-1; text_count as usize];
+    for text_index in 0..text_count {
+        let object = unsafe { bindings.FPDFText_GetTextObject(text_page, text_index) };
+        if object.is_null() {
+            continue;
+        }
+        marked_content_by_text[text_index as usize] =
+            unsafe { bindings.FPDFPageObj_GetMarkedContentID(object) };
+    }
+    unsafe { bindings.FPDFText_ClosePage(text_page) };
+
+    let mut order = Vec::with_capacity(char_count);
+    let mut seen = vec![false; char_count];
+    for marked_content_id in marked_content {
+        for (char_index, &text_index) in text_indices.iter().enumerate() {
+            if seen[char_index] || char_index >= char_count {
+                continue;
+            }
+            if marked_content_by_text.get(text_index).copied() == Some(marked_content_id) {
+                seen[char_index] = true;
+                order.push(char_index);
+            }
+        }
+    }
+
+    if order.is_empty() {
+        return None;
+    }
+
+    for (index, was_seen) in seen.into_iter().enumerate() {
+        if !was_seen {
+            order.push(index);
+        }
+    }
+
+    Some(order)
+}
+
+unsafe fn collect_marked_content(
+    bindings: &dyn PdfiumLibraryBindings,
+    element: FPDF_STRUCTELEMENT,
+    depth: usize,
+    marked_content: &mut Vec<i32>,
+) {
+    const MAX_DEPTH: usize = 64;
+    if depth > MAX_DEPTH {
+        return;
+    }
+
+    let children = unsafe { bindings.FPDF_StructElement_CountChildren(element) };
+    if children <= 0 {
+        let marked_count =
+            unsafe { bindings.FPDF_StructElement_GetMarkedContentIdCount(element) }.max(0);
+        for index in 0..marked_count {
+            let id =
+                unsafe { bindings.FPDF_StructElement_GetMarkedContentIdAtIndex(element, index) };
+            if id >= 0 {
+                marked_content.push(id);
+            }
+        }
+        let id = unsafe { bindings.FPDF_StructElement_GetMarkedContentID(element) };
+        if id >= 0 && !marked_content.contains(&id) {
+            marked_content.push(id);
+        }
+        return;
+    }
+
+    for index in 0..children {
+        let child = unsafe { bindings.FPDF_StructElement_GetChildAtIndex(element, index) };
+        if child.is_null() {
+            let id = unsafe { bindings.FPDF_StructElement_GetChildMarkedContentID(element, index) };
+            if id >= 0 {
+                marked_content.push(id);
+            }
+        } else {
+            unsafe { collect_marked_content(bindings, child, depth + 1, marked_content) };
+        }
     }
 }
 
@@ -195,6 +372,7 @@ impl PdfEngine for PdfiumEngine {
         let all = text.all();
 
         let mut chars = Vec::with_capacity(all.chars().count());
+        let mut text_indices = Vec::with_capacity(all.chars().count());
         for character in text.chars().iter() {
             let Some(value) = character.unicode_char() else {
                 continue;
@@ -213,13 +391,17 @@ impl PdfEngine for PdfiumEngine {
                 origin_y: origin_y.value,
                 font_size: character.scaled_font_size().value,
             });
+            text_indices.push(character.index());
         }
+
+        let structure_order = self.structure_order(index, &text_indices, chars.len());
 
         Ok(PdfPage {
             text: all,
             chars,
             width: size.width().value,
             height: size.height().value,
+            structure_order,
         })
     }
 }
