@@ -9,7 +9,7 @@ multi-column pages in column order.
 cargo test --lib pdf_layout
 ```
 
-Expected: 3 passing tests. No PDFium library is needed; the fixtures store the
+Expected: 9 passing tests. No PDFium library is needed; the fixtures store the
 extracted characters as JSON so the geometry rules are tested offline.
 
 ## Golden fixtures
@@ -51,5 +51,6 @@ Expected files are hand-reviewed, not generated from the implementation.
   change over 15%, a baseline gap over `1.9 * font size`, or a first-line
   indent over `0.75 * font size` when the previous line is not indented.
 - `PdfParagraph.lines` keeps the source lines. `pdf_text::normalize` rebuilds
-  speech text from them, and `pdf_text::document` stitches across page breaks;
-  ticket 43 uses the retained lines for verse.
+  speech text from them, and `pdf_text::document` stitches across page breaks.
+  `PdfParagraph.verse` marks short, left-aligned stanzas separated by a stanza
+  gap; see `.agents/docs/manual-pdf-verse.md`.

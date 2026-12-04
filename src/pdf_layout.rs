@@ -19,6 +19,8 @@ pub struct PdfParagraph {
     pub text: String,
     pub lines: Vec<PdfLine>,
     pub column: usize,
+    /// True when the lines form verse, so line breaks carry meaning.
+    pub verse: bool,
 }
 
 /// Reconstructs lines in geometric reading order: spanning lines first when
@@ -98,12 +100,12 @@ pub fn lines(page: &PdfPage) -> Vec<PdfLine> {
 
 /// Reconstructs visual paragraphs from the ordered lines.
 pub fn paragraphs(page: &PdfPage) -> Vec<PdfParagraph> {
-    paragraphs_from(lines(page))
+    paragraphs_from(lines(page), page.width)
 }
 
 /// Reconstructs visual paragraphs from lines that a caller has already
 /// reconstructed and filtered.
-pub fn paragraphs_from(lines: Vec<PdfLine>) -> Vec<PdfParagraph> {
+pub fn paragraphs_from(lines: Vec<PdfLine>, page_width: f32) -> Vec<PdfParagraph> {
     if lines.is_empty() {
         return Vec::new();
     }
@@ -139,7 +141,86 @@ pub fn paragraphs_from(lines: Vec<PdfLine>) -> Vec<PdfParagraph> {
         paragraphs.push(make_paragraph(current));
     }
 
+    mark_verse(&mut paragraphs, page_width);
     paragraphs
+}
+
+/// Marks short, left-aligned stanzas as verse. Two neighbouring stanzas must be
+/// separated by a stanza gap; a single run of short lines is not enough, which
+/// keeps wrapped prose with a short last line from becoming verse.
+fn mark_verse(paragraphs: &mut [PdfParagraph], page_width: f32) {
+    let candidates: Vec<bool> = paragraphs
+        .iter()
+        .map(|paragraph| verse_shape(paragraph, page_width))
+        .collect();
+
+    let mut verse = vec![false; paragraphs.len()];
+    for index in 0..paragraphs.len().saturating_sub(1) {
+        if candidates[index]
+            && candidates[index + 1]
+            && stanza_gap(&paragraphs[index], &paragraphs[index + 1])
+        {
+            verse[index] = true;
+            verse[index + 1] = true;
+        }
+    }
+
+    for (paragraph, is_verse) in paragraphs.iter_mut().zip(verse) {
+        paragraph.verse = is_verse;
+    }
+}
+
+fn verse_shape(paragraph: &PdfParagraph, page_width: f32) -> bool {
+    if paragraph.lines.len() < 2 {
+        return false;
+    }
+
+    let font = median(
+        paragraph
+            .lines
+            .iter()
+            .map(|line| line.font_size)
+            .collect::<Vec<_>>(),
+    );
+    let tolerance = font.max(1.0);
+
+    let mut minimum_left = f32::INFINITY;
+    let mut maximum_left = f32::NEG_INFINITY;
+    for line in &paragraph.lines {
+        if line.column != paragraph.column
+            || !is_short_verse_line(line, page_width)
+            || line.spans_columns
+        {
+            return false;
+        }
+        minimum_left = minimum_left.min(line.bounds.left);
+        maximum_left = maximum_left.max(line.bounds.left);
+    }
+
+    maximum_left - minimum_left <= tolerance
+}
+
+fn is_short_verse_line(line: &PdfLine, page_width: f32) -> bool {
+    const MAX_CHARS: usize = 45;
+    const MAX_WIDTH: f32 = 0.55;
+
+    let characters = line
+        .text
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .count();
+    characters <= MAX_CHARS && line.bounds.width() <= MAX_WIDTH * page_width.max(1.0)
+}
+
+fn stanza_gap(previous: &PdfParagraph, next: &PdfParagraph) -> bool {
+    if previous.column != next.column {
+        return false;
+    }
+    let (Some(last), Some(first)) = (previous.lines.last(), next.lines.first()) else {
+        return false;
+    };
+    let reference = last.font_size.max(first.font_size).max(1.0);
+    last.baseline - first.baseline >= 1.5 * reference
 }
 
 fn starts_new_paragraph(previous: &PdfLine, line: &PdfLine, body_left: &[f32]) -> bool {
@@ -183,6 +264,7 @@ fn make_paragraph(lines: Vec<PdfLine>) -> PdfParagraph {
         text,
         lines,
         column,
+        verse: false,
     }
 }
 
@@ -531,6 +613,129 @@ mod tests {
     fn expected(name: &str) -> Value {
         let raw = fs::read_to_string(fixture_root().join(format!("{name}.expected.json"))).unwrap();
         serde_json::from_str(&raw).unwrap()
+    }
+
+    fn text_page(lines: &[(&str, f32, f32)]) -> PdfPage {
+        let font_size = 12.0;
+        let mut chars = Vec::new();
+        for (text, left, baseline) in lines {
+            let mut x = *left;
+            for character in text.chars() {
+                let width = 0.5 * font_size;
+                chars.push(PdfChar {
+                    text: character,
+                    bounds: PdfBox {
+                        left: x,
+                        bottom: *baseline,
+                        right: x + width,
+                        top: baseline + font_size,
+                    },
+                    origin_x: x,
+                    origin_y: *baseline,
+                    font_size,
+                    rotation_degrees: 0.0,
+                });
+                x += width;
+            }
+        }
+
+        PdfPage {
+            text: lines
+                .iter()
+                .map(|(text, _, _)| *text)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            chars,
+            width: 612.0,
+            height: 792.0,
+            structure_order: None,
+        }
+    }
+
+    #[test]
+    fn short_left_aligned_stanzas_are_verse() {
+        let page = text_page(&[
+            ("Roses are red", 72.0, 700.0),
+            ("Violets are blue", 72.0, 684.0),
+            ("Sugar is sweet", 72.0, 668.0),
+            ("And so are you", 72.0, 620.0),
+            ("A second stanza", 72.0, 604.0),
+            ("Follows here.", 72.0, 588.0),
+        ]);
+
+        let paragraphs = paragraphs(&page);
+
+        assert_eq!(paragraphs.len(), 2);
+        assert!(paragraphs.iter().all(|paragraph| paragraph.verse));
+    }
+
+    #[test]
+    fn two_line_stanzas_split_by_a_stanza_gap_are_verse() {
+        let page = text_page(&[
+            ("Roses are red", 72.0, 700.0),
+            ("Violets are blue", 72.0, 684.0),
+            ("Sugar is sweet", 72.0, 640.0),
+            ("And so are you", 72.0, 624.0),
+        ]);
+
+        let paragraphs = paragraphs(&page);
+
+        assert_eq!(paragraphs.len(), 2);
+        assert!(paragraphs.iter().all(|paragraph| paragraph.verse));
+    }
+
+    #[test]
+    fn prose_with_a_short_last_line_is_not_verse() {
+        let page = text_page(&[
+            (
+                "This prose sentence runs across most of the column so it reads as ordinary wrapped prose",
+                72.0,
+                700.0,
+            ),
+            (
+                "and it continues on a second long line that fills the measured width of the text area",
+                72.0,
+                684.0,
+            ),
+            ("The end.", 72.0, 668.0),
+        ]);
+
+        let paragraphs = paragraphs(&page);
+
+        assert_eq!(paragraphs.len(), 1);
+        assert!(!paragraphs[0].verse);
+    }
+
+    #[test]
+    fn short_lines_with_an_inconsistent_margin_are_not_verse() {
+        let page = text_page(&[
+            ("One short line", 100.0, 700.0),
+            ("Two short lines", 72.0, 684.0),
+            ("Three short lines", 100.0, 668.0),
+        ]);
+
+        let paragraphs = paragraphs(&page);
+
+        assert!(paragraphs.iter().all(|paragraph| !paragraph.verse));
+    }
+
+    #[test]
+    fn existing_prose_fixtures_are_not_verse() {
+        for name in [
+            "simple",
+            "paragraphs",
+            "two-column",
+            "two-column-heading",
+            "headings",
+            "tagged",
+        ] {
+            let page = load_page(name);
+
+            assert!(
+                paragraphs(&page).iter().all(|paragraph| !paragraph.verse),
+                "unexpected verse in {name}"
+            );
+        }
     }
 
     fn strings(value: &Value, key: &str) -> Vec<String> {

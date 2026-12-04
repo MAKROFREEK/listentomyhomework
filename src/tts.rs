@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use sha2::{Digest, Sha256};
 
-pub const SEGMENTATION_VERSION: u32 = 1;
+pub const SEGMENTATION_VERSION: u32 = 2;
 pub const MAX_BLOCK_CHARS: usize = 450;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,39 +74,55 @@ pub fn segment(paragraph: &str) -> Vec<Block> {
         return Vec::new();
     }
 
-    let sentences = sentence_ranges(text);
     let mut blocks = Vec::new();
+    let mut line_start = 0;
+    for (index, character) in text.char_indices() {
+        if character == '\n' {
+            segment_line(text, line_start, index, &mut blocks);
+            line_start = index + character.len_utf8();
+        }
+    }
+    segment_line(text, line_start, text.len(), &mut blocks);
+
+    blocks
+}
+
+/// Segments one verse line. Newlines are hard block boundaries, so a line
+/// never merges with its neighbour.
+fn segment_line(text: &str, start: usize, end: usize, blocks: &mut Vec<Block>) {
+    let line = &text[start..end];
+    let sentences = sentence_ranges(line);
     let mut current: Option<(usize, usize)> = None;
 
     for range in sentences {
-        let length = char_count(&text[range.clone()]);
+        let range_start = start + range.start;
+        let range_end = start + range.end;
+        let length = char_count(&line[range.start..range.end]);
         if length > MAX_BLOCK_CHARS {
-            if let Some((start, end)) = current.take() {
-                push_block(text, start, end, &mut blocks);
+            if let Some((current_start, current_end)) = current.take() {
+                push_block(text, current_start, current_end, blocks);
             }
-            split_long(text, range.start, range.end, &mut blocks);
+            split_long(text, range_start, range_end, blocks);
             continue;
         }
 
         match current {
-            None => current = Some((range.start, range.end)),
-            Some((start, end)) => {
-                let merged = char_count(&text[start..range.end]);
+            None => current = Some((range_start, range_end)),
+            Some((current_start, current_end)) => {
+                let merged = char_count(&text[current_start..range_end]);
                 if merged <= MAX_BLOCK_CHARS {
-                    current = Some((start, range.end));
+                    current = Some((current_start, range_end));
                 } else {
-                    push_block(text, start, end, &mut blocks);
-                    current = Some((range.start, range.end));
+                    push_block(text, current_start, current_end, blocks);
+                    current = Some((range_start, range_end));
                 }
             }
         }
     }
 
-    if let Some((start, end)) = current {
-        push_block(text, start, end, &mut blocks);
+    if let Some((current_start, current_end)) = current {
+        push_block(text, current_start, current_end, blocks);
     }
-
-    blocks
 }
 
 fn sentence_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
@@ -274,6 +290,23 @@ mod tests {
     }
 
     #[test]
+    fn verse_lines_become_separate_blocks() {
+        let blocks = segment("Roses are red.\nViolets are blue.\nSugar is sweet.");
+
+        assert_eq!(
+            texts(&blocks),
+            ["Roses are red.", "Violets are blue.", "Sugar is sweet."]
+        );
+    }
+
+    #[test]
+    fn verse_block_sources_point_across_line_breaks() {
+        let paragraph = "Roses are red.\n\nViolets are blue.\nSugar is sweet.";
+
+        assert_sources_match(paragraph, &segment(paragraph));
+    }
+
+    #[test]
     fn short_sentences_merge_into_one_block() {
         let blocks = segment("First sentence. Second sentence! Third sentence?");
 
@@ -419,7 +452,7 @@ mod tests {
 
         assert_eq!(
             key.digest(),
-            "932240d2d08dac3200fb73f95b6e98df3c9f3dcd9bcfc3c797645b196611d672"
+            "9bea1ce90ee48c1f58eda0d6a021c891f1c3abac8c3408d3516a5b4c55685ed0"
         );
     }
 

@@ -46,8 +46,9 @@ pub fn document(pages: &[PdfPage]) -> Result<Vec<PdfParagraph>, PdfTextError> {
             return Err(PdfTextError::UnreadableTextLayer { page_index });
         }
 
-        for (paragraph_index, paragraph) in
-            pdf_layout::paragraphs_from(page_lines).iter().enumerate()
+        for (paragraph_index, paragraph) in pdf_layout::paragraphs_from(page_lines, page.width)
+            .iter()
+            .enumerate()
         {
             let paragraph = normalize(paragraph);
             if paragraph.text.is_empty() {
@@ -73,14 +74,31 @@ pub fn document(pages: &[PdfPage]) -> Result<Vec<PdfParagraph>, PdfTextError> {
 pub fn normalize(paragraph: &PdfParagraph) -> PdfParagraph {
     let mut text = String::new();
     for line in &paragraph.lines {
-        append_line(&mut text, &normalize_fragment(&line.text));
+        let line = normalize_fragment(&line.text);
+        if paragraph.verse {
+            append_verse_line(&mut text, &line);
+        } else {
+            append_line(&mut text, &line);
+        }
     }
 
     PdfParagraph {
         text,
         lines: paragraph.lines.clone(),
         column: paragraph.column,
+        verse: paragraph.verse,
     }
+}
+
+fn append_verse_line(text: &mut String, line: &str) {
+    let line = line.trim();
+    if line.is_empty() {
+        return;
+    }
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    text.push_str(line);
 }
 
 /// Returns true when a page's extracted text is too damaged to narrate.
@@ -216,7 +234,12 @@ fn ends_sentence(text: &str) -> bool {
 }
 
 fn continues_across_page(previous: &PdfParagraph, next: &PdfParagraph) -> bool {
-    if previous.text.is_empty() || next.text.is_empty() || ends_sentence(&previous.text) {
+    if previous.verse
+        || next.verse
+        || previous.text.is_empty()
+        || next.text.is_empty()
+        || ends_sentence(&previous.text)
+    {
         return false;
     }
 
@@ -245,21 +268,29 @@ mod tests {
     }
 
     fn page_with_font(lines: &[&str], font_size: f32) -> PdfPage {
+        let blocks = lines
+            .iter()
+            .enumerate()
+            .map(|(row, line)| (*line, 700.0 - row as f32 * 18.0))
+            .collect::<Vec<_>>();
+        page_at(&blocks, font_size)
+    }
+
+    fn page_at(lines: &[(&str, f32)], font_size: f32) -> PdfPage {
         let mut chars = Vec::new();
-        for (row, line) in lines.iter().enumerate() {
-            let baseline = 700.0 - row as f32 * 18.0;
+        for (line, baseline) in lines {
             for (column, text) in line.chars().enumerate() {
                 let left = 72.0 + column as f32 * 7.0;
                 chars.push(PdfChar {
                     text,
                     bounds: PdfBox {
                         left,
-                        bottom: baseline,
+                        bottom: *baseline,
                         right: left + 7.0,
                         top: baseline + font_size,
                     },
                     origin_x: left,
-                    origin_y: baseline,
+                    origin_y: *baseline,
                     font_size,
                     rotation_degrees: 0.0,
                 });
@@ -267,7 +298,11 @@ mod tests {
         }
 
         PdfPage {
-            text: lines.join("\n"),
+            text: lines
+                .iter()
+                .map(|(line, _)| *line)
+                .collect::<Vec<_>>()
+                .join("\n"),
             chars,
             width: 612.0,
             height: 792.0,
@@ -304,6 +339,54 @@ mod tests {
             "A hyphenated line wraps onto a third line."
         );
         assert_eq!(paragraphs[0].lines.len(), 3);
+    }
+
+    #[test]
+    fn verse_keeps_line_breaks_in_speech_text() {
+        let page = page_at(
+            &[
+                ("Roses are red,", 700.0),
+                ("Violets are blue,", 684.0),
+                ("Sugar is sweet,", 640.0),
+                ("And so are you.", 624.0),
+            ],
+            12.0,
+        );
+
+        let paragraphs = document(&[page]).unwrap();
+
+        assert_eq!(paragraphs.len(), 2);
+        assert!(paragraphs.iter().all(|paragraph| paragraph.verse));
+        assert_eq!(
+            paragraphs
+                .iter()
+                .map(|paragraph| paragraph.text.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "Roses are red,\nViolets are blue,",
+                "Sugar is sweet,\nAnd so are you."
+            ]
+        );
+    }
+
+    #[test]
+    fn verse_does_not_stitch_across_a_page_break() {
+        let first = page_at(
+            &[
+                ("Roses are red,", 700.0),
+                ("Violets are blue,", 684.0),
+                ("Sugar is sweet,", 640.0),
+                ("So listen close", 624.0),
+            ],
+            12.0,
+        );
+        let second = page(&["And so are you.", "A new page starts."]);
+
+        let paragraphs = document(&[first, second]).unwrap();
+
+        assert_eq!(paragraphs.len(), 3);
+        assert!(paragraphs[0].verse);
+        assert!(paragraphs[1].verse);
     }
 
     #[test]

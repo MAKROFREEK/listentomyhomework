@@ -8,7 +8,7 @@ Ticket 41 turns reconstructed PDF paragraphs into speech text.
 cargo test --lib pdf_text
 ```
 
-Expected: 11 passing tests. No PDFium library is needed; the tests build
+Expected: 13 passing tests. No PDFium library is needed; the tests build
 character boxes directly and run the same geometry and normalization code.
 
 ## Rules
@@ -23,7 +23,9 @@ character boxes directly and run the same geometry and normalization code.
   next line without a space; the hyphen is removed when the next line starts
   lowercase. A genuine compound such as `Anglo-` + `Saxon` keeps its hyphen.
 - A paragraph rebuilds its text from `PdfParagraph.lines`; the lines and
-  character boxes stay intact for verse and highlight mapping.
+  character boxes stay intact for verse and highlight mapping. A verse
+  paragraph keeps its line breaks (`\n`) and skips de-hyphenation; see
+  `.agents/docs/manual-pdf-verse.md`.
 - The last paragraph of a page and the first paragraph of the next page merge
   when the previous paragraph does not end in `.`, `!`, `?`, or `…` and both
   use the same font size. The merged paragraph keeps every source line.
