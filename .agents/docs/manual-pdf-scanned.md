@@ -14,6 +14,23 @@ The fixtures are checked in:
 The user runs these checks at the machine. Do not drive the GUI or remote
 control the desktop.
 
+Use a release build for playback checks. The debug build loads the Kokoro model
+synchronously on the first Play and can freeze long enough for the Wayland
+compositor to close the window. The release search path does not include the
+debug `target/pdfium/lib` install, so pass the library explicitly:
+
+```
+LISTENTOMYHOMEWORK_PDFIUM="$PWD/target/pdfium/lib/libpdfium.so" cargo run --release
+```
+
+Or install it once under the app data directory:
+
+```
+mkdir -p ~/.local/share/listentomyhomework/pdfium
+cp target/pdfium/lib/libpdfium.so ~/.local/share/listentomyhomework/pdfium/
+cargo run --release
+```
+
 ## Automated checks
 
 ```
@@ -28,7 +45,7 @@ The PDFium tests need `scripts/install-pdfium.sh` or
 
 ## Mixed document
 
-1. Run `cargo run`.
+1. Run the release command above.
 2. Menu → Open → `tests/fixtures/pdf/mixed.pdf`.
 3. Record whether page 1 shows the green rectangle filling the white page card
    with a centered "No text on this page" label.
