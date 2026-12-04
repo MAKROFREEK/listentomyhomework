@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::app_data::{AppData, content_hash};
 use crate::library::Format;
+use crate::paragraph;
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -67,7 +68,7 @@ pub fn load(path: &Path, app_data: &AppData) -> Result<Box<dyn Document>, Docume
     let text = read_or_create_parsed_cache(path, bytes, &hash, app_data)?;
 
     Ok(Box::new(LoadedDocument {
-        paragraphs: split_paragraphs(&text),
+        paragraphs: paragraph::segment(&text),
     }))
 }
 
@@ -116,29 +117,6 @@ fn io_error(path: &Path, source: io::Error) -> DocumentError {
     DocumentError::Io {
         path: path.to_owned(),
         source,
-    }
-}
-
-fn split_paragraphs(text: &str) -> Vec<String> {
-    let mut paragraphs = Vec::new();
-    let mut current = Vec::new();
-
-    for line in text.lines() {
-        if line.trim().is_empty() {
-            flush_paragraph(&mut current, &mut paragraphs);
-        } else {
-            current.push(line.trim_end());
-        }
-    }
-
-    flush_paragraph(&mut current, &mut paragraphs);
-    paragraphs
-}
-
-fn flush_paragraph(current: &mut Vec<&str>, paragraphs: &mut Vec<String>) {
-    if !current.is_empty() {
-        paragraphs.push(current.join("\n"));
-        current.clear();
     }
 }
 
@@ -205,7 +183,7 @@ mod tests {
         assert_eq!(
             document.paragraphs(),
             [
-                "First paragraph.\nStill first.",
+                "First paragraph. Still first.",
                 "Second paragraph.",
                 "Third."
             ]

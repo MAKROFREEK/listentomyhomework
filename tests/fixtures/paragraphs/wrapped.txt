@@ -1,0 +1,5 @@
+This paragraph is wrapped across
+multiple lines and should read as
+one visual paragraph.
+
+A second paragraph stays separate.
