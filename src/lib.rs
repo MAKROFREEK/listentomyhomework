@@ -4,6 +4,8 @@ pub mod audio_cache;
 pub mod audio_output;
 pub mod document;
 pub mod epub;
+pub mod epub_blocks;
+pub mod epub_reader;
 pub mod g2p;
 pub mod kokoro;
 pub mod library;

@@ -4,6 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::app_data::{AppData, content_hash, write_atomic};
+use crate::epub_reader::{EpubReaderDocument, EpubReaderError};
 use crate::library::Format;
 use crate::paragraph;
 use crate::pdf_reader::{self, PdfReaderDocument, PdfReaderError};
@@ -20,16 +21,28 @@ pub trait Document {
     fn pdf_view_mut(&mut self) -> Option<&mut PdfReaderDocument> {
         None
     }
+
+    /// Returns the EPUB reading view when this document is an EPUB.
+    fn epub_view(&self) -> Option<&EpubReaderDocument> {
+        None
+    }
 }
 
 #[derive(Debug)]
 pub enum DocumentError {
     UnsupportedFormat(PathBuf),
-    Io { path: PathBuf, source: io::Error },
+    Io {
+        path: PathBuf,
+        source: io::Error,
+    },
     InvalidUtf8(PathBuf),
     Pdf {
         path: PathBuf,
         source: PdfReaderError,
+    },
+    Epub {
+        path: PathBuf,
+        source: EpubReaderError,
     },
 }
 
@@ -48,6 +61,9 @@ impl fmt::Display for DocumentError {
             Self::Pdf { path, source } => {
                 write!(formatter, "Cannot read PDF {}: {source}", path.display())
             }
+            Self::Epub { path, source } => {
+                write!(formatter, "Cannot read EPUB {}: {source}", path.display())
+            }
         }
     }
 }
@@ -57,6 +73,7 @@ impl std::error::Error for DocumentError {
         match self {
             Self::Io { source, .. } => Some(source),
             Self::Pdf { source, .. } => Some(source),
+            Self::Epub { source, .. } => Some(source),
             _ => None,
         }
     }
@@ -79,6 +96,14 @@ pub fn load(path: &Path, app_data: &AppData) -> Result<Box<dyn Document>, Docume
             return pdf_reader::PdfReaderDocument::open(path, app_data)
                 .map(|document| Box::new(document) as Box<dyn Document>)
                 .map_err(|source| DocumentError::Pdf {
+                    path: path.to_owned(),
+                    source,
+                });
+        }
+        Some(Format::Epub) => {
+            return EpubReaderDocument::open(path)
+                .map(|document| Box::new(document) as Box<dyn Document>)
+                .map_err(|source| DocumentError::Epub {
                     path: path.to_owned(),
                     source,
                 });
@@ -234,6 +259,23 @@ mod tests {
         load(&source, &app_data).unwrap();
 
         assert_eq!(fs::read_to_string(cache_path).unwrap(), "Fresh text.");
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn epub_loads_through_the_document_seam() {
+        let root = temp_root("epub");
+        let app_data = AppData::from_root(&root);
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/epub/single.epub");
+
+        let document = load(&source, &app_data).unwrap();
+
+        assert_eq!(
+            document.paragraphs(),
+            ["Chapter One", "Hello from a single chapter."]
+        );
+        assert!(document.epub_view().is_some());
 
         fs::remove_dir_all(root).unwrap();
     }

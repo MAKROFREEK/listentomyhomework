@@ -1,0 +1,52 @@
+chapter=0 paragraph=0 H1: Chapter Seven
+chapter=0 paragraph=1 H2: A heading with emphasis{I}
+chapter=0 paragraph=2 P: Plain prose with strong text{B}, italic text{I}, inline_code(){C}, a link{L}, and a styled span the block renderer ignores.
+chapter=0 paragraph=3 P: One sentence.\nA hard line break follows.
+chapter=0 paragraph=4 P: Inline only container{B} stays one paragraph.
+chapter=0 paragraph=5 H3: An ordered list
+chapter=0 paragraph=6 LI depth=0 ordered=true number=1: First item with weight{B}.
+chapter=0 paragraph=7 LI depth=0 ordered=true number=2: Second item.
+chapter=0 paragraph=8 LI depth=1 ordered=false number=1: Nested item one.
+chapter=0 paragraph=9 LI depth=1 ordered=false number=2: Nested item two with emphasis{I}.
+chapter=0 paragraph=10 LI depth=0 ordered=true number=3: Third item.
+chapter=0 paragraph=11 H3: An unordered list
+chapter=0 paragraph=12 LI depth=0 ordered=false number=1: Alpha
+chapter=0 paragraph=13 LI depth=0 ordered=false number=2: Beta
+chapter=0 paragraph=14 QUOTE: A quoted paragraph that should keep its own visual treatment.
+chapter=0 paragraph=15 H3: A code block
+chapter=0 paragraph=16 CODE:
+fn main() {
+    println!("kept verbatim");
+}
+chapter=0 paragraph=- IMAGE: A plate of the harbour at dusk (images/plate-1.png)
+chapter=0 paragraph=17 P: The harbour at dusk.
+chapter=0 paragraph=- IMAGE: Image (images/no-alt.png)
+chapter=0 paragraph=18 P: Name | Value
+chapter=0 paragraph=19 P: Alpha | 1
+chapter=0 paragraph=- RULE
+chapter=0 paragraph=20 P: Closing paragraph.
+
+speech paragraphs:
+[0] Chapter Seven
+[1] A heading with emphasis
+[2] Plain prose with strong text, italic text, inline_code(), a link, and a styled span the block renderer ignores.
+[3] One sentence. A hard line break follows.
+[4] Inline only container stays one paragraph.
+[5] An ordered list
+[6] First item with weight.
+[7] Second item.
+[8] Nested item one.
+[9] Nested item two with emphasis.
+[10] Third item.
+[11] An unordered list
+[12] Alpha
+[13] Beta
+[14] A quoted paragraph that should keep its own visual treatment.
+[15] A code block
+[16] fn main() {
+    println!("kept verbatim");
+}
+[17] The harbour at dusk.
+[18] Name | Value
+[19] Alpha | 1
+[20] Closing paragraph.

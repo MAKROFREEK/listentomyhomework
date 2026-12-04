@@ -9,6 +9,8 @@ use crate::app_data::{AppData, content_hash};
 use crate::audio_cache::AudioCache;
 use crate::audio_output::AudioOutput;
 use crate::document::{self, Document};
+use crate::epub_blocks::{BlockKind, InlineSpan};
+use crate::epub_reader::EpubBlock;
 use crate::library::{DocumentRecord, Format, Library};
 use crate::model_assets::{DownloadJob, MODEL_LICENSE, MODEL_LICENSE_URL, ModelStore, total_size};
 use crate::pdf::PdfBox;
@@ -31,6 +33,8 @@ const PARAGRAPH_GAP: f32 = 8.0;
 const PDF_PAGE_GAP: f32 = 24.0;
 const READING_PADDING: f32 = 16.0;
 const PARAGRAPH_MARGIN: f32 = 6.0;
+const EPUB_IMAGE_HEIGHT: f32 = 64.0;
+const EPUB_RULE_HEIGHT: f32 = 9.0;
 
 enum ScrollRequest {
     Offset(f32),
@@ -96,6 +100,9 @@ pub struct ReaderApp {
     paragraph_heights: Vec<f32>,
     layout_font_size: f32,
     layout_width: f32,
+    epub_block_heights: Vec<f32>,
+    epub_layout_font_size: f32,
+    epub_layout_width: f32,
     pdf_textures: HashMap<usize, egui::TextureHandle>,
 }
 
@@ -129,6 +136,9 @@ impl Default for ReaderApp {
             paragraph_heights: Vec::new(),
             layout_font_size: 0.0,
             layout_width: 0.0,
+            epub_block_heights: Vec::new(),
+            epub_layout_font_size: 0.0,
+            epub_layout_width: 0.0,
             pdf_textures: HashMap::new(),
         }
     }
@@ -230,6 +240,9 @@ impl ReaderApp {
                 self.paragraph_heights.clear();
                 self.layout_font_size = 0.0;
                 self.layout_width = 0.0;
+                self.epub_block_heights.clear();
+                self.epub_layout_font_size = 0.0;
+                self.epub_layout_width = 0.0;
                 self.pdf_textures.clear();
                 self.current = Some(OpenDocument { record, content });
             }
@@ -240,7 +253,10 @@ impl ReaderApp {
     }
 
     fn load_reading_document(&mut self, record: &DocumentRecord) -> Option<Box<dyn Document>> {
-        if !matches!(record.format, Format::Txt | Format::Markdown | Format::Pdf) {
+        if !matches!(
+            record.format,
+            Format::Txt | Format::Markdown | Format::Pdf | Format::Epub
+        ) {
             return None;
         }
 
@@ -477,6 +493,17 @@ impl ReaderApp {
             return;
         }
 
+        if self
+            .current
+            .as_ref()
+            .and_then(|open| open.content.as_ref())
+            .and_then(|document| document.epub_view())
+            .is_some()
+        {
+            self.epub_reading_view(ui);
+            return;
+        }
+
         let count = self.paragraph_count();
         let scroll_request = self.perf_scroll.take().map_or_else(
             || self.handle_reading_input(ui, count),
@@ -676,6 +703,165 @@ impl ReaderApp {
             heights[index] = height;
         }
         self.paragraph_heights = heights;
+        self.scroll_offset = output.state.unclamped_offset().y;
+
+        if snap_to_spoken && let Some(rect) = spoken_rect {
+            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+        }
+
+        if let Some((paragraph, word)) = click_action {
+            self.play_from(paragraph, word);
+        }
+    }
+
+    fn epub_reading_view(&mut self, ui: &mut egui::Ui) {
+        let count = self.paragraph_count();
+        let scroll_request = self.perf_scroll.take().map_or_else(
+            || self.handle_reading_input(ui, count),
+            |offset| Some(ScrollRequest::Offset(offset)),
+        );
+        let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
+        let snap_to_spoken = ui
+            .ctx()
+            .input(|input| input.key_pressed(egui::Key::Z) && plain_key(input));
+        let Some(epub) = self
+            .current
+            .as_ref()
+            .and_then(|open| open.content.as_ref())
+            .and_then(|document| document.epub_view())
+        else {
+            return;
+        };
+
+        let blocks = epub.blocks();
+        let browse_cursor = self.reading.browse_cursor();
+        let word_cursor = self.reading.word_cursor();
+        let font_size = self.reading.font_size();
+        let row_height = ui
+            .ctx()
+            .fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(font_size)));
+        let layout_width = (ui.available_width() - READING_PADDING).max(1.0);
+
+        let mut heights = std::mem::take(&mut self.epub_block_heights);
+        sync_epub_block_heights(
+            &mut heights,
+            &mut self.epub_layout_font_size,
+            &mut self.epub_layout_width,
+            blocks,
+            font_size,
+            layout_width,
+            row_height,
+        );
+
+        let offsets = paragraph_offsets(&heights);
+        let total_height = match (offsets.last(), heights.last()) {
+            (Some(top), Some(height)) => top + height + READING_PADDING * 2.0,
+            _ => READING_PADDING * 2.0,
+        };
+
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt("epub_reading_view")
+            .auto_shrink([false, false]);
+        if let Some(request) = &scroll_request {
+            let offset = match request {
+                ScrollRequest::Offset(offset) => *offset,
+                ScrollRequest::Bottom => total_height,
+            };
+            scroll = scroll.vertical_scroll_offset(offset);
+        }
+
+        let mut click_action = None;
+        let mut measured = Vec::new();
+        let mut spoken_rect = None;
+        let output = scroll.show_viewport(ui, |ui, viewport| {
+            ui.set_height(total_height);
+            let origin = ui.max_rect().top();
+            let left = ui.max_rect().left();
+            let view_min = viewport.min.y - 200.0;
+            let view_max = viewport.max.y + 200.0;
+            let first = first_visible_paragraph(&offsets, &heights, view_min);
+            let last = last_visible_paragraph(&offsets, view_max, blocks.len());
+
+            for index in first..last {
+                let block = &blocks[index];
+                let selected = block.paragraph == browse_cursor;
+                let display = block.kind.display_text();
+                let words = display.as_deref().map(word_ranges).unwrap_or_default();
+                let word_range = selected
+                    .then_some(word_cursor)
+                    .flatten()
+                    .and_then(|word| words.get(word).cloned());
+                let playback = highlight
+                    .as_ref()
+                    .filter(|highlight| block.paragraph == Some(highlight.paragraph));
+                let playback_word = playback
+                    .map(|highlight| highlight.source.clone())
+                    .filter(|range| !range.is_empty());
+                let top = origin + offsets[index] + READING_PADDING;
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(left, top),
+                    egui::vec2(layout_width, heights[index]),
+                );
+                let painted = paint_epub_block(
+                    ui,
+                    block,
+                    rect,
+                    font_size,
+                    selected,
+                    word_range,
+                    playback_word,
+                );
+
+                let hit = ui.interact(
+                    painted.rect.expand2(egui::vec2(0.0, 4.0)),
+                    ui.scope_id().with(("epub_block", index)),
+                    egui::Sense::click(),
+                );
+                if let Some(position) = hit.hover_pos()
+                    && let Some((galley, text_pos)) = &painted.text
+                    && let Some(word) = word_at(galley, &words, position, *text_pos)
+                {
+                    for outline in word_rects(galley, *text_pos, words[word].clone()) {
+                        ui.painter().rect_stroke(
+                            outline.expand(1.0),
+                            1.0,
+                            egui::Stroke::new(1.0, ui.visuals().selection.stroke.color),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                }
+                if hit.clicked()
+                    && let Some(paragraph) = block.paragraph
+                    && let Some(position) = hit.interact_pointer_pos()
+                {
+                    click_action = Some((paragraph, word_at_position(&painted, &words, position)));
+                }
+
+                if playback.is_some() && snap_to_spoken {
+                    spoken_rect = Some(painted.rect);
+                }
+                measured.push((index, painted.rect.height()));
+            }
+
+            if snap_to_spoken
+                && spoken_rect.is_none()
+                && let Some(highlight) = &highlight
+                && let Some(block) = blocks
+                    .iter()
+                    .position(|block| block.paragraph == Some(highlight.paragraph))
+            {
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(left, origin + offsets[block] + READING_PADDING),
+                    egui::vec2(layout_width, heights[block].max(row_height)),
+                );
+                ui.scroll_to_rect(rect, Some(egui::Align::Center));
+            }
+        });
+
+        for (index, height) in measured {
+            heights[index] = height;
+        }
+        self.epub_block_heights = heights;
         self.scroll_offset = output.state.unclamped_offset().y;
 
         if snap_to_spoken && let Some(rect) = spoken_rect {
@@ -1095,6 +1281,305 @@ fn estimated_paragraph_height(text: &str, font_size: f32, width: f32, row_height
         .ceil()
         .max(1.0);
     lines * row_height + PARAGRAPH_MARGIN * 2.0
+}
+
+fn sync_epub_block_heights(
+    heights: &mut Vec<f32>,
+    layout_font_size: &mut f32,
+    layout_width: &mut f32,
+    blocks: &[EpubBlock],
+    font_size: f32,
+    width: f32,
+    row_height: f32,
+) {
+    if heights.len() != blocks.len() || *layout_font_size <= 0.0 || *layout_width <= 0.0 {
+        heights.clear();
+        heights.resize(blocks.len(), 0.0);
+        *layout_font_size = font_size;
+        *layout_width = width;
+    } else if *layout_font_size != font_size || *layout_width != width {
+        let scale = (font_size / *layout_font_size) * (*layout_width / width);
+        for height in heights.iter_mut().filter(|height| **height > 0.0) {
+            *height *= scale;
+        }
+        *layout_font_size = font_size;
+        *layout_width = width;
+    }
+
+    for (height, block) in heights.iter_mut().zip(blocks) {
+        if *height <= 0.0 {
+            *height = estimated_epub_block_height(block, font_size, width, row_height);
+        }
+    }
+}
+
+fn estimated_epub_block_height(
+    block: &EpubBlock,
+    font_size: f32,
+    width: f32,
+    row_height: f32,
+) -> f32 {
+    match block.kind {
+        BlockKind::Image { .. } => EPUB_IMAGE_HEIGHT,
+        BlockKind::Rule => EPUB_RULE_HEIGHT,
+        _ => {
+            let text = block.kind.display_text().unwrap_or_default();
+            let size = epub_block_font_size(block, font_size);
+            let (top, bottom, left, right) = epub_block_padding(block);
+            let indent = epub_block_indent(block);
+            let text_width = (width - left - right - indent).max(1.0);
+            let line_height = row_height.max(size * 1.2);
+            let chars_per_line = (text_width / (size * 0.5).max(1.0)).max(1.0);
+            let wrapped = (text.chars().count() as f32 / chars_per_line)
+                .ceil()
+                .max(text.lines().count().max(1) as f32)
+                .max(1.0);
+            wrapped * line_height + top + bottom
+        }
+    }
+}
+
+fn epub_block_font_size(block: &EpubBlock, base: f32) -> f32 {
+    match &block.kind {
+        BlockKind::Heading { level, .. } => {
+            base * match level {
+                1 => 2.0,
+                2 => 1.625,
+                3 => 1.375,
+                4 => 1.25,
+                5 => 1.125,
+                _ => 1.0,
+            }
+        }
+        BlockKind::Code(_) => base * 0.92,
+        _ => base,
+    }
+}
+
+fn epub_block_padding(block: &EpubBlock) -> (f32, f32, f32, f32) {
+    match &block.kind {
+        BlockKind::Heading { .. } => (10.0, 4.0, 0.0, 0.0),
+        BlockKind::Quote(_) => (6.0, 6.0, 14.0, 14.0),
+        BlockKind::Code(_) => (10.0, 10.0, 10.0, 10.0),
+        _ => (0.0, 0.0, 0.0, 0.0),
+    }
+}
+
+fn epub_block_indent(block: &EpubBlock) -> f32 {
+    match &block.kind {
+        BlockKind::ListItem { depth, .. } => *depth as f32 * 20.0 + 20.0,
+        _ => 0.0,
+    }
+}
+
+struct PaintedEpubBlock {
+    rect: egui::Rect,
+    text: Option<(std::sync::Arc<egui::Galley>, egui::Pos2)>,
+}
+
+fn paint_epub_block(
+    ui: &mut egui::Ui,
+    block: &EpubBlock,
+    rect: egui::Rect,
+    base_size: f32,
+    selected: bool,
+    word_range: Option<Range<usize>>,
+    playback_word: Option<Range<usize>>,
+) -> PaintedEpubBlock {
+    let text_color = ui.visuals().text_color();
+    let accent = ui.visuals().selection.stroke.color;
+
+    match &block.kind {
+        BlockKind::Image { alt, src } => {
+            let rect =
+                egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), EPUB_IMAGE_HEIGHT));
+            ui.painter()
+                .rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+            ui.painter().text(
+                rect.left_top() + egui::vec2(12.0, 10.0),
+                egui::Align2::LEFT_TOP,
+                format!("[Image: {alt}]"),
+                egui::FontId::proportional(base_size),
+                text_color,
+            );
+            if !src.is_empty() {
+                ui.painter().text(
+                    rect.left_top() + egui::vec2(12.0, 10.0 + base_size * 1.4),
+                    egui::Align2::LEFT_TOP,
+                    src,
+                    egui::FontId::monospace(base_size * 0.75),
+                    ui.visuals().weak_text_color(),
+                );
+            }
+            return PaintedEpubBlock { rect, text: None };
+        }
+        BlockKind::Rule => {
+            let rect =
+                egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), EPUB_RULE_HEIGHT));
+            ui.painter().line_segment(
+                [
+                    egui::pos2(rect.left(), rect.center().y),
+                    egui::pos2(rect.right(), rect.center().y),
+                ],
+                ui.visuals().widgets.noninteractive.bg_stroke,
+            );
+            return PaintedEpubBlock { rect, text: None };
+        }
+        _ => {}
+    }
+
+    let size = epub_block_font_size(block, base_size);
+    let (top, bottom, left, right) = epub_block_padding(block);
+    let indent = epub_block_indent(block);
+    let text_width = (rect.width() - left - right - indent).max(1.0);
+    let job = match &block.kind {
+        BlockKind::Code(text) => egui::text::LayoutJob::simple(
+            text.clone(),
+            egui::FontId::monospace(size),
+            text_color,
+            text_width,
+        ),
+        BlockKind::Quote(spans) => epub_layout_job(ui, spans, size, text_width, true),
+        BlockKind::Heading { spans, .. }
+        | BlockKind::Paragraph(spans)
+        | BlockKind::ListItem { spans, .. } => epub_layout_job(ui, spans, size, text_width, false),
+        BlockKind::Image { .. } | BlockKind::Rule => unreachable!(),
+    };
+    let galley = ui.painter().layout_job(job);
+    let height = (galley.size().y + top + bottom).max(size * 1.2);
+    let rect = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), height));
+    let text_pos = egui::pos2(rect.left() + left + indent, rect.top() + top);
+
+    if matches!(block.kind, BlockKind::Code(_)) {
+        ui.painter()
+            .rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+    } else if matches!(block.kind, BlockKind::Quote(_)) {
+        ui.painter()
+            .rect_filled(rect, 4.0, ui.visuals().faint_bg_color);
+        ui.painter().line_segment(
+            [
+                egui::pos2(rect.left() + 3.0, rect.top() + 2.0),
+                egui::pos2(rect.left() + 3.0, rect.bottom() - 2.0),
+            ],
+            egui::Stroke::new(2.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+        );
+    }
+
+    if let Some(range) = playback_word {
+        for word_rect in word_rects(&galley, text_pos, range) {
+            ui.painter()
+                .rect_filled(word_rect.expand(1.0), 2.0, word_highlight());
+        }
+    }
+
+    if let Some(range) = word_range {
+        for word_rect in word_rects(&galley, text_pos, range) {
+            ui.painter().rect_stroke(
+                word_rect.expand(2.0),
+                0,
+                egui::Stroke::new(1.5, accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+
+    ui.painter().galley(text_pos, galley.clone(), text_color);
+
+    if let BlockKind::ListItem {
+        ordered,
+        number,
+        depth,
+        ..
+    } = &block.kind
+    {
+        let marker = if *ordered {
+            format!("{number}.")
+        } else {
+            "-".to_owned()
+        };
+        ui.painter().text(
+            egui::pos2(rect.left() + *depth as f32 * 20.0, text_pos.y),
+            egui::Align2::LEFT_TOP,
+            marker,
+            egui::FontId::proportional(base_size),
+            text_color,
+        );
+    }
+
+    if selected {
+        ui.painter().rect_stroke(
+            rect.expand(4.0),
+            0,
+            egui::Stroke::new(2.0, accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    PaintedEpubBlock {
+        rect,
+        text: Some((galley, text_pos)),
+    }
+}
+
+fn epub_layout_job(
+    ui: &egui::Ui,
+    spans: &[InlineSpan],
+    size: f32,
+    wrap_width: f32,
+    force_italic: bool,
+) -> egui::text::LayoutJob {
+    let text_color = ui.visuals().text_color();
+    let strong_color = ui.visuals().strong_text_color();
+    let link_color = ui.visuals().hyperlink_color;
+    let mut job = egui::text::LayoutJob::default();
+    for span in spans {
+        let font_id = if span.style.code {
+            egui::FontId::monospace(size * 0.92)
+        } else {
+            egui::FontId::proportional(size)
+        };
+        let color = if span.style.link {
+            link_color
+        } else if span.style.bold {
+            strong_color
+        } else {
+            text_color
+        };
+        let format = egui::TextFormat {
+            font_id,
+            color,
+            italics: force_italic || span.style.italic,
+            underline: if span.style.link {
+                egui::Stroke::new(1.0, link_color)
+            } else {
+                egui::Stroke::NONE
+            },
+            background: if span.style.code {
+                egui::Color32::from_black_alpha(40)
+            } else {
+                egui::Color32::TRANSPARENT
+            },
+            background_margin: if span.style.code {
+                egui::Margin::symmetric(2, 0)
+            } else {
+                egui::Margin::ZERO
+            },
+            background_corner_radius: egui::CornerRadius::same(2),
+            ..Default::default()
+        };
+        job.append(&span.text, 0.0, format);
+    }
+    job.wrap.max_width = wrap_width;
+    job
+}
+
+fn word_at_position(
+    painted: &PaintedEpubBlock,
+    words: &[Range<usize>],
+    position: egui::Pos2,
+) -> Option<usize> {
+    let (galley, text_pos) = painted.text.as_ref()?;
+    word_at(galley, words, position, *text_pos)
 }
 
 fn paragraph_offsets(heights: &[f32]) -> Vec<f32> {
@@ -1850,5 +2335,30 @@ mod tests {
         for (scaled, original) in heights.iter().zip(&at_default) {
             assert!((scaled - original * 2.0).abs() < f32::EPSILON);
         }
+    }
+
+    #[test]
+    fn epub_blocks_paint_at_every_zoom_extreme() {
+        let document = crate::epub_reader::EpubReaderDocument::open(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/epub/rich.epub"),
+        )
+        .unwrap();
+
+        egui::__run_test_ui(|ui| {
+            ui.set_width(640.0);
+            for font_size in [8.0, 16.0, 40.0] {
+                for block in document.blocks() {
+                    let rect = egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(640.0, 20.0),
+                    );
+                    let painted =
+                        paint_epub_block(ui, block, rect, font_size, false, None, None);
+
+                    assert!(painted.rect.height().is_finite());
+                    assert!(painted.rect.height() > 0.0);
+                }
+            }
+        });
     }
 }
