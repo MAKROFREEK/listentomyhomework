@@ -15,6 +15,10 @@ character boxes directly and run the same geometry and normalization code.
 
 - Ligatures expand (`ﬁ` to `fi`, `ﬄ` to `ffl`), curly quotes become ASCII
   quotes, and en/em dashes and minus signs become `-`.
+- `pdf_skip::document` removes repeated headers, footers, page numbers,
+  footnote blocks, superscript references, table rows, figure labels, rotated
+  text, and watermark-sized text before paragraphs are built. See
+  `.agents/docs/manual-pdf-skip.md`.
 - Wrapped lines join with a space. A line ending in a word hyphen joins the
   next line without a space; the hyphen is removed when the next line starts
   lowercase. A genuine compound such as `Anglo-` + `Saxon` keeps its hyphen.

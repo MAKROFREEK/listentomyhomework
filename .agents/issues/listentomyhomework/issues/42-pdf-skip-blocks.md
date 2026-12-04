@@ -6,7 +6,7 @@ Type: task
 
 **Blocked by:** 39 (geometric reconstruction and column order)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Repeated headers, footers, and page numbers are skipped.
 - [ ] Footnote blocks and superscript references are skipped.

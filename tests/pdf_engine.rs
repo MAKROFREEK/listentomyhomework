@@ -70,6 +70,12 @@ fn page_text_and_character_boxes_are_available() {
             .iter()
             .any(|character| character.bounds.width() > 0.0)
     );
+    assert!(
+        first
+            .chars
+            .iter()
+            .all(|character| character.rotation_degrees.abs() < 1.0)
+    );
 
     let second = engine.page(1).expect("second page");
     assert!(

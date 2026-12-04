@@ -2,6 +2,7 @@ use std::fmt;
 
 use crate::pdf::PdfPage;
 use crate::pdf_layout::{self, PdfParagraph};
+use crate::pdf_skip;
 
 /// The minimum number of damaged characters before a page counts as an
 /// unreadable text layer.
@@ -38,13 +39,16 @@ impl std::error::Error for PdfTextError {}
 /// instead of producing mojibake narration.
 pub fn document(pages: &[PdfPage]) -> Result<Vec<PdfParagraph>, PdfTextError> {
     let mut paragraphs: Vec<PdfParagraph> = Vec::new();
+    let filtered = pdf_skip::document(pages);
 
-    for (page_index, page) in pages.iter().enumerate() {
+    for ((page_index, page), page_lines) in pages.iter().enumerate().zip(filtered) {
         if is_unreadable(page) {
             return Err(PdfTextError::UnreadableTextLayer { page_index });
         }
 
-        for (paragraph_index, paragraph) in pdf_layout::paragraphs(page).iter().enumerate() {
+        for (paragraph_index, paragraph) in
+            pdf_layout::paragraphs_from(page_lines).iter().enumerate()
+        {
             let paragraph = normalize(paragraph);
             if paragraph.text.is_empty() {
                 continue;
@@ -257,6 +261,7 @@ mod tests {
                     origin_x: left,
                     origin_y: baseline,
                     font_size,
+                    rotation_degrees: 0.0,
                 });
             }
         }
@@ -344,7 +349,7 @@ mod tests {
     #[test]
     fn a_font_change_blocks_page_break_stitching() {
         let first = page(&["A heading without punctuation"]);
-        let second = page_with_font(&["A body paragraph follows."], 9.0);
+        let second = page_with_font(&["A body paragraph follows."], 15.0);
 
         let paragraphs = document(&[first, second]).unwrap();
 
@@ -377,6 +382,7 @@ mod tests {
                 origin_x: index as f32 * 7.0,
                 origin_y: 700.0,
                 font_size: 12.0,
+                rotation_degrees: 0.0,
             })
             .collect();
 
@@ -405,6 +411,7 @@ mod tests {
                 origin_x: index as f32 * 7.0,
                 origin_y: 700.0,
                 font_size: 12.0,
+                rotation_degrees: 0.0,
             })
             .collect();
 

@@ -98,7 +98,12 @@ pub fn lines(page: &PdfPage) -> Vec<PdfLine> {
 
 /// Reconstructs visual paragraphs from the ordered lines.
 pub fn paragraphs(page: &PdfPage) -> Vec<PdfParagraph> {
-    let lines = lines(page);
+    paragraphs_from(lines(page))
+}
+
+/// Reconstructs visual paragraphs from lines that a caller has already
+/// reconstructed and filtered.
+pub fn paragraphs_from(lines: Vec<PdfLine>) -> Vec<PdfParagraph> {
     if lines.is_empty() {
         return Vec::new();
     }
@@ -338,7 +343,7 @@ fn horizontal_gap(character: &PdfChar, left: f32, right: f32) -> f32 {
     }
 }
 
-fn line_text(chars: &[PdfChar]) -> String {
+pub(crate) fn line_text(chars: &[PdfChar]) -> String {
     let mut text = String::new();
     let mut previous: Option<&PdfChar> = None;
 
@@ -505,6 +510,7 @@ mod tests {
                 origin_x: item["origin_x"].as_f64().unwrap() as f32,
                 origin_y: item["origin_y"].as_f64().unwrap() as f32,
                 font_size: item["font_size"].as_f64().unwrap() as f32,
+                rotation_degrees: item["rotation_degrees"].as_f64().unwrap_or(0.0) as f32,
             })
             .collect();
 

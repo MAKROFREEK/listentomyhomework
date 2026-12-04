@@ -43,6 +43,8 @@ pub struct PdfChar {
     pub origin_x: f32,
     pub origin_y: f32,
     pub font_size: f32,
+    /// Rotation of the glyph in degrees. Upright text is near zero.
+    pub rotation_degrees: f32,
 }
 
 /// The geometric extraction result for one page.
@@ -379,6 +381,7 @@ impl PdfEngine for PdfiumEngine {
             };
             let bounds = character.tight_bounds()?;
             let (origin_x, origin_y) = character.origin()?;
+            let rotation_degrees = character.angle_degrees().unwrap_or(0.0);
             chars.push(PdfChar {
                 text: value,
                 bounds: PdfBox {
@@ -390,6 +393,7 @@ impl PdfEngine for PdfiumEngine {
                 origin_x: origin_x.value,
                 origin_y: origin_y.value,
                 font_size: character.scaled_font_size().value,
+                rotation_degrees,
             });
             text_indices.push(character.index());
         }

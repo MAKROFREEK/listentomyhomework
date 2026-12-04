@@ -23,6 +23,7 @@ fn main() {
                 "origin_x": character.origin_x,
                 "origin_y": character.origin_y,
                 "font_size": character.font_size,
+                "rotation_degrees": character.rotation_degrees,
             })
         })
         .collect::<Vec<_>>();

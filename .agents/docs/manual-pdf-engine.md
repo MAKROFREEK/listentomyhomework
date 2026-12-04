@@ -43,9 +43,9 @@ specific library.
 ## Extraction contract
 
 `PdfPage.text` is PDFium's page text. `PdfPage.chars` is one entry per mapped
-character with tight bounds, baseline origin, and scaled font size, all in PDF
-points with the origin at the bottom-left of the page. Unmapped characters may
-appear as replacement or private-use code points; ticket 41's
-`pdf_text::is_unreadable` rejects pages that are mostly damaged, and ticket 45
-owns pages with no text. Reading order and paragraph reconstruction stay in
-ticket 39, not in this seam.
+character with tight bounds, baseline origin, scaled font size, and glyph
+rotation, all in PDF points with the origin at the bottom-left of the page.
+Unmapped characters may appear as replacement or private-use code points;
+ticket 41's `pdf_text::is_unreadable` rejects pages that are mostly damaged,
+and ticket 45 owns pages with no text. Reading order and paragraph
+reconstruction stay in ticket 39, not in this seam.
