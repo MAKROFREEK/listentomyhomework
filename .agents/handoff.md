@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 41, `.agents/issues/listentomyhomework/issues/41-pdf-normalization.md` (PDF text normalization)
+**Next focus:** ticket 42, `.agents/issues/listentomyhomework/issues/42-pdf-skip-blocks.md` (skip headers, footers, footnotes, and figures)
 
 ## State
 
-Ticket 40 is resolved in `6403ce8`; tickets 02, 03, 05, and 16–40 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 41 is resolved in `bd91c2c`; tickets 02, 03, 05, and 16–41 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -45,6 +45,7 @@ Ticket 40 is resolved in `6403ce8`; tickets 02, 03, 05, and 16–40 are resolved
 - `PdfPage.structure_order` holds character indices in tagged structure-tree order when the page has usable tags.
 - `pdf_layout::lines` sorts clustered lines by their lowest structure rank when that order is present, and falls back to geometric order otherwise.
 - Golden PDF geometry fixtures live in `tests/fixtures/pdf_layout/` as PDFium character dumps plus hand-reviewed expected lines, columns, and paragraphs, including the tagged fixture's structure order.
+- `pdf_text::document` reconstructs every page, normalises speech text, skips empty pages, stitches continuations across page breaks, and returns `PdfTextError::UnreadableTextLayer` for damaged text layers.
 - `src/perf.rs` and `LISTENTOMYHOMEWORK_PERF_*` drive a manual scroll/zoom/RSS benchmark; `scripts/perf-bench.sh` and `scripts/make-perf-doc.sh` run it on a deterministic 1.18 MB, 1,906-paragraph document.
 - Scroll p95 is 1.65 ms worst and zoom p95 is 5.82 ms worst against 16.67 ms. Peak RSS with the model loaded and cold synthesis is 1645.9 MB against the relaxed 2.0 GB budget.
 - The memory budget is now 2.0 GB. Model load alone is about 822 MB; cold continuous synthesis settles around 1.65 GB, so the original 1.5 GB target was not met.
@@ -69,16 +70,17 @@ Kokoro throughput and thread settings are wired. General settings work is not wi
 14. `.agents/docs/manual-memory-scroll.md` — scroll/zoom frame times and RSS measurement from ticket 37.
 15. `.agents/docs/manual-pdf-engine.md` — PDFium install and PDF fixture checks from ticket 38.
 16. `.agents/docs/manual-pdf-geometry.md` — line, paragraph, and column fixture checks from ticket 39.
+17. `.agents/docs/manual-pdf-text.md` — normalization, dehyphenation, page stitching, and unreadable-layer rules from ticket 41.
 
-## Next ticket: PDF text normalization
+## Next ticket: PDF skip blocks
 
-Ticket 41 `.agents/issues/listentomyhomework/issues/41-pdf-normalization.md`
-expands ligatures, normalises smart quotes and dashes, removes line-end
-hyphenation, joins wrapped lines, stitches paragraphs across page breaks, and
-reports unreadable text layers as a typed error.
+Ticket 42 `.agents/issues/listentomyhomework/issues/42-pdf-skip-blocks.md` drops
+repeated headers, footers, page numbers, footnote blocks, superscript
+references, table cell text, figure labels, rotated text, and watermark-sized
+text before narration.
 
-Tickets 42–43 then drop skip blocks and detect verse before the PDF reader
-slice in 44. Ticket 64 is the visual target for the reader layout.
+Tickets 43 then detects verse before the PDF reader slice in 44. Ticket 64 is
+the visual target for the reader layout.
 
 ## Decisions recorded in code and tickets
 
@@ -130,7 +132,7 @@ slice in 44. Ticket 64 is the visual target for the reader layout.
 - The RSS number is cold-cache playback high-water, not model-load RSS. Model load alone is about 822 MB; 20 seconds of cold synthesis/playback peaks around 1.65 GB.
 - PDFium is pinned to `bblanchon/pdfium-binaries` tag `chromium/8125` (PDFium 158.0.8125.0, BSD-3-Clause) in `scripts/install-pdfium.sh`. The tarball SHA-256 is `e1c3ce6e…d6659` and the Linux x64 library SHA-256 is `1c251efc…ca723`; the script verifies both before installing under `target/pdfium/lib`.
 - The PDFium binary is not committed. `PdfiumEngine::open` resolves `LISTENTOMYHOMEWORK_PDFIUM`, then `<app-data>/pdfium`, the executable directory, the debug `target/pdfium/lib` install, then the system library. PDF fixture tests print a skip and return when none is present, so `cargo test` stays offline.
-- PDF geometry uses PDF points with a bottom-left page origin. `PdfPage.chars` omits characters without a Unicode mapping; ticket 45 owns classifying an unreadable text layer.
+- PDF geometry uses PDF points with a bottom-left page origin. `PdfPage.chars` holds mapped characters; characters without a mapping may appear as replacement or private-use code points. Ticket 41's `pdf_text::is_unreadable` rejects mostly damaged layers, and ticket 45 owns pages with no text.
 - `pdfium-render` 0.9.6 is pinned to the `pdfium_8125` API with `thread_safe`; `Pdfium` bindings are process-wide and initialized once, so a document borrows the leaked instance for its lifetime.
 - `pdf_layout::lines` uses baseline tolerance `0.3 * font`, horizontal line continuity `2.5 * font + 2`, and inline space insertion above `0.18 * font`. Column gutters are detected from narrow line extents with a minimum width of `1.25 * font`.
 - Paragraph breaks use a column or spanning change, a font-size change over 15%, a baseline gap over `1.9 * font`, a baseline rise of more than `1 * font`, or a first-line indent over `0.75 * font` relative to the column's left edge. The rise rule keeps structure-ordered and spanning blocks from merging when reading order jumps upward.
@@ -140,6 +142,9 @@ slice in 44. Ticket 64 is the visual target for the reader layout.
 - `PdfiumEngine` opens a second low-level document handle from the same path solely for the structure walk; `pdfium-render` 0.9.6 exposes no page handle for structure-tree calls. `StructureDocument` closes that handle on drop.
 - The structure walk is depth-capped at 64. Marked content inside `BT`/`ET` is visible to PDFium; tagged fixture content streams must put `BDC`/`EMC` inside the text object or `FPDFPageObj_GetMarkedContentID` returns -1.
 - `pdf_layout` uses structure order only at line granularity. Characters inside a line still sort left-to-right, and untagged whitespace does not affect a line's rank.
+- PDF speech text is rebuilt from `PdfParagraph.lines`, never from the already-joined paragraph text. Wrapped lines join with one space; a word hyphen joins lowercase continuations without the hyphen, while `Anglo-` + `Saxon` keeps it.
+- Page-break stitching merges only the first paragraph of a page into the previous page's last paragraph, only when the previous text has no terminal `.!?…` and both paragraphs use the same font size within 15%.
+- Unreadable-layer detection requires at least 8 damaged characters and a 20% damaged share, or 2 common mojibake markers and a 10% share. A page with text but no mapped characters is also unreadable; an empty page is not.
 
 ## Watch out
 
@@ -150,9 +155,9 @@ slice in 44. Ticket 64 is the visual target for the reader layout.
 - Default tests must stay offline and use temporary app-data directories.
 - PDF fixture tests need `scripts/install-pdfium.sh` or `LISTENTOMYHOMEWORK_PDFIUM`; without a library they skip. Do not commit the 7.7 MB `libpdfium.so` or download it at test time.
 - Keep PDF parsing behind `pdf::PdfEngine`. The reader and TTS layers must not import `pdfium-render`; `pdf_layout` consumes `PdfChar` geometry only.
-- `pdf_layout` is page-local and heuristic. Do not put normalisation, dehyphenation, page-break stitching, skip blocks, or verse detection there; tickets 41–43 own those.
+- `pdf_layout` is page-local and heuristic. Keep normalisation, dehyphenation, and page-break stitching in `pdf_text`; tickets 42–43 own skip blocks and verse detection.
 - Keep `PdfLine.chars` with the reconstructed line. PDF click, selection, and highlight mapping need the original character boxes.
-- Text joining between lines is a plain space for now. A line ending in a hyphen will read as `word- next` until ticket 41 removes the break hyphen.
+- `pdf_text::document` skips empty pages without an error and returns one `UnreadableTextLayer { page_index }` error for the first damaged page. Ticket 44 owns associating stitched paragraphs with page renders.
 - A spanning line below the top of the columns is appended after every column. Mid-page full-width blocks are not interleaved by vertical position; revisit only if a real fixture needs it.
 - PDFium bindings are process-wide and initialized once by the first `Pdfium::new`; later library paths do not replace them. Pass one pinned library per process, and do not unload it while a document lives.
 - `PdfPageStructureTree` in `pdfium-render` 0.9.6 has no public element accessors. Keep structure extraction behind `pdf.rs` and do not leak raw PDFium handles into `pdf_layout` or the reader.
