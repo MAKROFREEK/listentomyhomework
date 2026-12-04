@@ -181,6 +181,16 @@ fn append_verse_line(
     sources.extend_from_slice(line_sources);
 }
 
+/// Returns true when a page carries extractable text. A scanned page has no
+/// non-whitespace text and no mapped characters.
+pub fn has_text(page: &PdfPage) -> bool {
+    !page.text.trim().is_empty()
+        || page
+            .chars
+            .iter()
+            .any(|character| !character.text.is_whitespace())
+}
+
 /// Returns true when a page's extracted text is too damaged to narrate.
 pub fn is_unreadable(page: &PdfPage) -> bool {
     if page.chars.is_empty() && !page.text.trim().is_empty() {
@@ -581,5 +591,15 @@ mod tests {
         let page = page(&["Ordinary text, with punctuation!"]);
 
         assert!(!is_unreadable(&page));
+        assert!(has_text(&page));
+    }
+
+    #[test]
+    fn a_page_without_extractable_text_is_scanned() {
+        assert!(!has_text(&page(&[])));
+
+        let mut whitespace = page(&[]);
+        whitespace.text = " \n\t".to_owned();
+        assert!(!has_text(&whitespace));
     }
 }

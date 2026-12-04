@@ -3,10 +3,23 @@ use std::path::Path;
 
 use crate::app_data::AppData;
 use crate::document::Document;
-use crate::pdf::{PdfEngine, PdfError, PdfPage, PdfiumEngine};
+use crate::pdf::{PdfEngine, PdfError, PdfPage, PdfPageImage, PdfiumEngine};
 use crate::pdf_layout::{PdfCharSource, PdfLine, PdfParagraph};
 use crate::pdf_text::{self, PdfTextError};
 use crate::reading::word_ranges;
+
+/// Fixed render scale for scanned page images, in pixels per PDF point.
+const SCANNED_PAGE_SCALE: f32 = 2.0;
+/// Upper bound so a pathological page does not allocate an enormous texture.
+const MAX_SCANNED_PAGE_WIDTH: u32 = 4096;
+
+/// How a reader page can be displayed. Text pages use the reconstructed
+/// paragraphs; scanned pages fall back to a rendered page image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReaderPageState {
+    Text,
+    Scanned { image: Option<PdfPageImage> },
+}
 
 /// One page of a PDF reader document. Paragraphs are grouped by the page that
 /// holds their source lines; a paragraph stitched across a page break appears
@@ -16,7 +29,25 @@ pub struct ReaderPage {
     pub index: usize,
     pub width: f32,
     pub height: f32,
+    pub state: ReaderPageState,
     pub paragraphs: Vec<PageParagraph>,
+}
+
+impl ReaderPage {
+    pub fn is_text(&self) -> bool {
+        matches!(self.state, ReaderPageState::Text)
+    }
+
+    pub fn is_scanned(&self) -> bool {
+        matches!(self.state, ReaderPageState::Scanned { .. })
+    }
+
+    pub fn image(&self) -> Option<&PdfPageImage> {
+        match &self.state {
+            ReaderPageState::Scanned { image } => image.as_ref(),
+            ReaderPageState::Text => None,
+        }
+    }
 }
 
 /// The lines of one visual paragraph that live on a page.
@@ -85,7 +116,22 @@ impl PdfReaderDocument {
             let page = engine.page(index)?;
             pages.push(page);
         }
-        Self::from_pages(&pages)
+        let mut document = Self::from_pages(&pages)?;
+
+        for reader_page in &mut document.pages {
+            let Some(source) = pages.get(reader_page.index) else {
+                continue;
+            };
+            if !reader_page.is_scanned() || reader_page.image().is_some() {
+                continue;
+            }
+            let target_width = scanned_page_width(source.width);
+            if let Ok(image) = engine.render_page(reader_page.index, target_width) {
+                reader_page.state = ReaderPageState::Scanned { image: Some(image) };
+            }
+        }
+
+        Ok(document)
     }
 
     pub fn from_pages(pages: &[PdfPage]) -> Result<Self, PdfReaderError> {
@@ -98,11 +144,19 @@ impl PdfReaderDocument {
         let mut reader_pages = pages
             .iter()
             .enumerate()
-            .map(|(index, page)| ReaderPage {
-                index,
-                width: page.width,
-                height: page.height,
-                paragraphs: Vec::new(),
+            .map(|(index, page)| {
+                let state = if pdf_text::has_text(page) {
+                    ReaderPageState::Text
+                } else {
+                    ReaderPageState::Scanned { image: None }
+                };
+                ReaderPage {
+                    index,
+                    width: page.width,
+                    height: page.height,
+                    state,
+                    paragraphs: Vec::new(),
+                }
             })
             .collect::<Vec<_>>();
 
@@ -130,6 +184,21 @@ impl PdfReaderDocument {
 
     pub fn page_count(&self) -> usize {
         self.pages.len()
+    }
+
+    /// True when at least one page carries extractable text. A mixed document
+    /// stays readable; a fully scanned document shows the zero-text state.
+    pub fn has_text(&self) -> bool {
+        self.pages.iter().any(ReaderPage::is_text)
+    }
+
+    /// First page that can receive a browse cursor. Cursor navigation is
+    /// paragraph-based, so scanned pages are skipped automatically.
+    pub fn first_text_page(&self) -> Option<usize> {
+        self.pages
+            .iter()
+            .find(|page| page.is_text())
+            .map(|page| page.index)
     }
 
     pub fn paragraph_sources(&self, index: usize) -> Option<&[Option<PdfCharSource>]> {
@@ -198,6 +267,12 @@ impl Document for PdfReaderDocument {
     }
 }
 
+/// Pixel width used for a scanned page image.
+fn scanned_page_width(page_width: f32) -> u32 {
+    let scaled = (page_width.max(1.0) * SCANNED_PAGE_SCALE).round();
+    (scaled as u32).clamp(1, MAX_SCANNED_PAGE_WIDTH)
+}
+
 /// Splits one paragraph's lines into consecutive runs that share a page.
 fn page_runs(lines: &[PdfLine]) -> Vec<(usize, Vec<PdfLine>)> {
     let mut runs: Vec<(usize, Vec<PdfLine>)> = Vec::new();
@@ -215,7 +290,7 @@ fn page_runs(lines: &[PdfLine]) -> Vec<(usize, Vec<PdfLine>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pdf::{PdfBox, PdfChar};
+    use crate::pdf::{PdfBox, PdfChar, PdfEngine, PdfError, PdfPageImage};
 
     fn page(lines: &[&str]) -> PdfPage {
         let font_size = 12.0;
@@ -326,5 +401,69 @@ mod tests {
         assert_eq!(document.target_at(0, 73.0, 706.0), Some((0, Some(0))));
         assert_eq!(document.target_at(0, 115.0, 706.0), Some((0, Some(1))));
         assert_eq!(document.target_at(0, 1.0, 1.0), None);
+    }
+
+    struct FakeEngine {
+        pages: Vec<PdfPage>,
+    }
+
+    impl PdfEngine for FakeEngine {
+        fn page_count(&self) -> usize {
+            self.pages.len()
+        }
+
+        fn page(&self, index: usize) -> Result<PdfPage, PdfError> {
+            Ok(self.pages[index].clone())
+        }
+
+        fn render_page(&self, _index: usize, _target_width: u32) -> Result<PdfPageImage, PdfError> {
+            Ok(PdfPageImage {
+                width: 2,
+                height: 1,
+                rgba: vec![255, 0, 0, 255, 0, 255, 0, 255],
+            })
+        }
+    }
+
+    #[test]
+    fn scanned_pages_keep_their_place_and_skip_the_cursor() {
+        let document = document(&[page(&[]), page(&["Readable text."])]);
+
+        assert!(document.has_text());
+        assert!(document.pages()[0].is_scanned());
+        assert!(document.pages()[0].paragraphs.is_empty());
+        assert!(document.pages()[1].is_text());
+        assert_eq!(document.first_text_page(), Some(1));
+        assert_eq!(document.page_of_paragraph(0), Some(1));
+        assert_eq!(document.target_at(0, 1.0, 1.0), None);
+    }
+
+    #[test]
+    fn a_document_with_no_text_pages_reports_no_text() {
+        let document = document(&[page(&[]), page(&[])]);
+
+        assert!(!document.has_text());
+        assert!(document.paragraphs().is_empty());
+        assert_eq!(document.first_text_page(), None);
+        assert!(document.pages().iter().all(ReaderPage::is_scanned));
+    }
+
+    #[test]
+    fn opening_through_an_engine_renders_only_scanned_pages() {
+        let engine = FakeEngine {
+            pages: vec![page(&[]), page(&["Readable text."])],
+        };
+
+        let document = PdfReaderDocument::from_engine(&engine).expect("pdf reader document");
+
+        assert_eq!(
+            document.pages()[0].image(),
+            Some(&PdfPageImage {
+                width: 2,
+                height: 1,
+                rgba: vec![255, 0, 0, 255, 0, 255, 0, 255],
+            })
+        );
+        assert!(document.pages()[1].image().is_none());
     }
 }

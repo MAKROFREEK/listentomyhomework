@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use pdfium_render::prelude::{
-    FPDF_DOCUMENT, FPDF_PAGE, FPDF_STRUCTELEMENT, PdfDocument, Pdfium, PdfiumError,
-    PdfiumLibraryBindings, PdfiumLibraryBindingsAccessor,
+    FPDF_DOCUMENT, FPDF_PAGE, FPDF_STRUCTELEMENT, PdfDocument, PdfRenderConfig, Pdfium,
+    PdfiumError, PdfiumLibraryBindings, PdfiumLibraryBindingsAccessor,
 };
 
 use crate::app_data::AppData;
@@ -64,11 +64,23 @@ pub struct PdfPage {
     pub structure_order: Option<Vec<usize>>,
 }
 
+/// A rendered page image as tightly packed RGBA8 pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PdfPageImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
 /// Seam over a PDF extraction backend. Reading order and paragraph
 /// reconstruction belong to the caller, not the engine.
 pub trait PdfEngine {
     fn page_count(&self) -> usize;
     fn page(&self, index: usize) -> Result<PdfPage, PdfError>;
+
+    /// Renders one page to RGBA8 at the requested pixel width. Scanned pages
+    /// use this instead of a text layer.
+    fn render_page(&self, index: usize, target_width: u32) -> Result<PdfPageImage, PdfError>;
 }
 
 #[derive(Debug)]
@@ -410,6 +422,24 @@ impl PdfEngine for PdfiumEngine {
             width: size.width().value,
             height: size.height().value,
             structure_order,
+        })
+    }
+
+    fn render_page(&self, index: usize, target_width: u32) -> Result<PdfPageImage, PdfError> {
+        let page_count = self.page_count();
+        if index >= page_count {
+            return Err(PdfError::PageOutOfBounds { index, page_count });
+        }
+
+        let page = self.document.pages().get(index as i32)?;
+        let width = i32::try_from(target_width).unwrap_or(1).max(1);
+        let config = PdfRenderConfig::new().set_target_width(width);
+        let bitmap = page.render_with_config(&config)?;
+
+        Ok(PdfPageImage {
+            width: u32::try_from(bitmap.width()).unwrap_or(0),
+            height: u32::try_from(bitmap.height()).unwrap_or(0),
+            rgba: bitmap.as_rgba_bytes(),
         })
     }
 }

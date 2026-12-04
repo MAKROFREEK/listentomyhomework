@@ -64,3 +64,41 @@ fn columns_keep_their_reading_order() {
         "{paragraphs:?}"
     );
 }
+
+#[test]
+fn a_scanned_page_renders_its_image_and_keeps_its_place() {
+    let Some(document) = open_pdf("mixed.pdf") else {
+        return;
+    };
+
+    assert_eq!(document.page_count(), 2);
+    assert!(document.has_text());
+    assert_eq!(document.first_text_page(), Some(1));
+    assert!(document.pages()[0].is_scanned());
+    assert!(document.pages()[0].paragraphs.is_empty());
+    assert!(document.pages()[1].is_text());
+    assert_eq!(document.paragraphs(), ["Text page."]);
+
+    let image = document.pages()[0].image().expect("rendered page image");
+    assert!(image.width > 0);
+    assert!(image.height > 0);
+    assert_eq!(
+        image.rgba.len(),
+        image.width as usize * image.height as usize * 4
+    );
+    assert!(document.pages()[1].image().is_none());
+}
+
+#[test]
+fn a_fully_scanned_document_reports_no_text() {
+    let Some(document) = open_pdf("scanned.pdf") else {
+        return;
+    };
+
+    assert_eq!(document.page_count(), 1);
+    assert!(!document.has_text());
+    assert!(document.paragraphs().is_empty());
+    assert!(document.pages()[0].is_scanned());
+    assert!(document.pages()[0].image().is_some());
+    assert_eq!(document.first_text_page(), None);
+}

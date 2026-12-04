@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -95,6 +96,7 @@ pub struct ReaderApp {
     paragraph_heights: Vec<f32>,
     layout_font_size: f32,
     layout_width: f32,
+    pdf_textures: HashMap<usize, egui::TextureHandle>,
 }
 
 impl Default for ReaderApp {
@@ -127,6 +129,7 @@ impl Default for ReaderApp {
             paragraph_heights: Vec::new(),
             layout_font_size: 0.0,
             layout_width: 0.0,
+            pdf_textures: HashMap::new(),
         }
     }
 }
@@ -227,6 +230,7 @@ impl ReaderApp {
                 self.paragraph_heights.clear();
                 self.layout_font_size = 0.0;
                 self.layout_width = 0.0;
+                self.pdf_textures.clear();
                 self.current = Some(OpenDocument { record, content });
             }
             Err(error) => self.error = Some(error),
@@ -718,6 +722,12 @@ impl ReaderApp {
         let page_left = ((content_width - page_width) / 2.0).max(0.0);
         let accent = ui.visuals().selection.stroke.color;
 
+        if !pdf.has_text() {
+            ui.heading("No text found");
+            ui.separator();
+        }
+
+        let mut textures = std::mem::take(&mut self.pdf_textures);
         let mut scroll = egui::ScrollArea::both()
             .id_salt("reading_view")
             .auto_shrink([false, false]);
@@ -753,6 +763,26 @@ impl ReaderApp {
                 };
                 ui.painter()
                     .rect_filled(page_rect, 2.0, egui::Color32::WHITE);
+
+                if let Some(image) = page.image() {
+                    let texture = textures.entry(page.index).or_insert_with(|| {
+                        let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                            [image.width as usize, image.height as usize],
+                            &image.rgba,
+                        );
+                        ui.ctx().load_texture(
+                            format!("pdf-page-{}", page.index),
+                            pixels,
+                            egui::TextureOptions::LINEAR,
+                        )
+                    });
+                    ui.painter().image(
+                        texture.id(),
+                        page_rect,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                }
 
                 for page_paragraph in &page.paragraphs {
                     let paragraph = page_paragraph.paragraph;
@@ -822,6 +852,25 @@ impl ReaderApp {
                     }
                 }
 
+                if page.is_scanned() {
+                    let band = egui::Rect::from_center_size(
+                        page_rect.center(),
+                        egui::vec2(page_rect.width() * 0.7, 32.0),
+                    );
+                    ui.painter().rect_filled(
+                        band,
+                        4.0,
+                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 220),
+                    );
+                    ui.painter().text(
+                        band.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "No text on this page",
+                        egui::FontId::proportional(16.0),
+                        egui::Color32::BLACK,
+                    );
+                }
+
                 let response = ui.interact(
                     page_rect,
                     ui.scope_id().with(("pdf_page", page.index)),
@@ -851,6 +900,7 @@ impl ReaderApp {
             }
         });
 
+        self.pdf_textures = textures;
         self.scroll_offset = output.state.unclamped_offset().y;
 
         if snap_to_spoken && let Some(rect) = spoken_rect {

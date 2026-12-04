@@ -170,3 +170,45 @@ fn malformed_structure_tree_falls_back_to_geometry() {
         ["First paragraph.", "Second paragraph."]
     );
 }
+
+#[test]
+fn a_scanned_page_renders_to_rgba_pixels() {
+    let Some(engine) = open_pdf("scanned.pdf") else {
+        return;
+    };
+
+    let image = engine.render_page(0, 200).expect("rendered page");
+
+    assert_eq!(image.width, 200);
+    assert!(image.height > 0);
+    assert_eq!(
+        image.rgba.len(),
+        image.width as usize * image.height as usize * 4
+    );
+    assert!(
+        image
+            .rgba
+            .chunks(4)
+            .any(|pixel| pixel[1] > pixel[0] && pixel[1] > pixel[2]),
+        "expected the green page rectangle in the rendering"
+    );
+}
+
+#[test]
+fn rendering_an_out_of_bounds_page_is_a_typed_error() {
+    let Some(engine) = open_fixture() else {
+        return;
+    };
+
+    let error = engine
+        .render_page(2, 200)
+        .expect_err("out-of-bounds page image");
+
+    assert!(matches!(
+        error,
+        PdfError::PageOutOfBounds {
+            index: 2,
+            page_count: 2
+        }
+    ));
+}
