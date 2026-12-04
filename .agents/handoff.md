@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 43, `.agents/issues/listentomyhomework/issues/43-pdf-verse.md` (PDF verse and poetry detection)
+**Next focus:** ticket 44, `.agents/issues/listentomyhomework/issues/44-pdf-reader-slice.md` (PDF reader slice)
 
 ## State
 
-Ticket 42 is resolved in `248321e`; tickets 02, 03, 05, and 16–42 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 43 is resolved in `1bbc586`; tickets 02, 03, 05, and 16–43 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -48,6 +48,7 @@ Ticket 42 is resolved in `248321e`; tickets 02, 03, 05, and 16–42 are resolved
 - `pdf_text::document` reconstructs every page, normalises speech text, skips empty pages, stitches continuations across page breaks, and returns `PdfTextError::UnreadableTextLayer` for damaged text layers.
 - `pdf_skip::document` drops repeated headers and footers, page numbers, footnote blocks, superscripts, table rows, figure labels, rotated text, and watermark-sized text before paragraphs are built.
 - `PdfChar.rotation_degrees` carries PDFium's glyph angle so the skip pass can reject rotated text.
+- `PdfParagraph.verse` marks short, left-aligned stanzas separated by a stanza gap. `pdf_text::normalize` keeps their line breaks as `\n` and skips de-hyphenation; `tts::segment` treats every newline as a hard TTS block boundary.
 - `src/perf.rs` and `LISTENTOMYHOMEWORK_PERF_*` drive a manual scroll/zoom/RSS benchmark; `scripts/perf-bench.sh` and `scripts/make-perf-doc.sh` run it on a deterministic 1.18 MB, 1,906-paragraph document.
 - Scroll p95 is 1.65 ms worst and zoom p95 is 5.82 ms worst against 16.67 ms. Peak RSS with the model loaded and cold synthesis is 1645.9 MB against the relaxed 2.0 GB budget.
 - The memory budget is now 2.0 GB. Model load alone is about 822 MB; cold continuous synthesis settles around 1.65 GB, so the original 1.5 GB target was not met.
@@ -74,15 +75,18 @@ Kokoro throughput and thread settings are wired. General settings work is not wi
 16. `.agents/docs/manual-pdf-geometry.md` — line, paragraph, and column fixture checks from ticket 39.
 17. `.agents/docs/manual-pdf-text.md` — normalization, dehyphenation, page stitching, and unreadable-layer rules from ticket 41.
 18. `.agents/docs/manual-pdf-skip.md` — header/footer, footnote, table, rotation, watermark, and superscript skip rules from ticket 42.
+19. `.agents/docs/manual-pdf-verse.md` — stanza detection and line-break preservation from ticket 43.
 
-## Next ticket: PDF verse
+## Next ticket: PDF reader slice
 
-Ticket 43 `.agents/issues/listentomyhomework/issues/43-pdf-verse.md` detects
-verse by short lines with a consistent left margin and stanza gaps, preserves
-line breaks, and avoids regressing prose with occasional short lines.
-
-Ticket 44 then builds the PDF reader slice. Ticket 64 is the visual target for
+Ticket 44 `.agents/issues/listentomyhomework/issues/44-pdf-reader-slice.md`
+builds the PDF reader slice: page rendering, the reading view, click and
+highlight mapping, and scanned-page states. Ticket 64 is the visual target for
 the reader layout.
+
+Verse already survives as `PdfParagraph.verse` plus `\n` in the paragraph text.
+`PdfLine` has no page index yet; stitched paragraphs keep per-page bounds, so
+the reader slice must associate merged lines with their source pages.
 
 ## Decisions recorded in code and tickets
 
@@ -152,6 +156,9 @@ the reader layout.
 - Table rows are three or more short fragments on one baseline, two or more short fragments on one column and baseline, or any line with two internal gaps above `1.8 * font`.
 - Rotated text is skipped when the median glyph angle exceeds 15 degrees. Watermark-sized text is 2.5 times body or larger; large text at 1.5 times body repeated on half the pages is also skipped.
 - The `pdf_skip` result stays parallel to the input page list so `pdf_text` keeps page indices for stitching and errors.
+- Verse detection needs two neighbouring short-line stanzas with a stanza gap. A short line is at most 45 non-whitespace characters and at most 55% of the page width; stanza lines need left edges within one font size; the gap is at least 1.5 font sizes. A single stanza with no gap is intentionally not verse.
+- `pdf_text::normalize` keeps verse lines separated by `\n`; prose still joins with spaces and de-hyphenates. `pdf_text::document` does not stitch verse across a page break.
+- `tts::segment` treats `\n` as a hard TTS block boundary, so each verse line becomes its own block. Prose paragraphs carry no newlines, so sentence packing is unchanged. `SEGMENTATION_VERSION` is 2; the cache-key golden digest changed.
 
 ## Watch out
 
@@ -165,6 +172,8 @@ the reader layout.
 - `pdf_layout` is page-local and heuristic. Keep normalisation, dehyphenation, and page-break stitching in `pdf_text`; keep header/footer, footnote, table, rotation, and watermark filtering in `pdf_skip`. Ticket 43 owns verse detection.
 - Keep `PdfLine.chars` with the reconstructed line. PDF click, selection, and highlight mapping need the original character boxes.
 - `pdf_text::document` skips empty pages without an error and returns one `UnreadableTextLayer { page_index }` error for the first damaged page. Ticket 44 owns associating stitched paragraphs with page renders.
+- Verse detection is deliberately conservative: it needs a stanza gap. Do not drop that requirement to catch single-stanza poems without a real fixture; short prose stanzas will regress.
+- Never pass prose text with embedded newlines into `tts::segment`; newlines are now hard block boundaries reserved for verse. Keep `pdf_text` prose joining and `paragraph::segment` behaviour.
 - `pdf_skip` runs before paragraph reconstruction, so skipped lines never become paragraphs. It strips superscript characters from retained lines, so `PdfLine.chars` and `text` stay consistent when a marker is removed.
 - The skip heuristics are deliberately blunt: small body text may be removed if it is below 85% of the dominant font, and wide justified gaps can look like table cells. Revisit with real fixtures before widening the thresholds.
 - A spanning line below the top of the columns is appended after every column. Mid-page full-width blocks are not interleaved by vertical position; revisit only if a real fixture needs it.
@@ -199,7 +208,7 @@ the reader layout.
 
 ## Suggested skills
 
-- `tdd` — ticket 35 throughput and thread-setting slices.
+- `tdd` — ticket 44 reader-slice seams and tests.
 - `code-review` — Standards and Spec review before resolving each ticket.
 - `domain-modeling` — only if G2P terminology settles into new glossary terms.
 
