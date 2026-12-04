@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-03
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 05, `.agents/issues/listentomyhomework/issues/05-segmentation-port.md` (research; unblocks ticket 26)
+**Next focus:** ticket 26, `.agents/issues/listentomyhomework/issues/26-word-timing.md` (implementation)
 
 ## State
 
-Ticket 25 landed in `a448edc`; tickets 02 and 16–25 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 05 is resolved; tickets 02, 05, and 16–25 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -25,16 +25,18 @@ TTS generation and audio playback are not wired into `ReaderApp` yet.
 ## Read first
 
 1. `.agents/issues/listentomyhomework/spec.md` — contract, seams, testing decisions.
-2. `.agents/issues/listentomyhomework/issues/05-segmentation-port.md` — acceptance criteria.
+2. `.agents/issues/listentomyhomework/issues/05-segmentation-port.md` — segmentation and timing rules to port.
 3. `.agents/docs/desires.md` — G2P, segmentation, model delivery, and audio pipeline sections.
 4. `.agents/glossary.md` — use `TTS block`, `Cache key`, `Segmentation version`, and `Document` exactly.
 5. `.agents/docs/manual-kokoro-smoke.md` — real-model smoke check.
 
-## Next ticket: segmentation research
+## Next ticket: word timing
 
-Ticket 05 maps the OpenReader paragraph-reading rules to port: sentence splitting, quoted dialogue merge, citation and bracket skipping, pause rules, and the duration-to-word alignment method. It is research, and it unblocks ticket 26.
+Ticket 26 maps Kokoro duration frames through token spans to source text offsets. Ticket 05 recorded the rules to port and drop, the pause behavior, and the duration-align method; read its `## Answer` first.
 
-Ticket 26 is then the next implementation ticket: tickets 20 and 25 are done, so only ticket 05 blocks it. Tickets 27+ follow the TTS worker. Ticket 64 is the visual target for the reader layout and follows the playback tickets.
+Ticket 26 should keep timing pure and model-free in default tests. It needs the Misaki token stream (`text`, `whitespace`, `phonemes`) from `G2p`, not only `Vec<i64>` ids. `Synthesis.durations` already includes the leading and trailing pad tokens; the leading pad must be counted before the first word.
+
+Tickets 27+ follow the TTS worker. Ticket 64 is the visual target for the reader layout and follows the playback tickets.
 
 ## Decisions recorded in code and tickets
 
@@ -50,6 +52,9 @@ Ticket 26 is then the next implementation ticket: tickets 20 and 25 are done, so
 - English G2P uses `misaki-rs` 0.11.0 pinned with `=`, espeak disabled. The Kokoro vocabulary is embedded in `src/g2p.rs` and checked against `tests/fixtures/kokoro_vocab.json`.
 - Square-bracket citations are stripped before G2P; unknown words are spelled by letter name; phoneme characters outside the Kokoro vocabulary are dropped.
 - `tests/fixtures/g2p.json` freezes phoneme output. Rerun it deliberately after any `misaki-rs` upgrade.
+- Ticket 05 recommends porting OpenReader's sentence split, quoted-dialogue merge, punctuation-aware 450-char overflow, citation/bracket filter, and natural-punctuation pauses. See its `## Answer` for the port/drop list.
+- Ticket 05 recommends filtering citations/brackets on the visual paragraph before TTS block splitting, so `Block` text matches the speech and the cache key stays honest. v1 default recommendation: citations on, square brackets skipped.
+- Word timing comes from Kokoro duration frames: 600 samples per frame at 24 kHz, leading pad counted, punctuation excluded from word spans, no Whisper.
 
 ## Watch out
 
@@ -64,11 +69,14 @@ Ticket 26 is then the next implementation ticket: tickets 20 and 25 are done, so
 - Keep `ort` out of G2P unit tests so `cargo test` needs no model or runtime device.
 - Keep the crate and binary name `listentomyhomework`. Tooling has rewritten it to the directory name once; check `Cargo.toml` after dependency commands.
 - Real-model checks can reuse the verified assets at `/tmp/ltmh-kokoro-smoke`.
+- `tts::segment` currently caps strictly at 450 chars and lacks OpenReader's quote merge, citation filter, and overflow-to-punctuation rule. Do not change block boundaries inside ticket 26; a segmentation change must bump `SEGMENTATION_VERSION`.
+- `G2p::tokens()` returns only ids. Ticket 26 needs the Misaki token stream (`text`, `whitespace`, `phonemes`) to recover per-word token spans.
+- The current `strip_bracketed_citations` removes every square-bracket group and runs after block hashing. Replace it with the exact citation/bracket filter when that change is scheduled.
 
 ## Suggested skills
 
-- `tdd` — ticket 25 G2P fixtures and fallback behaviour.
-- `research` — ticket 05 segmentation rules.
+- `tdd` — ticket 26 duration-to-word timing fixtures and source mapping.
+- `code-review` — Standards and Spec review before resolving ticket 26.
 - `code-review` — Standards and Spec review before resolving each ticket.
 - `domain-modeling` — only if G2P terminology settles into new glossary terms.
 
