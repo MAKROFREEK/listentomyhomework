@@ -79,6 +79,19 @@ impl ReadingState {
         self.step_word(1, word_count);
     }
 
+    /// Places the browse cursor on a paragraph and optionally on one of its
+    /// words. Used by click-to-play; playback state is untouched.
+    pub fn set_cursor(&mut self, paragraph: usize, word: Option<usize>) {
+        self.browse_cursor = Some(paragraph);
+        self.word_cursor = word;
+    }
+
+    /// `Esc` clears the cursor without touching playback.
+    pub fn clear_cursor(&mut self) {
+        self.browse_cursor = None;
+        self.word_cursor = None;
+    }
+
     fn step_word(&mut self, delta: isize, word_count: usize) {
         if word_count == 0 {
             self.word_cursor = None;
@@ -276,6 +289,31 @@ mod tests {
         state.move_word_forward(2);
         state.move_to_last(3);
         assert_eq!(state.word_cursor(), None);
+    }
+
+    #[test]
+    fn set_cursor_places_paragraph_and_word() {
+        let mut state = ReadingState::default();
+        state.open(4);
+
+        state.set_cursor(2, Some(3));
+
+        assert_eq!(state.browse_cursor(), Some(2));
+        assert_eq!(state.word_cursor(), Some(3));
+    }
+
+    #[test]
+    fn clearing_the_cursor_leaves_zoom_and_theme_alone() {
+        let mut state = ReadingState::default();
+        state.open(4);
+        state.move_word_forward(3);
+        state.zoom_in();
+
+        state.clear_cursor();
+
+        assert_eq!(state.browse_cursor(), None);
+        assert_eq!(state.word_cursor(), None);
+        assert!((state.font_size() - 17.6).abs() < TOLERANCE);
     }
 
     #[test]

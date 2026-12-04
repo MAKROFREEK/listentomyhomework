@@ -19,6 +19,7 @@ use crate::tts_worker::{KokoroSynthesizer, TtsWorker};
 const PLAYBACK_VOICE: &str = "af_heart";
 const PLAYBACK_SPEED_PERCENT: u16 = 100;
 const PLAYBACK_REPAINT: Duration = Duration::from_millis(16);
+const SEEK_SECONDS: f64 = 10.0;
 
 enum ScrollRequest {
     Offset(f32),
@@ -28,6 +29,14 @@ enum ScrollRequest {
 struct OpenDocument {
     record: DocumentRecord,
     content: Option<Box<dyn Document>>,
+}
+
+struct TransportInput {
+    play_pause: bool,
+    restart: bool,
+    seek_back: bool,
+    seek_forward: bool,
+    clear_cursor: bool,
 }
 
 struct ReadingInput {
@@ -239,8 +248,9 @@ impl ReaderApp {
         self.player.as_mut()
     }
 
-    /// Starts the current browse paragraph from its beginning. Seeks, transport
-    /// keys, and cross-paragraph playback arrive in tickets 29, 30, and 33.
+    /// Starts the current browse paragraph from the browse word, or its start
+    /// when no word cursor is set. Cross-paragraph playback arrives in ticket
+    /// 33; prefetch and prioritised seek cancellation in ticket 30.
     fn start_playback(&mut self) {
         let Some(open) = self.current.as_ref() else {
             self.error = Some("Open a document before playing.".to_owned());
@@ -251,7 +261,6 @@ impl ReaderApp {
             return;
         };
         let Some(paragraph) = self.reading.browse_cursor() else {
-            self.error = Some("There is no paragraph to play.".to_owned());
             return;
         };
         let Some(text) = document.paragraphs().get(paragraph) else {
@@ -263,6 +272,10 @@ impl ReaderApp {
             return;
         }
         let content_hash = open.record.content_hash.clone();
+        let target = self
+            .reading
+            .word_cursor()
+            .and_then(|word| word_ranges(text).get(word).map(|range| range.start));
 
         if let Some(player) = self.ensure_player() {
             player.start(
@@ -271,8 +284,24 @@ impl ReaderApp {
                 &blocks,
                 PLAYBACK_VOICE,
                 PLAYBACK_SPEED_PERCENT,
+                target,
             );
         }
+    }
+
+    /// Click-to-play target: move the browse cursor to the clicked paragraph or
+    /// word, then start that paragraph at the target.
+    fn play_from(&mut self, paragraph: usize, word_index: Option<usize>) {
+        self.reading.set_cursor(paragraph, word_index);
+        self.start_playback();
+    }
+
+    fn toggle_playback(&mut self) {
+        if self.player.as_mut().is_some_and(PlaybackPlayer::toggle) {
+            return;
+        }
+
+        self.start_playback();
     }
 
     fn reading_view(&mut self, ui: &mut egui::Ui) {
@@ -299,15 +328,17 @@ impl ReaderApp {
             scroll = scroll.vertical_scroll_offset(offset);
         }
 
+        let mut click_action = None;
         let output = scroll.show(ui, |ui| {
             ui.add_space(16.0);
 
             for (index, paragraph) in paragraphs.iter().enumerate() {
                 let selected = browse_cursor == Some(index);
+                let words = word_ranges(paragraph);
                 let word_range = selected
                     .then_some(word_cursor)
                     .flatten()
-                    .and_then(|word| word_ranges(paragraph).get(word).cloned());
+                    .and_then(|word| words.get(word).cloned());
                 let accent = ui.visuals().selection.stroke.color;
                 let playback = highlight
                     .as_ref()
@@ -334,7 +365,7 @@ impl ReaderApp {
                         );
                         let size = egui::vec2(ui.available_width(), galley.size().y);
                         let (text_rect, response) =
-                            ui.allocate_exact_size(size, egui::Sense::hover());
+                            ui.allocate_exact_size(size, egui::Sense::click());
 
                         if playback_paragraph {
                             ui.painter().rect_filled(
@@ -368,6 +399,32 @@ impl ReaderApp {
                             }
                         }
 
+                        let hit = ui.interact(
+                            text_rect.expand2(egui::vec2(0.0, 4.0)),
+                            response.id.with("paragraph_hit"),
+                            egui::Sense::click(),
+                        );
+
+                        if let Some(position) = hit.hover_pos()
+                            && let Some(word) = word_at(&galley, &words, position, text_rect.min)
+                        {
+                            for outline in word_rects(&galley, text_rect.min, words[word].clone()) {
+                                ui.painter().rect_stroke(
+                                    outline.expand(1.0),
+                                    1.0,
+                                    egui::Stroke::new(1.0, accent.gamma_multiply(0.5)),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                        }
+
+                        if hit.clicked()
+                            && let Some(position) = hit.interact_pointer_pos()
+                        {
+                            click_action =
+                                Some((index, word_at(&galley, &words, position, text_rect.min)));
+                        }
+
                         (response, spoken_rect)
                     })
                     .inner;
@@ -388,6 +445,10 @@ impl ReaderApp {
         });
 
         self.scroll_offset = output.state.unclamped_offset().y;
+
+        if let Some((paragraph, word)) = click_action {
+            self.play_from(paragraph, word);
+        }
     }
 
     fn handle_reading_input(&mut self, ui: &egui::Ui, count: usize) -> Option<ScrollRequest> {
@@ -446,6 +507,22 @@ impl ReaderApp {
     }
 }
 
+impl TransportInput {
+    fn read(context: &egui::Context) -> Self {
+        context.input(|input| {
+            let plain = plain_key(input);
+
+            Self {
+                play_pause: input.key_pressed(egui::Key::Space) && plain,
+                restart: input.key_pressed(egui::Key::Enter) && plain,
+                seek_back: input.key_pressed(egui::Key::H) && plain,
+                seek_forward: input.key_pressed(egui::Key::L) && plain,
+                clear_cursor: input.key_pressed(egui::Key::Escape),
+            }
+        })
+    }
+}
+
 impl ReadingInput {
     fn read(context: &egui::Context) -> Self {
         context.input(|input| {
@@ -482,6 +559,22 @@ fn paragraph_highlight() -> egui::Color32 {
 
 fn word_highlight() -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(45, 115, 235, 110)
+}
+
+/// Index of the word whose painted rect contains `position`, or None for
+/// whitespace and padding. Uses the same per-row rects as the highlights so a
+/// click on the right half of the last glyph still selects that word.
+fn word_at(
+    galley: &egui::Galley,
+    words: &[Range<usize>],
+    position: egui::Pos2,
+    origin: egui::Pos2,
+) -> Option<usize> {
+    words.iter().position(|range| {
+        word_rects(galley, origin, range.clone())
+            .iter()
+            .any(|rect| rect.expand(0.5).contains(position))
+    })
 }
 
 /// One rect per row the character range covers, so a word that reaches a line
@@ -552,6 +645,27 @@ impl eframe::App for ReaderApp {
             Some(Ok(true)) => ctx.request_repaint_after(PLAYBACK_REPAINT),
             Some(Err(error)) => self.error = Some(error.to_string()),
             _ => {}
+        }
+
+        let transport = TransportInput::read(&ctx);
+        if transport.clear_cursor {
+            self.reading.clear_cursor();
+        }
+        if transport.seek_back
+            && let Some(player) = self.player.as_mut()
+        {
+            player.seek_by(-SEEK_SECONDS);
+        }
+        if transport.seek_forward
+            && let Some(player) = self.player.as_mut()
+        {
+            player.seek_by(SEEK_SECONDS);
+        }
+        if transport.restart {
+            self.start_playback();
+        }
+        if transport.play_pause {
+            self.toggle_playback();
         }
 
         if ctx.input(|input| input.key_pressed(egui::Key::Q)) {
@@ -688,6 +802,10 @@ impl eframe::App for ReaderApp {
         }
 
         self.model_window(&ctx);
+
+        if self.player.as_ref().is_some_and(PlaybackPlayer::is_busy) {
+            ctx.request_repaint_after(PLAYBACK_REPAINT);
+        }
     }
 }
 

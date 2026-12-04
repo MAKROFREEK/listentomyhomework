@@ -19,7 +19,12 @@ pub struct PlaybackPlayer {
     timeline: Timeline,
     /// Paragraph character offset and queued job, in block order.
     pending: VecDeque<(usize, TtsJob)>,
-    samples: Vec<f32>,
+    /// Full decoded session audio. Seek reloads the queue from a sample offset.
+    pcm: Vec<f32>,
+    /// Paragraph character offset to start at, from the cursor or a click.
+    seek_source: Option<usize>,
+    /// Global timeline seconds of the first sample now in the queue.
+    origin_seconds: f64,
     paragraph: Option<usize>,
     /// False until the queue has reported a position below the new clip's
     /// duration. Guards against reading the previous session's final position.
@@ -32,6 +37,7 @@ enum State {
     Idle,
     Generating,
     Playing,
+    Paused,
     Finished,
 }
 
@@ -42,7 +48,9 @@ impl PlaybackPlayer {
             output,
             timeline: Timeline::new(),
             pending: VecDeque::new(),
-            samples: Vec::new(),
+            pcm: Vec::new(),
+            seek_source: None,
+            origin_seconds: 0.0,
             paragraph: None,
             position_valid: false,
             state: State::Idle,
@@ -50,7 +58,8 @@ impl PlaybackPlayer {
     }
 
     /// Starts a fresh session for one visual paragraph. Any previous audio is
-    /// stopped and queued generation is cancelled.
+    /// stopped and queued generation is cancelled. `source` is a character
+    /// offset in the paragraph to start at after generation.
     pub fn start(
         &mut self,
         content_hash: &str,
@@ -58,11 +67,14 @@ impl PlaybackPlayer {
         blocks: &[Block],
         voice: &str,
         speed_percent: u16,
+        source: Option<usize>,
     ) {
         self.cancel_pending();
         self.output.clear();
         self.timeline = Timeline::new();
-        self.samples.clear();
+        self.pcm.clear();
+        self.seek_source = source;
+        self.origin_seconds = 0.0;
         self.paragraph = Some(paragraph);
         self.position_valid = false;
         self.pending = blocks
@@ -92,7 +104,7 @@ impl PlaybackPlayer {
         match self.state {
             State::Generating => self.collect()?,
             State::Playing => {
-                let position = self.output.position_seconds();
+                let position = self.position_seconds();
                 let duration = self.timeline.duration_seconds();
 
                 if !self.position_valid {
@@ -108,7 +120,7 @@ impl PlaybackPlayer {
                     return Ok(false);
                 }
             }
-            State::Idle | State::Finished => return Ok(false),
+            State::Idle | State::Paused | State::Finished => return Ok(false),
         }
 
         Ok(self.state == State::Generating || self.state == State::Playing)
@@ -149,21 +161,87 @@ impl PlaybackPlayer {
 
             let duration = samples.len() as f64 / f64::from(SAMPLE_RATE);
             self.timeline.push(paragraph, &result.timing, duration);
-            self.samples.extend(samples);
+            self.pcm.extend(samples);
         }
 
-        if self.samples.is_empty() {
+        if self.pcm.is_empty() {
             self.state = State::Idle;
             return Ok(());
         }
 
+        let origin = self
+            .seek_source
+            .and_then(|source| self.timeline.time_at_source(paragraph, source))
+            .unwrap_or(0.0);
+        self.begin(origin);
+        Ok(())
+    }
+
+    /// Loads the queue from the first sample at or after `origin` seconds.
+    fn begin(&mut self, origin: f64) {
+        let duration = self.timeline.duration_seconds();
+        let origin = origin.max(0.0);
+
+        if origin >= duration || self.pcm.is_empty() {
+            self.output.clear();
+            self.origin_seconds = duration;
+            self.state = State::Finished;
+            return;
+        }
+
+        let sample = sample_offset(origin, self.pcm.len());
         self.output.clear();
         self.output
-            .load(std::mem::take(&mut self.samples), SAMPLE_RATE, 1);
+            .load(self.pcm[sample..].to_vec(), SAMPLE_RATE, 1);
         self.output.start();
+        self.origin_seconds = sample as f64 / f64::from(SAMPLE_RATE);
         self.position_valid = false;
         self.state = State::Playing;
-        Ok(())
+    }
+
+    /// Space semantics: pause a playing paragraph. Returns false when the
+    /// caller should start a fresh session from the cursor instead.
+    pub fn toggle(&mut self) -> bool {
+        match self.state {
+            State::Playing => {
+                self.output.pause();
+                self.state = State::Paused;
+                true
+            }
+            State::Generating => true,
+            State::Idle | State::Paused | State::Finished => false,
+        }
+    }
+
+    fn position_seconds(&self) -> f64 {
+        self.origin_seconds + self.output.position_seconds()
+    }
+
+    pub fn is_busy(&self) -> bool {
+        matches!(self.state, State::Generating | State::Playing)
+    }
+
+    /// Moves the playhead by `seconds`, clamped to the loaded paragraph. A
+    /// paused player stays paused; a finished one resumes playing.
+    pub fn seek_by(&mut self, seconds: f64) {
+        let duration = self.timeline.duration_seconds();
+        if duration <= 0.0 {
+            return;
+        }
+
+        let was_paused = self.state == State::Paused;
+        let current = match self.state {
+            State::Playing | State::Paused if self.position_valid => self.position_seconds(),
+            State::Playing | State::Paused => self.origin_seconds,
+            State::Finished => duration,
+            State::Idle | State::Generating => return,
+        };
+
+        self.begin(seek_target(current, seconds, duration));
+        if was_paused && self.state == State::Playing {
+            self.output.pause();
+            self.state = State::Paused;
+        }
     }
 
     fn cancel_pending(&mut self) {
@@ -180,7 +258,10 @@ impl PlaybackPlayer {
                 paragraph,
                 source: 0..0,
             }),
-            State::Playing => self.timeline.position_at(self.output.position_seconds()),
+            State::Playing | State::Paused if self.position_valid => {
+                self.timeline.position_at(self.position_seconds())
+            }
+            State::Playing | State::Paused => self.timeline.position_at(self.origin_seconds),
             State::Finished => self.timeline.position_at(self.timeline.duration_seconds()),
             State::Idle => None,
         }
@@ -215,6 +296,15 @@ impl From<TtsError> for PlaybackError {
     fn from(error: TtsError) -> Self {
         Self::Synthesis(error)
     }
+}
+
+fn sample_offset(origin_seconds: f64, sample_count: usize) -> usize {
+    ((origin_seconds.max(0.0) * f64::from(SAMPLE_RATE)).round() as usize)
+        .min(sample_count.saturating_sub(1))
+}
+
+fn seek_target(current_seconds: f64, delta_seconds: f64, duration: f64) -> f64 {
+    (current_seconds + delta_seconds).clamp(0.0, duration)
 }
 
 /// Decodes a cached 24 kHz mono FLAC block into f32 samples.
@@ -277,5 +367,21 @@ mod tests {
     #[test]
     fn non_flac_bytes_are_an_error() {
         assert!(decode_flac(b"not flac").is_err());
+    }
+
+    #[test]
+    fn seek_targets_clamp_to_the_loaded_paragraph() {
+        assert_eq!(seek_target(5.0, 10.0, 12.0), 12.0);
+        assert_eq!(seek_target(2.0, -10.0, 12.0), 0.0);
+        assert_eq!(seek_target(2.0, 10.0, 12.0), 12.0);
+        assert_eq!(seek_target(2.0, 3.0, 12.0), 5.0);
+    }
+
+    #[test]
+    fn sample_offsets_round_and_stay_inside_the_buffer() {
+        assert_eq!(sample_offset(0.0, 24_000), 0);
+        assert_eq!(sample_offset(0.5, 24_000), 12_000);
+        assert_eq!(sample_offset(99.0, 24_000), 23_999);
+        assert_eq!(sample_offset(0.0, 0), 0);
     }
 }
