@@ -8,6 +8,7 @@
 |---|---|---|
 | `directories` | 6.0.0 | MIT OR Apache-2.0 |
 | `eframe` | 0.38.0 | MIT OR Apache-2.0 |
+| `ort` | 2.0.0-rc.15 | MIT OR Apache-2.0 |
 | `rusqlite` | 0.43.0 | MIT |
 | `sha2` | 0.11.3 | MIT OR Apache-2.0 |
 | `ureq` | 3.5.2 | MIT OR Apache-2.0 |
@@ -40,6 +41,12 @@ app writes the completed set to `models/assets.sha256`.
 
 The OpenReader export scripts are BSD-3-Clause; see the upstream
 `EXPORT-LICENSE.txt` and `PROVENANCE.md`.
+
+## Build-time runtime
+
+`ort` downloads the ONNX Runtime CPU binaries at build time from the `ort`
+project's pinned release. Packaging copies the dynamic library beside the
+executable. ONNX Runtime is MIT-licensed.
 
 ## Attribution
 

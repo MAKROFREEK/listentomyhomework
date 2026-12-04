@@ -3,6 +3,7 @@ pub mod app_data;
 pub mod audio_cache;
 pub mod audio_output;
 pub mod document;
+pub mod kokoro;
 pub mod library;
 pub mod model_assets;
 pub mod paragraph;
