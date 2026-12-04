@@ -10,4 +10,5 @@ pub mod model_assets;
 pub mod paragraph;
 pub mod playback;
 pub mod reading;
+pub mod timing;
 pub mod tts;

@@ -3,7 +3,7 @@ use std::error::Error;
 use std::fmt;
 
 use misaki_rs::fallback::FallbackError;
-use misaki_rs::{Fallback, Language, G2P};
+use misaki_rs::{Fallback, G2P, Language};
 
 /// The Kokoro-82M phoneme vocabulary, copied from the upstream `config.json`
 /// pinned by `richardr1126/Kokoro-82M-OpenReader`. `tests/fixtures/kokoro_vocab.json`
@@ -125,11 +125,33 @@ const KOKORO_VOCAB: &[(char, i64)] = &[
     ('ᵻ', 177),
 ];
 
+/// One source token and the phonemes it speaks. The text is kept because word
+/// timing maps the spoken word back to the source offsets it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpeechToken {
+    pub text: String,
+    pub whitespace: bool,
+    pub phonemes: String,
+}
+
+/// The phoneme string and the source tokens that produced it. `tokens` may
+/// contain tokens with no phonemes; they still belong to the source word.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tokenized {
+    pub phonemes: String,
+    pub tokens: Vec<SpeechToken>,
+}
+
 /// Grapheme-to-phoneme conversion for one language. Implementations stay
 /// independent from ONNX so tokenization tests need no model or runtime device.
 pub trait G2p: Send + Sync {
+    /// The phoneme string and source token stream for `text`.
+    fn tokenize(&self, text: &str) -> Result<Tokenized, G2pError>;
+
     /// The Kokoro phoneme string for `text`.
-    fn phonemes(&self, text: &str) -> Result<String, G2pError>;
+    fn phonemes(&self, text: &str) -> Result<String, G2pError> {
+        Ok(self.tokenize(text)?.phonemes)
+    }
 
     /// The Kokoro input ids for `text`.
     fn tokens(&self, text: &str) -> Result<Vec<i64>, G2pError> {
@@ -162,18 +184,29 @@ impl Default for EnglishG2p {
 }
 
 impl G2p for EnglishG2p {
-    fn phonemes(&self, text: &str) -> Result<String, G2pError> {
+    fn tokenize(&self, text: &str) -> Result<Tokenized, G2pError> {
         let text = strip_bracketed_citations(text);
         if text.trim().is_empty() {
             return Err(G2pError::EmptyText);
         }
 
-        let (phonemes, _) = self.inner.g2p(&text)?;
+        let (phonemes, tokens) = self.inner.g2p(&text)?;
         let phonemes = phonemes.trim();
         if phonemes.is_empty() {
             return Err(G2pError::EmptyText);
         }
-        Ok(phonemes.to_owned())
+
+        Ok(Tokenized {
+            phonemes: phonemes.to_owned(),
+            tokens: tokens
+                .into_iter()
+                .map(|token| SpeechToken {
+                    text: token.text,
+                    whitespace: !token.whitespace.is_empty(),
+                    phonemes: token.phonemes.unwrap_or_default(),
+                })
+                .collect(),
+        })
     }
 }
 
@@ -344,5 +377,17 @@ mod tests {
             EnglishG2p::new().phonemes("qzxwv").unwrap(),
             "kju zi ɛks dʌbəlju vi"
         );
+    }
+
+    #[test]
+    fn tokenize_keeps_source_text_and_phonemes_together() {
+        let tokenized = EnglishG2p::new()
+            .tokenize("\"I can't believe it,\" she said.")
+            .unwrap();
+
+        assert!(tokenized.tokens.iter().any(|token| token.text == "can't"));
+        assert!(tokenized.tokens.iter().any(|token| token.text == "said"));
+        assert!(tokenized.tokens.iter().any(|token| token.text == "."));
+        assert_eq!(tokenized.phonemes, "“ˌI kˈænt bəlˈiv ɪt,” ʃi sˈɛd.");
     }
 }
