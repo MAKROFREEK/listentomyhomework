@@ -1,6 +1,54 @@
 use std::path::Path;
 
-use rusqlite::{Connection, Result};
+use rusqlite::{Connection, Result, params};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Txt,
+    Markdown,
+    Pdf,
+    Epub,
+}
+
+impl Format {
+    pub fn from_path(path: &Path) -> Option<Self> {
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "txt" => Some(Self::Txt),
+            "md" | "markdown" => Some(Self::Markdown),
+            "pdf" => Some(Self::Pdf),
+            "epub" => Some(Self::Epub),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Txt => "txt",
+            Self::Markdown => "md",
+            Self::Pdf => "pdf",
+            Self::Epub => "epub",
+        }
+    }
+
+    fn from_db(value: &str) -> Self {
+        match value {
+            "md" => Self::Markdown,
+            "pdf" => Self::Pdf,
+            "epub" => Self::Epub,
+            _ => Self::Txt,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Document {
+    pub id: i64,
+    pub path: String,
+    pub content_hash: String,
+    pub format: Format,
+    pub title: String,
+    pub added_at: i64,
+}
 
 const MIGRATIONS: &[&str] = &[r#"
 CREATE TABLE documents (
@@ -81,13 +129,82 @@ impl Library {
         self.conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
     }
+
+    pub fn open_document(
+        &self,
+        path: &Path,
+        content_hash: &str,
+        format: Format,
+        title: &str,
+        now: i64,
+    ) -> Result<Document> {
+        let path = path.to_string_lossy().into_owned();
+
+        self.conn.execute(
+            "INSERT INTO documents (path, content_hash, format, title, added_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(path) DO UPDATE SET
+                 content_hash = excluded.content_hash,
+                 format = excluded.format,
+                 title = excluded.title",
+            params![&path, content_hash, format.as_str(), title, now],
+        )?;
+
+        let id: i64 = self.conn.query_row(
+            "SELECT id FROM documents WHERE path = ?1",
+            params![&path],
+            |row| row.get(0),
+        )?;
+
+        self.conn.execute(
+            "INSERT INTO recents (document_id, last_opened_at) VALUES (?1, ?2)
+             ON CONFLICT(document_id) DO UPDATE SET
+                 last_opened_at = excluded.last_opened_at",
+            params![id, now],
+        )?;
+
+        self.document(id)
+    }
+
+    pub fn document(&self, id: i64) -> Result<Document> {
+        self.conn.query_row(
+            "SELECT id, path, content_hash, format, COALESCE(title, ''), added_at
+             FROM documents WHERE id = ?1",
+            [id],
+            document_from_row,
+        )
+    }
+
+    pub fn recents(&self) -> Result<Vec<Document>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT d.id, d.path, d.content_hash, d.format, COALESCE(d.title, ''), d.added_at
+             FROM documents d
+             JOIN recents r ON r.document_id = d.id
+             ORDER BY r.last_opened_at DESC, d.id DESC",
+        )?;
+
+        stmt.query_map([], document_from_row)?.collect()
+    }
+}
+
+fn document_from_row(row: &rusqlite::Row<'_>) -> Result<Document> {
+    let format: String = row.get(3)?;
+
+    Ok(Document {
+        id: row.get(0)?,
+        path: row.get(1)?,
+        content_hash: row.get(2)?,
+        format: Format::from_db(&format),
+        title: row.get(4)?,
+        added_at: row.get(5)?,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_db(label: &str) -> (PathBuf, PathBuf) {
@@ -212,6 +329,79 @@ mod tests {
             .unwrap();
 
         assert_eq!(recents, 0);
+
+        drop(library);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn format_from_extension_is_case_insensitive() {
+        assert_eq!(Format::from_path(Path::new("book.TXT")), Some(Format::Txt));
+        assert_eq!(
+            Format::from_path(Path::new("book.Markdown")),
+            Some(Format::Markdown)
+        );
+        assert_eq!(Format::from_path(Path::new("book.pdf")), Some(Format::Pdf));
+        assert_eq!(Format::from_path(Path::new("book.epub")), Some(Format::Epub));
+        assert_eq!(Format::from_path(Path::new("book.doc")), None);
+    }
+
+    #[test]
+    fn opening_a_document_records_and_refreshes_its_recent() {
+        let (dir, path) = temp_db("recent");
+        let library = Library::open(&path).unwrap();
+        let book = Path::new("/tmp/book.md");
+
+        let first = library
+            .open_document(book, "hash-1", Format::Markdown, "book", 10)
+            .unwrap();
+        assert_eq!(library.recents().unwrap(), vec![first.clone()]);
+
+        let second = library
+            .open_document(book, "hash-2", Format::Markdown, "renamed", 20)
+            .unwrap();
+
+        assert_eq!(second.id, first.id);
+        assert_eq!(second.content_hash, "hash-2");
+        assert_eq!(second.title, "renamed");
+        assert_eq!(library.recents().unwrap(), vec![second]);
+
+        drop(library);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn recents_are_ordered_by_last_opened() {
+        let (dir, path) = temp_db("order");
+        let library = Library::open(&path).unwrap();
+
+        let alpha = library
+            .open_document(Path::new("/tmp/alpha.txt"), "a", Format::Txt, "alpha", 10)
+            .unwrap();
+        let beta = library
+            .open_document(Path::new("/tmp/beta.txt"), "b", Format::Txt, "beta", 20)
+            .unwrap();
+
+        let paths = |recents: &[Document]| {
+            recents
+                .iter()
+                .map(|document| document.path.clone())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            paths(&library.recents().unwrap()),
+            [beta.path.clone(), alpha.path.clone()]
+        );
+
+        let alpha = library
+            .open_document(Path::new("/tmp/alpha.txt"), "a2", Format::Txt, "alpha", 30)
+            .unwrap();
+
+        assert_eq!(
+            paths(&library.recents().unwrap()),
+            [alpha.path, beta.path]
+        );
 
         drop(library);
         fs::remove_dir_all(dir).unwrap();
