@@ -6,8 +6,12 @@ Type: task
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The Cargo package and binary are named `listentomyhomework`.
-- [ ] The Rust toolchain is pinned.
-- [ ] `cargo build` and `cargo test` pass.
+- [x] The Cargo package and binary are named `listentomyhomework`.
+- [x] The Rust toolchain is pinned.
+- [x] `cargo build` and `cargo test` pass.
+
+## Comments
+
+Completed in `db6cc3d`.
