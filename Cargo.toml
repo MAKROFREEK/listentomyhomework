@@ -8,6 +8,7 @@ license = "GPL-3.0-or-later"
 cpal = "0.18.2"
 directories = "6.0.0"
 eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+misaki-rs = { version = "=0.11.0", default-features = false }
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "api-31", "tls-rustls"] }
 rfd = "0.18.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
@@ -16,3 +17,4 @@ ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 hound = "3.5.1"
+serde_json = "1"

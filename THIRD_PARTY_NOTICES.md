@@ -8,6 +8,7 @@
 |---|---|---|
 | `directories` | 6.0.0 | MIT OR Apache-2.0 |
 | `eframe` | 0.38.0 | MIT OR Apache-2.0 |
+| `misaki-rs` | 0.11.0 | MIT |
 | `ort` | 2.0.0-rc.15 | MIT OR Apache-2.0 |
 | `rusqlite` | 0.43.0 | MIT |
 | `sha2` | 0.11.3 | MIT OR Apache-2.0 |
@@ -27,7 +28,7 @@ asset ships.
 | ONNX Runtime CPU binaries | MIT | ticket 24 |
 | Kokoro-82M model | Apache-2.0 | ticket 01 |
 | Kokoro voice/style assets | Apache-2.0 | ticket 01 |
-| G2P crates | to confirm | ticket 02 |
+| G2P lexicons and tagger data (`misaki-rs`) | MIT | ticket 02 |
 
 ## Downloaded runtime assets
 
