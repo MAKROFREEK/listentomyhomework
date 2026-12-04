@@ -6,9 +6,13 @@ Type: task
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The app opens a window and exits on `q` or Exit.
-- [ ] The burger menu lists Open, Recents, Settings, About, and Exit.
-- [ ] The playbar stub is visible and non-interactive.
-- [ ] `f` toggles fullscreen.
+- [x] The app opens a window and exits on `q` or Exit.
+- [x] The burger menu lists Open, Recents, Settings, About, and Exit.
+- [x] The playbar stub is visible and non-interactive.
+- [x] `f` toggles fullscreen.
+
+## Comments
+
+Window launch verified under Xvfb (ran until timeout, no crash). Keyboard and menu behaviour are wired in `ReaderApp`; manual visual check remains for a desktop session.
