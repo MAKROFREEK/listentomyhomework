@@ -808,8 +808,11 @@ impl ReaderApp {
                     rect,
                     font_size,
                     selected,
-                    word_range,
-                    playback_word,
+                    EpubHighlights {
+                        browse_word: word_range,
+                        playback_paragraph: playback.is_some(),
+                        playback_word,
+                    },
                 );
 
                 let hit = ui.interact(
@@ -1377,14 +1380,20 @@ struct PaintedEpubBlock {
     text: Option<(std::sync::Arc<egui::Galley>, egui::Pos2)>,
 }
 
+#[derive(Default)]
+struct EpubHighlights {
+    browse_word: Option<Range<usize>>,
+    playback_paragraph: bool,
+    playback_word: Option<Range<usize>>,
+}
+
 fn paint_epub_block(
     ui: &mut egui::Ui,
     block: &EpubBlock,
     rect: egui::Rect,
     base_size: f32,
     selected: bool,
-    word_range: Option<Range<usize>>,
-    playback_word: Option<Range<usize>>,
+    highlights: EpubHighlights,
 ) -> PaintedEpubBlock {
     let text_color = ui.visuals().text_color();
     let accent = ui.visuals().selection.stroke.color;
@@ -1465,14 +1474,21 @@ fn paint_epub_block(
         );
     }
 
-    if let Some(range) = playback_word {
+    if highlights.playback_paragraph {
+        let highlight_rect =
+            egui::Rect::from_min_size(text_pos, egui::vec2(text_width, galley.size().y));
+        ui.painter()
+            .rect_filled(highlight_rect.expand(4.0), 4.0, paragraph_highlight());
+    }
+
+    if let Some(range) = highlights.playback_word {
         for word_rect in word_rects(&galley, text_pos, range) {
             ui.painter()
                 .rect_filled(word_rect.expand(1.0), 2.0, word_highlight());
         }
     }
 
-    if let Some(range) = word_range {
+    if let Some(range) = highlights.browse_word {
         for word_rect in word_rects(&galley, text_pos, range) {
             ui.painter().rect_stroke(
                 word_rect.expand(2.0),
@@ -2338,6 +2354,38 @@ mod tests {
     }
 
     #[test]
+    fn epub_playback_schedule_covers_every_speech_paragraph() {
+        let document = crate::epub_reader::EpubReaderDocument::open(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/epub/multi.epub"),
+        )
+        .unwrap();
+        let schedule = playback_schedule(&document);
+
+        for (paragraph, text) in document.paragraphs().iter().enumerate() {
+            let blocks = schedule
+                .iter()
+                .filter(|block| block.paragraph == paragraph)
+                .collect::<Vec<_>>();
+            assert!(!blocks.is_empty(), "paragraph {paragraph} is spoken");
+
+            for block in blocks {
+                let source = text
+                    .chars()
+                    .skip(block.source.start)
+                    .take(block.text.chars().count())
+                    .collect::<String>();
+                assert_eq!(source, block.text);
+            }
+        }
+
+        assert!(
+            schedule
+                .iter()
+                .all(|block| block.paragraph < document.paragraphs().len())
+        );
+    }
+
+    #[test]
     fn epub_blocks_paint_at_every_zoom_extreme() {
         let document = crate::epub_reader::EpubReaderDocument::open(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/epub/rich.epub"),
@@ -2352,8 +2400,14 @@ mod tests {
                         egui::pos2(0.0, 0.0),
                         egui::vec2(640.0, 20.0),
                     );
-                    let painted =
-                        paint_epub_block(ui, block, rect, font_size, false, None, None);
+                    let painted = paint_epub_block(
+                        ui,
+                        block,
+                        rect,
+                        font_size,
+                        false,
+                        EpubHighlights::default(),
+                    );
 
                     assert!(painted.rect.height().is_finite());
                     assert!(painted.rect.height() > 0.0);

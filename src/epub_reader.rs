@@ -247,6 +247,43 @@ mod tests {
     }
 
     #[test]
+    fn every_speech_paragraph_maps_to_one_aligned_display_block() {
+        let document = EpubReaderDocument::open(&fixture("rich.epub")).unwrap();
+
+        for (paragraph, text) in document.paragraphs().iter().enumerate() {
+            let blocks = document
+                .blocks()
+                .iter()
+                .filter(|block| block.paragraph == Some(paragraph))
+                .collect::<Vec<_>>();
+            assert_eq!(blocks.len(), 1, "paragraph {paragraph} maps to one block");
+
+            let display = blocks[0].kind.display_text().unwrap();
+            assert_eq!(display.chars().count(), text.chars().count());
+            for (display_char, speech_char) in display.chars().zip(text.chars()) {
+                assert!(
+                    display_char == speech_char || (display_char == '\n' && speech_char == ' '),
+                    "paragraph {paragraph} text diverged at {display_char:?} vs {speech_char:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn display_and_speech_word_ranges_share_offsets_for_clicks_and_highlights() {
+        let document = EpubReaderDocument::open(&fixture("rich.epub")).unwrap();
+
+        for (paragraph, text) in document.paragraphs().iter().enumerate() {
+            let block = document.block_for_paragraph(paragraph).unwrap();
+            let display = block.kind.display_text().unwrap();
+            let speech_words = crate::reading::word_ranges(text);
+            let display_words = crate::reading::word_ranges(&display);
+
+            assert_eq!(speech_words, display_words, "paragraph {paragraph}");
+        }
+    }
+
+    #[test]
     fn image_blocks_and_rules_do_not_create_speech_paragraphs() {
         let document = EpubReaderDocument::open(&fixture("rich.epub")).unwrap();
         let images = document
