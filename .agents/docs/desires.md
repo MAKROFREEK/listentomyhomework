@@ -147,6 +147,7 @@ Defaults from this document plus additions:
 Keybind editor: capture key, conflict detection, reset one/all.
 
 ## UI Layout
+- **Visual reference**: `references/reference-layout.png`; see ticket 64 for the layout contract.
 - **Top**: simple burger bar. Menu: Open, Recents, Settings, About, Exit.
 - **Main**: document reader, continuous scroll.
 - **Bottom playbar**: minimal — play/pause, previous, next, voice changer menu. No verbose controls. Prev/next = previous/next paragraph.
