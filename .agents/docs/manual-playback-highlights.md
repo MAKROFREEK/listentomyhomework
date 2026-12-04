@@ -30,17 +30,19 @@ cargo run
    - The view snaps back so the spoken word is near the centre.
    - Audio is not restarted or interrupted.
 7. Let the paragraph finish.
-   - The last word stays highlighted.
-   - The app does not crash or start another paragraph.
-8. Click Play again.
-   - Paragraph 3 restarts from its first word.
+   - Playback continues into paragraph 4 without a pause.
+   - The paragraph highlight moves to paragraph 4 and the word highlight to its
+     first spoken word.
+8. Press `space` to pause, then click Play.
+   - Playback restarts from the browse cursor target (still paragraph 4 if the
+     cursor has not moved).
 
 ## Pass criteria
 
-- The paragraph highlight marks the whole active paragraph, including wrapped
-  lines.
+- The paragraph highlight marks the whole visual paragraph being spoken,
+  including wrapped lines.
 - The word highlight tracks the audio timing without drifting.
 - The browse cursor outline and the playback highlights move independently.
 - `z` scrolls the spoken word into view without touching playback.
-- Playback stops cleanly at the end of one paragraph; cross-paragraph playback
-  belongs to later transport tickets.
+- Playback continues across paragraph boundaries and the paragraph highlight
+  follows the spoken paragraph.

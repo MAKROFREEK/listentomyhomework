@@ -188,17 +188,6 @@ impl Timeline {
         });
     }
 
-    /// Start time of the first word in `paragraph` that ends after `source`.
-    /// Used to start playback at a clicked or cursor word.
-    pub fn time_at_source(&self, paragraph: usize, source: usize) -> Option<f64> {
-        self.blocks
-            .iter()
-            .filter(|block| block.paragraph == paragraph)
-            .flat_map(|block| block.words.iter())
-            .find(|word| word.source.end > source)
-            .map(|word| word.start)
-    }
-
     /// The paragraph and word at `seconds`. Gaps between words hold the
     /// previous word; a position past the end holds the last word.
     pub fn position_at(&self, seconds: f64) -> Option<PlaybackPosition> {
@@ -325,17 +314,6 @@ mod tests {
         assert_eq!(timeline.position_at(0.15).unwrap().source, 0..5);
         assert_eq!(timeline.position_at(0.1).unwrap().source, 0..5);
         assert_eq!(timeline.position_at(0.3).unwrap().source, 6..12);
-    }
-
-    #[test]
-    fn a_source_offset_maps_to_that_words_start_time() {
-        let timeline = two_block_timeline();
-
-        assert_eq!(timeline.time_at_source(0, 0), Some(0.0));
-        assert_eq!(timeline.time_at_source(0, 6), Some(0.2));
-        assert_eq!(timeline.time_at_source(3, 7), Some(0.7));
-        assert_eq!(timeline.time_at_source(3, 99), None);
-        assert_eq!(timeline.time_at_source(9, 0), None);
     }
 
     #[test]

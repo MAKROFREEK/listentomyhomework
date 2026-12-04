@@ -29,8 +29,8 @@ cargo run
 7. Click on the whitespace at the end of paragraph 5.
    - Playback starts paragraph 5 from its first word.
 8. Press `l` a few times.
-   - Playback jumps forward ten seconds per press and stops at the paragraph
-     end.
+   - Playback jumps forward ten seconds per press and stops at the end of the
+     queued audio.
 9. Press `h` once.
    - Playback jumps back ten seconds and resumes there.
 10. Press `Esc`.
@@ -39,7 +39,9 @@ cargo run
 11. Hover over a word without clicking.
     - A faint outline appears around the word.
     - Playback does not change.
-12. Press `q`.
+12. Let playback run into the next paragraph without pressing anything.
+    - The paragraph highlight moves to the next paragraph and audio continues.
+13. Press `q`.
 
 ## Pass criteria
 
@@ -48,11 +50,13 @@ cargo run
 - `Enter` always restarts from the browse cursor, including a word target.
 - Clicking a word or a paragraph starts playback at that target; hover never
   does.
-- `h` and `l` move ten seconds and clamp to the loaded paragraph.
+- `h` and `l` move ten seconds and clamp to the currently queued audio.
 - `Esc` clears only the browse cursor; playback is untouched.
 - The word highlight follows the seeked position after every transport action.
 
 ## Limits
 
-- Seek is clamped to the paragraph that is loaded. Cross-paragraph playback and
-  prioritised seek cancellation belong to tickets 30 and 33.
+- Seek is clamped to the audio that is already queued. A seek cancels
+  generation past the new target and rebuilds the queue from that block.
+- Prefetch keeps six blocks generating and two decoded ahead; the prefetch
+  window is covered by unit tests rather than this manual script.

@@ -10,7 +10,7 @@ use crate::audio_output::AudioOutput;
 use crate::document::{self, Document};
 use crate::library::{DocumentRecord, Format, Library};
 use crate::model_assets::{DownloadJob, MODEL_LICENSE, MODEL_LICENSE_URL, ModelStore, total_size};
-use crate::playback_session::PlaybackPlayer;
+use crate::playback_session::{PlaybackBlock, PlaybackPlayer, StartTarget};
 use crate::reading::{ReadingState, word_ranges};
 use crate::tts;
 use crate::tts_worker::{KokoroSynthesizer, TtsWorker};
@@ -248,9 +248,8 @@ impl ReaderApp {
         self.player.as_mut()
     }
 
-    /// Starts the current browse paragraph from the browse word, or its start
-    /// when no word cursor is set. Cross-paragraph playback arrives in ticket
-    /// 33; prefetch and prioritised seek cancellation in ticket 30.
+    /// Starts playback at the browse word, or the paragraph start when no word
+    /// cursor is set. Playback continues into the following paragraphs.
     fn start_playback(&mut self) {
         let Some(open) = self.current.as_ref() else {
             self.error = Some("Open a document before playing.".to_owned());
@@ -266,25 +265,27 @@ impl ReaderApp {
         let Some(text) = document.paragraphs().get(paragraph) else {
             return;
         };
-        let blocks = tts::segment(text);
-        if blocks.is_empty() {
+        let schedule = playback_schedule(document.as_ref());
+        if !schedule.iter().any(|block| block.paragraph == paragraph) {
             self.error = Some("This paragraph has no spoken text.".to_owned());
             return;
         }
         let content_hash = open.record.content_hash.clone();
-        let target = self
-            .reading
-            .word_cursor()
-            .and_then(|word| word_ranges(text).get(word).map(|range| range.start));
+        let target = StartTarget {
+            paragraph,
+            source: self
+                .reading
+                .word_cursor()
+                .and_then(|word| word_ranges(text).get(word).map(|range| range.start)),
+        };
 
         if let Some(player) = self.ensure_player() {
             player.start(
                 &content_hash,
-                paragraph,
-                &blocks,
+                schedule,
+                target,
                 PLAYBACK_VOICE,
                 PLAYBACK_SPEED_PERCENT,
-                target,
             );
         }
     }
@@ -606,6 +607,18 @@ fn word_rects(galley: &egui::Galley, origin: egui::Pos2, range: Range<usize>) ->
     }
 
     rects
+}
+
+fn playback_schedule(document: &dyn Document) -> Vec<PlaybackBlock> {
+    let mut schedule = Vec::new();
+
+    for (paragraph, text) in document.paragraphs().iter().enumerate() {
+        for block in tts::segment(text) {
+            schedule.push(PlaybackBlock::new(paragraph, block));
+        }
+    }
+
+    schedule
 }
 
 fn load_document(library: &Library, path: &Path, now: i64) -> Result<DocumentRecord, String> {
