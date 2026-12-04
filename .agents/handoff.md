@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 27, `.agents/issues/listentomyhomework/issues/27-tts-worker-cache.md` (implementation)
+**Next focus:** ticket 28, `.agents/issues/listentomyhomework/issues/28-playback-highlights.md` (implementation)
 
 ## State
 
-Ticket 26 is resolved in `d87ac91` (implementation `e96697d`); tickets 02, 05, and 16–26 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 27 is resolved in `e370901`; tickets 02, 05, and 16–27 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -21,6 +21,9 @@ Ticket 26 is resolved in `d87ac91` (implementation `e96697d`); tickets 02, 05, a
 - `g2p::G2p` converts text to Kokoro phonemes and ids; `g2p::EnglishG2p` wraps `misaki-rs` with a letter-name fallback for unknown words.
 - `g2p::tokenize` returns `Tokenized`: the phoneme string plus `SpeechToken { text, whitespace, phonemes }` for timing.
 - `timing::word_timings` maps Kokoro duration frames to `TimedWord` values with sample offsets and source character ranges.
+- `tts_worker::TtsWorker` runs one inference thread, serves cache hits on the caller thread, and returns `TtsResult { audio, timing, cache_hit }`.
+- `tts_worker::KokoroSynthesizer` connects G2P, Kokoro, and word timing behind the `SpeechSynthesizer` trait.
+- `audio_cache::AudioCache::read_block`/`write_block` store FLAC plus a `.timing.json` and `.timing.sha256` sidecar.
 
 TTS generation and audio playback are not wired into `ReaderApp` yet.
 
@@ -32,13 +35,13 @@ TTS generation and audio playback are not wired into `ReaderApp` yet.
 4. `.agents/glossary.md` — use `TTS block`, `Cache key`, `Segmentation version`, and `Document` exactly.
 5. `.agents/docs/manual-kokoro-smoke.md` — real-model smoke check.
 
-## Next ticket: TTS worker and audio cache
+## Next ticket: playback highlights
 
-Ticket 27 `.agents/issues/listentomyhomework/issues/27-tts-worker-cache.md` generates TTS blocks on one dedicated inference thread and persists them in `audio_cache::AudioCache`. Its blockers 21, 24, and 25 are resolved.
+Ticket 28 `.agents/issues/listentomyhomework/issues/28-playback-highlights.md` renders the playback paragraph and word highlights, with `z` to snap the view. Its blockers 18, 26, and 27 are resolved.
 
-Use `g2p::tokenize` and `timing::word_timings` beside `kokoro::KokoroModel::synthesize`; do not add a second model or a forced-alignment path. Ticket 26's timing result is not yet persisted, so ticket 27 is the place to decide whether the timing sidecar lands with the audio entry.
+Consume `TtsResult.timing`; sample offsets are relative to the block, and `source` is a character range in the block text. Audio is FLAC bytes, so ticket 28 also needs a decoder (claxon is currently a test-only dev-dependency) and the playback clock that turns elapsed output time into the active word. Keep the browse cursor independent.
 
-Ticket 28 follows 26 and 27 for playback highlights. Ticket 64 is the visual target for the reader layout and follows the playback tickets.
+Ticket 29 seeks next, ticket 30 adds the prefetch window, and ticket 64 is the visual target for the reader layout.
 
 ## Decisions recorded in code and tickets
 
@@ -58,6 +61,10 @@ Ticket 28 follows 26 and 27 for playback highlights. Ticket 64 is the visual tar
 - Ticket 05 recommends filtering citations/brackets on the visual paragraph before TTS block splitting, so `Block` text matches the speech and the cache key stays honest. v1 default recommendation: citations on, square brackets skipped.
 - Word timing comes from Kokoro duration frames: 600 samples per frame at 24 kHz, leading pad counted, punctuation excluded from word spans, no Whisper.
 - `timing::TimedWord` uses sample offsets relative to the block; `source` is a character range, not bytes. `source_ranges` uses an LCS anchor map against `reading::word_ranges`.
+- Word timing is persisted beside the audio as `<digest>.timing.json` + `.timing.sha256`; both checksums must match or the pair reads as a miss. The sidecar decision belongs to ticket 27.
+- FLAC encoding uses `flacenc` 0.5.1 at its default fixed-block setting (16-bit mono, 24 kHz). `claxon` is test-only for decoding checks.
+- TTS cache hits are served on the caller thread; one mutex serializes all cache reads and writes in a process so the hit path cannot delete an in-flight entry.
+- Cancellation is checked before synthesis, after synthesis, and after FLAC encoding. A cancelled job writes nothing.
 
 ## Watch out
 
@@ -74,12 +81,14 @@ Ticket 28 follows 26 and 27 for playback highlights. Ticket 64 is the visual tar
 - Real-model checks can reuse the verified assets at `/tmp/ltmh-kokoro-smoke`.
 - `tts::segment` currently caps strictly at 450 chars and lacks OpenReader's quote merge, citation filter, and overflow-to-punctuation rule. A segmentation change must bump `SEGMENTATION_VERSION`; do not hide it inside the TTS worker ticket.
 - `timing::word_timings` expects one duration per encoded phoneme plus the two pad tokens. Keep `G2p::tokenize` and `KokoroModel::synthesize` on the same phoneme string or the counts diverge.
-- Word timing is computed but not yet cached or rendered. Ticket 27 decides the sidecar; ticket 28 consumes it for highlights.
+- Word timing is cached but not rendered. Ticket 28 consumes `TtsResult.timing` for highlights and needs a FLAC decoder plus a playback clock.
 - The current `strip_bracketed_citations` removes every square-bracket group and runs after block hashing. Replace it with the exact citation/bracket filter when that change is scheduled.
+- `TtsJob::wait` blocks; the UI should poll or move it off the frame thread, and ticket 29 cancels stale jobs instead of letting their results play.
+- The real-model worker smoke `tests/tts_worker_smoke.rs` is `#[ignore]`d and was not run in ticket 27 because `/tmp/ltmh-kokoro-smoke` was absent.
 
 ## Suggested skills
 
-- `tdd` — ticket 27 cache-miss/cache-hit worker slices.
+- `tdd` — ticket 28 highlight timing and playback-clock slices.
 - `code-review` — Standards and Spec review before resolving each ticket.
 - `domain-modeling` — only if G2P terminology settles into new glossary terms.
 
@@ -95,6 +104,7 @@ Real-model smoke, only after ticket 23 assets are present:
 
 ```
 LISTENTOMYHOMEWORK_DATA_DIR=/tmp/ltmh-kokoro-smoke cargo test --test kokoro_smoke -- --ignored --nocapture
+LISTENTOMYHOMEWORK_DATA_DIR=/tmp/ltmh-kokoro-smoke cargo test --test tts_worker_smoke -- --ignored --nocapture
 ```
 
 Mark the ticket `Status: resolved` with checked criteria and the commit hash under `## Comments`, then commit.
