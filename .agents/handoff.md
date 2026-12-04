@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 38, `.agents/issues/listentomyhomework/issues/38-pdf-engine.md` (PDF engine seam)
+**Next focus:** ticket 39, `.agents/issues/listentomyhomework/issues/39-pdf-geometry.md` (PDF geometric reconstruction)
 
 ## State
 
-Ticket 37 is resolved in `22b0d1a`; tickets 02, 03, 05, and 16–37 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 38 is resolved in `bca6f21`; tickets 02, 03, 05, and 16–38 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -38,6 +38,8 @@ Ticket 37 is resolved in `22b0d1a`; tickets 02, 03, 05, and 16–37 are resolved
 - `tests/throughput.rs` measures sustained synthesis at 5.89x–6.01x real-time factor with 7 threads on the baseline (PASS vs 2x).
 - Release cold start to first frame is 182.1 ms median, 190.7 ms worst (PASS vs 300 ms), with the Kokoro model not loaded.
 - `ReaderApp::reading_view` virtualizes paragraphs: only the viewport plus 200 points of overscan are laid out; offscreen heights are estimated and visible heights are measured. Zoom scales cached heights instead of re-laying out the document.
+- `pdf::PdfEngine` exposes page count and `PdfPage { text, chars, width, height }`; `pdf::PdfiumEngine` binds a prebuilt PDFium 158.0.8125.0 binary.
+- `pdf::PdfChar` carries one mapped character with tight bounds, baseline origin, and scaled font size, all in PDF points from the bottom-left page origin.
 - `src/perf.rs` and `LISTENTOMYHOMEWORK_PERF_*` drive a manual scroll/zoom/RSS benchmark; `scripts/perf-bench.sh` and `scripts/make-perf-doc.sh` run it on a deterministic 1.18 MB, 1,906-paragraph document.
 - Scroll p95 is 1.65 ms worst and zoom p95 is 5.82 ms worst against 16.67 ms. Peak RSS with the model loaded and cold synthesis is 1645.9 MB against the relaxed 2.0 GB budget.
 - The memory budget is now 2.0 GB. Model load alone is about 822 MB; cold continuous synthesis settles around 1.65 GB, so the original 1.5 GB target was not met.
@@ -60,18 +62,18 @@ Kokoro throughput and thread settings are wired. General settings work is not wi
 12. `.agents/docs/manual-throughput.md` — sustained synthesis RTF and thread-setting checks from ticket 35.
 13. `.agents/docs/manual-startup.md` — first-frame cold start measurement from ticket 36.
 14. `.agents/docs/manual-memory-scroll.md` — scroll/zoom frame times and RSS measurement from ticket 37.
+15. `.agents/docs/manual-pdf-engine.md` — PDFium install and PDF fixture checks from ticket 38.
 
-## Next ticket: PDF engine seam
+## Next ticket: PDF geometric reconstruction
 
-Ticket 38 `.agents/issues/listentomyhomework/issues/38-pdf-engine.md` adds a
-`PdfEngine` seam exposing page count, page text, and character boxes, backed by
-a prebuilt PDFium binary on Linux. Its blocker 16 is resolved.
+Ticket 39 `.agents/issues/listentomyhomework/issues/39-pdf-geometry.md`
+reconstructs lines and paragraphs from `PdfChar` boxes and reads multi-column
+pages in column order. It consumes `PdfEngine` without adding a PDF dependency
+to the reader or TTS layers.
 
-Ticket 39 then reconstructs lines, paragraphs, and column order from those
-character boxes. Keep PDF parsing behind the seam so the reader and TTS layers
-do not gain a PDF dependency.
-
-Ticket 64 is the visual target for the reader layout.
+Ticket 40 adds tagged-structure order, 41 normalization, and 42 skip blocks
+before the PDF reader slice in 44. Ticket 64 is the visual target for the
+reader layout.
 
 ## Decisions recorded in code and tickets
 
@@ -121,6 +123,10 @@ Ticket 64 is the visual target for the reader layout.
 - `LISTENTOMYHOMEWORK_PERF_DOC` opens a document at startup and drives the benchmark. `LISTENTOMYHOMEWORK_PERF_PLAY=1` starts playback and samples RSS; `LISTENTOMYHOMEWORK_PERF_FRAMES` and `LISTENTOMYHOMEWORK_PERF_MODEL_FRAMES` control the phases. Keep the model phase out of the default test run.
 - `scripts/make-perf-doc.sh` must stay deterministic; the recorded document is 1,179,497 bytes, 212,835 words, and 1,906 paragraphs.
 - The RSS number is cold-cache playback high-water, not model-load RSS. Model load alone is about 822 MB; 20 seconds of cold synthesis/playback peaks around 1.65 GB.
+- PDFium is pinned to `bblanchon/pdfium-binaries` tag `chromium/8125` (PDFium 158.0.8125.0, BSD-3-Clause) in `scripts/install-pdfium.sh`. The tarball SHA-256 is `e1c3ce6e…d6659` and the Linux x64 library SHA-256 is `1c251efc…ca723`; the script verifies both before installing under `target/pdfium/lib`.
+- The PDFium binary is not committed. `PdfiumEngine::open` resolves `LISTENTOMYHOMEWORK_PDFIUM`, then `<app-data>/pdfium`, the executable directory, the debug `target/pdfium/lib` install, then the system library. PDF fixture tests print a skip and return when none is present, so `cargo test` stays offline.
+- PDF geometry uses PDF points with a bottom-left page origin. `PdfPage.chars` omits characters without a Unicode mapping; ticket 45 owns classifying an unreadable text layer.
+- `pdfium-render` 0.9.6 is pinned to the `pdfium_8125` API with `thread_safe`; `Pdfium` bindings are process-wide and initialized once, so a document borrows the leaked instance for its lifetime.
 
 ## Watch out
 
@@ -129,6 +135,9 @@ Ticket 64 is the visual target for the reader layout.
 - The playback example needs a real audio device; do not add it to the default test run.
 - Playback is wired document-wide. `PlaybackPlayer` owns the generation/decode windows and cancellation; do not add a second queue for speed or voice.
 - Default tests must stay offline and use temporary app-data directories.
+- PDF fixture tests need `scripts/install-pdfium.sh` or `LISTENTOMYHOMEWORK_PDFIUM`; without a library they skip. Do not commit the 7.7 MB `libpdfium.so` or download it at test time.
+- Keep PDF parsing behind `pdf::PdfEngine`. The reader and TTS layers must not import `pdfium-render`; ticket 39 consumes `PdfChar` geometry only.
+- PDFium bindings are process-wide and initialized once by the first `Pdfium::new`; later library paths do not replace them. Pass one pinned library per process, and do not unload it while a document lives.
 - Model downloads must never start automatically; only the **Download** button calls `DownloadJob::start`.
 - `ModelStore::present()` checks existence only. Digest verification happens on download and in `ModelStore::verify()`, which `KokoroModel::load` calls before ONNX load.
 - A debug-build Kokoro load measured 15.6 s on the 8-core baseline; latency work belongs to tickets 34/35/36, not the G2P seam.
