@@ -287,6 +287,11 @@ impl PlaybackPlayer {
         self.state == State::Playing
     }
 
+    /// Seconds of audio consumed by the output device since the last rewind.
+    pub fn position_seconds(&self) -> f64 {
+        self.output.position_seconds()
+    }
+
     fn rewind(&mut self, block: usize, offset_seconds: f64, source: Option<usize>, paused: bool) {
         self.cancel_jobs();
         self.output.clear();
