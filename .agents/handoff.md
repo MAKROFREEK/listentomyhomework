@@ -4,6 +4,16 @@
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
 **Next focus:** ticket 45, `.agents/issues/listentomyhomework/issues/45-pdf-scanned-states.md` (scanned and mixed PDF states)
 
+## Human testing and remote access
+
+The user does not permit remote control of their computer, desktop, screen,
+keyboard, mouse, audio device, or session. Never request or take that access.
+Do not drive the GUI or interactive hardware to finish a check.
+
+When a ticket needs a human at the machine, stop and ask the user. Give the
+exact commands, fixture path, steps, and values to record. Do not report a
+manual or interactive check as passed unless the user reports the result.
+
 ## State
 
 Ticket 44 is resolved in `e9ee854`; tickets 02, 03, 05, and 16–44 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
