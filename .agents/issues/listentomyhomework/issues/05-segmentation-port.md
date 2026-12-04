@@ -178,3 +178,7 @@ Invariant tests (no fixture text needed):
 - Ticket 26 can implement the timing math and source mapping without changing block text. If the segmentation rules above are adopted, make that a separate change that bumps `SEGMENTATION_VERSION` and updates the ticket 20 golden fixture; do not hide a block-boundary change inside the timing ticket.
 - Ticket 25's current `strip_bracketed_citations` removes every square-bracket group after block hashing. Replace it with the paragraph-level speech-text filter above when citations/brackets are wired; otherwise timing will map words to text the model never saw.
 - `G2p::tokens()` must gain a token-stream sibling before ticket 26. `SynthesisRequest` currently takes ids only; the timing path needs the per-token phoneme spans. Keep both changes out of the ONNX unit tests.
+
+## Comments
+
+Resolved in `b2b960b`.
