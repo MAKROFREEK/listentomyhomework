@@ -2,7 +2,9 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 46, `.agents/issues/listentomyhomework/issues/46-pdf-first-page-budget.md` (100 MB PDF first-page budget).
+**Next focus:** confirm ticket 46's GUI first-page check, then start ticket 47,
+`.agents/issues/listentomyhomework/issues/47-epub-parse.md` (EPUB parsing). Ticket
+46 is implemented in `3dc2261`; only the user-run GUI check remains.
 
 ## Human testing and remote access
 
@@ -16,7 +18,7 @@ manual or interactive check as passed unless the user reports the result.
 
 ## State
 
-Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`; tickets 02, 03, 05, and 16–45 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
+Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`; tickets 02, 03, 05, and 16–45 are resolved. Ticket 46 is implemented in `3dc2261` and awaits only its user-run GUI check. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -98,6 +100,7 @@ Kokoro throughput and thread settings are wired. General settings work is not wi
 19. `.agents/docs/manual-pdf-verse.md` — stanza detection and line-break preservation from ticket 43.
 20. `.agents/docs/manual-pdf-reader.md` — PDF page cards, highlights, click-to-seek, and the 100 MB fixture from ticket 44.
 21. `.agents/docs/manual-pdf-scanned.md` — scanned-page image, mixed-document playback, and zero-text state from ticket 45.
+22. `.agents/docs/manual-pdf-first-page.md` — lazy page extraction and the 100 MB first-page measurement from ticket 46.
 
 ## Completed ticket: scanned and mixed PDF states
 
@@ -112,16 +115,26 @@ The user confirmed the release manual script in
 checks: debug first-Play model loading is synchronous and can freeze long enough
 for the Wayland compositor to close the window.
 
-`PdfReaderDocument::from_engine` still renders every scanned page synchronously
-while opening. Ticket 46 owns lazy extraction, the first-page budget, and any
-raster deferral for large scanned documents.
-
-## Next ticket: PDF first-page budget
+## Ticket 46 awaiting GUI confirmation
 
 Ticket 46 `.agents/issues/listentomyhomework/issues/46-pdf-first-page-budget.md`
-follows. The 100 MB text fixture still extracts every page synchronously; the debug
-measurement was 276 s. Keep the first page visible inside 1.5 s without adding
-more full-document work to `open_path`.
+is implemented in `3dc2261`. `open` extracts two warm-up pages, the reading view
+extracts pages as they scroll into view, and Playback extracts the rest before
+building its schedule.
+
+Automated first-page measurement is 0.424 s median of five release runs on the
+105,993,375-byte fixture, including the 100 MB read and SHA-256, with 2 of 120
+pages extracted. The ticket stays `claimed` until the user runs the GUI check in
+`.agents/docs/manual-pdf-first-page.md` and reports the Open-to-first-page time.
+
+Scanned-page images are still rendered when their page is extracted, not eagerly
+at open. A fully scanned document larger than the two warm-up pages keeps the
+`No text found` state pending until its pages are extracted.
+
+## Next ticket: EPUB parsing
+
+After confirming ticket 46, start ticket 47,
+`.agents/issues/listentomyhomework/issues/47-epub-parse.md`.
 
 ## Decisions recorded in code and tickets
 
@@ -198,7 +211,8 @@ more full-document work to `open_path`.
 - `PdfLine.text_sources` maps line-text characters to `PdfLine.chars`; inserted spaces map to `None`. `pdf_text::normalize` expands that into `PdfParagraph.char_sources`, keeping one source box per normalized speech character.
 - PDF page cards scale from PDF points to the available width and use `zoom` as a width multiplier. Text is painted black on a white card in both themes until ticket 64 owns the full page colour and chrome contract.
 - `PdfReaderDocument::target_at` takes PDF page coordinates (bottom-left origin) and returns the paragraph plus word. The app converts the pointer position before calling it; line bounds provide a paragraph-start fallback for whitespace clicks.
-- Opening a PDF currently extracts every page synchronously. The 100 MB synthetic fixture takes 276 s in a debug build; ticket 46 owns lazy extraction and the first-page budget.
+- `PdfReaderDocument::open` extracts two warm-up pages and leaves the rest `ReaderPageState::Pending`. `ensure_through` extracts pages in order on demand; `ensure_all` runs before Playback builds its schedule.
+- The 100 MB synthetic fixture shows its first page in 0.424 s median of five release runs, including the 100 MB read and SHA-256. Only 2 of 120 pages are extracted at open.
 - A scanned page is a page where `pdf_text::has_text` is false, not a page whose reconstructed paragraph list happens to be empty. A text page with only skipped blocks stays a text page.
 - `PdfReaderDocument::from_engine` renders scanned pages eagerly at open. Do not add page-image rendering to text pages; ticket 46 owns deferral for large scanned documents.
 - `PdfReaderDocument::has_text` drives the whole-document `No text found` state. Cursor navigation stays paragraph-based, so scanned pages have no paragraph index to land on.
@@ -216,10 +230,13 @@ more full-document work to `open_path`.
 - Keep `PdfLine.chars` with the reconstructed line. PDF click, selection, and highlight mapping need the original character boxes.
 - `pdf_text::document` skips empty pages without an error and returns one `UnreadableTextLayer { page_index }` error for the first damaged page. `PdfReaderDocument` keeps those empty pages as `ReaderPageState::Scanned` and `from_engine` renders their image; a missing image still shows the placeholder label.
 - Do not replace PDF page rendering with the text reading view: highlights and clicks must use `PdfChar` source boxes, not egui galley glyph rects. Keep `PdfParagraph.char_sources` aligned with normalized speech text; a normalization change must update the source map.
-- `PdfReaderDocument` currently extracts every page in `from_engine`. Do not add more full-document work to `open_path`; ticket 46 owns lazy page extraction and must keep the first page visible inside 1.5 s.
+- `PdfReaderDocument::open` must keep the first-page path lazy. Only the two warm-up pages are extracted at open; do not move `ensure_all` into `open_path`. Playback extracts the rest synchronously before it builds the schedule, which is fine for the 120-page fixture but would need a background schedule for thousands of pages.
 - Verse detection is deliberately conservative: it needs a stanza gap. Do not drop that requirement to catch single-stanza poems without a real fixture; short prose stanzas will regress.
 - Never pass prose text with embedded newlines into `tts::segment`; newlines are now hard block boundaries reserved for verse. Keep `pdf_text` prose joining and `paragraph::segment` behaviour.
 - `pdf_skip` runs before paragraph reconstruction, so skipped lines never become paragraphs. It strips superscript characters from retained lines, so `PdfLine.chars` and `text` stay consistent when a marker is removed.
+- `pdf_skip::SkipStats` makes the cross-page counters incremental. Lazy extraction filters each page when it is added, using the pages loaded so far; warm-up pages seed the repeated-margin and body-font statistics. Eager `from_pages` still filters against the whole document.
+- `pdf_text::push_page` exposes the incremental paragraph pass. A continuation on a later page merges into the previous paragraph and returns the new page's line run, so paragraph indices already issued do not move.
+- `pdf_layout::cluster_lines` caches each candidate line's baseline, font, and horizontal extent. Do not reintroduce per-character medians over every group; that made one 80-line page take about 196 ms in release.
 - The skip heuristics are deliberately blunt: small body text may be removed if it is below 85% of the dominant font, and wide justified gaps can look like table cells. Revisit with real fixtures before widening the thresholds.
 - A spanning line below the top of the columns is appended after every column. Mid-page full-width blocks are not interleaved by vertical position; revisit only if a real fixture needs it.
 - PDFium bindings are process-wide and initialized once by the first `Pdfium::new`; later library paths do not replace them. `PdfiumEngine::open_with_library` must keep reusing the existing instance, not call `Pdfium::bind_to_library` again. Do not unload the library while a document lives.
@@ -298,6 +315,14 @@ Cold start benchmark (needs a display):
 
 ```
 cargo build --release && scripts/startup-bench.sh
+```
+
+PDF first-page benchmark:
+
+```
+LISTENTOMYHOMEWORK_PDFIUM="$PWD/target/pdfium/lib/libpdfium.so" \
+LISTENTOMYHOMEWORK_PDF_PERF_DOC=/tmp/ltmh-pdf-100mb.pdf \
+  cargo test --release --test pdf_first_page -- --ignored --nocapture
 ```
 
 Mark the ticket `Status: resolved` with checked criteria and the commit hash under `## Comments`, then commit.
