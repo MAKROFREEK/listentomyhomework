@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 28, `.agents/issues/listentomyhomework/issues/28-playback-highlights.md` (implementation)
+**Next focus:** ticket 29, `.agents/issues/listentomyhomework/issues/29-transport-seek.md` (implementation)
 
 ## State
 
-Ticket 27 is resolved in `e370901`; tickets 02, 05, and 16–27 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 28 is resolved in `b51d844`; tickets 02, 05, and 16–28 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -24,8 +24,12 @@ Ticket 27 is resolved in `e370901`; tickets 02, 05, and 16–27 are resolved. `c
 - `tts_worker::TtsWorker` runs one inference thread, serves cache hits on the caller thread, and returns `TtsResult { audio, timing, cache_hit }`.
 - `tts_worker::KokoroSynthesizer` connects G2P, Kokoro, and word timing behind the `SpeechSynthesizer` trait.
 - `audio_cache::AudioCache::read_block`/`write_block` store FLAC plus a `.timing.json` and `.timing.sha256` sidecar.
+- `playback::Timeline` maps global playback seconds to the visual paragraph and spoken word; `tts::Block` carries its paragraph source range.
+- `playback_session::PlaybackPlayer` queues one paragraph's blocks, decodes FLAC, and drives `audio_output::AudioOutput`.
+- `AudioOutput::position_seconds` reports consumed output frames; `ReaderApp` paints paragraph and per-row word highlights and snaps with `z`.
 
-TTS generation and audio playback are not wired into `ReaderApp` yet.
+The playbar Play button starts the current browse paragraph. Seek, space/Enter,
+cross-paragraph playback, prefetch, and speed are not wired yet.
 
 ## Read first
 
@@ -34,14 +38,21 @@ TTS generation and audio playback are not wired into `ReaderApp` yet.
 3. `.agents/docs/desires.md` — G2P, segmentation, model delivery, and audio pipeline sections.
 4. `.agents/glossary.md` — use `TTS block`, `Cache key`, `Segmentation version`, and `Document` exactly.
 5. `.agents/docs/manual-kokoro-smoke.md` — real-model smoke check.
+6. `.agents/docs/manual-playback-highlights.md` — highlight and snap script from ticket 28.
 
-## Next ticket: playback highlights
+## Next ticket: transport and seek
 
-Ticket 28 `.agents/issues/listentomyhomework/issues/28-playback-highlights.md` renders the playback paragraph and word highlights, with `z` to snap the view. Its blockers 18, 26, and 27 are resolved.
+Ticket 29 `.agents/issues/listentomyhomework/issues/29-transport-seek.md` adds click-to-seek, `space`, `Enter`, `h`/`l`, and `Esc`. Its blocker 28 is resolved.
 
-Consume `TtsResult.timing`; sample offsets are relative to the block, and `source` is a character range in the block text. Audio is FLAC bytes, so ticket 28 also needs a decoder (claxon is currently a test-only dev-dependency) and the playback clock that turns elapsed output time into the active word. Keep the browse cursor independent.
+Extend `PlaybackPlayer` rather than adding a second player. `start` already
+cancels queued jobs and clears the queue; seek should choose the target paragraph
+and word before calling it. Word clicks need the rendered glyph rect, which
+`word_rects` computes per row. `Esc` must clear only the browse cursor. Keep
+generation cancellation ahead of stale audio; ticket 30 adds the prefetch window
+and prioritised seek cancellation.
 
-Ticket 29 seeks next, ticket 30 adds the prefetch window, and ticket 64 is the visual target for the reader layout.
+Ticket 30 follows 29, ticket 33 adds playbar navigation, and ticket 64 is the
+visual target for the reader layout.
 
 ## Decisions recorded in code and tickets
 
@@ -65,13 +76,18 @@ Ticket 29 seeks next, ticket 30 adds the prefetch window, and ticket 64 is the v
 - FLAC encoding uses `flacenc` 0.5.1 at its default fixed-block setting (16-bit mono, 24 kHz). `claxon` is test-only for decoding checks.
 - TTS cache hits are served on the caller thread; one mutex serializes all cache reads and writes in a process so the hit path cannot delete an in-flight entry.
 - Cancellation is checked before synthesis, after synthesis, and after FLAC encoding. A cancelled job writes nothing.
+- Playback highlighting follows consumed output frames, not wall time, so pauses, underruns, and resampling do not drift.
+- Highlight word rects are computed per text row from glyph positions; a wrapped word paints one rect per row.
+- Block word ranges are block-local and shifted by `Block::source().start` before entering the timeline. Keep that shift when multi-block paragraphs are prefetched.
+- Short clips call `AudioOutput::start` to bypass the 400 ms prebuffer because the whole clip is already loaded.
+- Highlight colours are fixed in `app.rs` until ticket 55.
 
 ## Watch out
 
 - cpal 0.18 streams start paused; `stream.play()` is required.
 - `AudioOutput::open` requests a f32 default output config and returns an error otherwise.
 - The playback example needs a real audio device; do not add it to the default test run.
-- Do not wire TTS or playback into the app until their tickets call for it.
+- Playback is wired in `ReaderApp` for one paragraph from the playbar Play button; do not add transport keys or prefetch before tickets 29/30.
 - Default tests must stay offline and use temporary app-data directories.
 - Model downloads must never start automatically; only the **Download** button calls `DownloadJob::start`.
 - `ModelStore::present()` checks existence only. Digest verification happens on download and in `ModelStore::verify()`, which `KokoroModel::load` calls before ONNX load.
@@ -81,14 +97,17 @@ Ticket 29 seeks next, ticket 30 adds the prefetch window, and ticket 64 is the v
 - Real-model checks can reuse the verified assets at `/tmp/ltmh-kokoro-smoke`.
 - `tts::segment` currently caps strictly at 450 chars and lacks OpenReader's quote merge, citation filter, and overflow-to-punctuation rule. A segmentation change must bump `SEGMENTATION_VERSION`; do not hide it inside the TTS worker ticket.
 - `timing::word_timings` expects one duration per encoded phoneme plus the two pad tokens. Keep `G2p::tokenize` and `KokoroModel::synthesize` on the same phoneme string or the counts diverge.
-- Word timing is cached but not rendered. Ticket 28 consumes `TtsResult.timing` for highlights and needs a FLAC decoder plus a playback clock.
+- Word timing is cached and rendered. Highlighting uses `AudioOutput::position_seconds`; ticket 30 must keep the timeline and prefetch queue in sync.
+- The first Play loads the model synchronously (debug ~15 s) and opens the audio device before the model, so a device failure does not reload the model.
+- A multi-block paragraph waits for every block before audio starts; ticket 30 owns incremental generation and the 400 ms start budget.
+- The temporary playback voice is `af_heart`; the spec default blend is ticket 32.
 - The current `strip_bracketed_citations` removes every square-bracket group and runs after block hashing. Replace it with the exact citation/bracket filter when that change is scheduled.
 - `TtsJob::wait` blocks; the UI should poll or move it off the frame thread, and ticket 29 cancels stale jobs instead of letting their results play.
 - The real-model worker smoke `tests/tts_worker_smoke.rs` is `#[ignore]`d and was not run in ticket 27 because `/tmp/ltmh-kokoro-smoke` was absent.
 
 ## Suggested skills
 
-- `tdd` — ticket 28 highlight timing and playback-clock slices.
+- `tdd` — ticket 29 seek-target and transport-key slices.
 - `code-review` — Standards and Spec review before resolving each ticket.
 - `domain-modeling` — only if G2P terminology settles into new glossary terms.
 
