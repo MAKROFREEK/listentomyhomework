@@ -10,6 +10,7 @@ pub mod model_assets;
 pub mod paragraph;
 pub mod pdf;
 pub mod pdf_layout;
+pub mod pdf_text;
 pub mod perf;
 pub mod playback;
 pub mod playback_session;

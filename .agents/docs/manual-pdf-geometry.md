@@ -50,5 +50,6 @@ Expected files are hand-reviewed, not generated from the implementation.
 - A paragraph starts on a column change, a spanning-line change, a font-size
   change over 15%, a baseline gap over `1.9 * font size`, or a first-line
   indent over `0.75 * font size` when the previous line is not indented.
-- `PdfParagraph.lines` keeps the source lines. Ticket 41 normalises text and
-  stitches across page breaks; ticket 43 uses the retained lines for verse.
+- `PdfParagraph.lines` keeps the source lines. `pdf_text::normalize` rebuilds
+  speech text from them, and `pdf_text::document` stitches across page breaks;
+  ticket 43 uses the retained lines for verse.

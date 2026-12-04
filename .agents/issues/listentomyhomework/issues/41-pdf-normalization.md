@@ -6,7 +6,7 @@ Type: task
 
 **Blocked by:** 39 (geometric reconstruction and column order)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Ligatures expand and smart quotes and dashes normalise.
 - [ ] Line-end hyphenation is removed and wrapped lines are joined.
