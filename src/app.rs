@@ -1,6 +1,6 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
 
@@ -79,6 +79,8 @@ pub struct ReaderApp {
     scroll_offset: f32,
     recents: Vec<DocumentRecord>,
     error: Option<String>,
+    startup: Option<Instant>,
+    startup_logged: bool,
 }
 
 impl Default for ReaderApp {
@@ -104,13 +106,27 @@ impl Default for ReaderApp {
             scroll_offset: 0.0,
             recents: Vec::new(),
             error: None,
+            startup: None,
+            startup_logged: false,
         }
     }
 }
 
 impl ReaderApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
-        let mut app = Self::default();
+        Self::new_with_startup(_cc, None)
+    }
+
+    /// `startup` is set only by the startup benchmark. The first frame then
+    /// records its elapsed time and closes the window so the run is scriptable.
+    pub fn new_with_startup(
+        _cc: &eframe::CreationContext<'_>,
+        startup: Option<Instant>,
+    ) -> Self {
+        let mut app = Self {
+            startup,
+            ..Self::default()
+        };
         app.start_library();
         app
     }
@@ -970,6 +986,29 @@ impl eframe::App for ReaderApp {
         if self.player.as_ref().is_some_and(PlaybackPlayer::is_busy) {
             ctx.request_repaint_after(PLAYBACK_REPAINT);
         }
+
+        self.finish_startup_trace(&ctx);
+    }
+}
+
+impl ReaderApp {
+    /// Prints the main-entry-to-first-frame time once when the startup
+    /// benchmark requested it, then closes so a shell script can time the run.
+    fn finish_startup_trace(&mut self, ctx: &egui::Context) {
+        if self.startup_logged {
+            return;
+        }
+        self.startup_logged = true;
+
+        let Some(started) = self.startup else {
+            return;
+        };
+        eprintln!(
+            "startup first-frame: {:.1} ms; model loaded: {}",
+            started.elapsed().as_secs_f64() * 1_000.0,
+            self.player.is_some()
+        );
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 }
 
