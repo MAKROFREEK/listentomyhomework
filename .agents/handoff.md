@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 40, `.agents/issues/listentomyhomework/issues/40-pdf-structure-order.md` (tagged-PDF structure order)
+**Next focus:** ticket 41, `.agents/issues/listentomyhomework/issues/41-pdf-normalization.md` (PDF text normalization)
 
 ## State
 
-Ticket 39 is resolved in `d1962bb`; tickets 02, 03, 05, and 16–39 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 40 is resolved in `6403ce8`; tickets 02, 03, 05, and 16–40 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -42,7 +42,9 @@ Ticket 39 is resolved in `d1962bb`; tickets 02, 03, 05, and 16–39 are resolved
 - `pdf::PdfChar` carries one mapped character with tight bounds, baseline origin, and scaled font size, all in PDF points from the bottom-left page origin.
 - `pdf_layout::lines` clusters `PdfChar` boxes into visual lines and returns them in geometric reading order: spanning lines, then columns left-to-right and top-to-bottom.
 - `pdf_layout::paragraphs` groups lines into `PdfParagraph` values by column, vertical gap, first-line indent, and font size. Each paragraph keeps its `PdfLine` values and characters.
-- Golden PDF geometry fixtures live in `tests/fixtures/pdf_layout/` as PDFium character dumps plus hand-reviewed expected lines, columns, and paragraphs.
+- `PdfPage.structure_order` holds character indices in tagged structure-tree order when the page has usable tags.
+- `pdf_layout::lines` sorts clustered lines by their lowest structure rank when that order is present, and falls back to geometric order otherwise.
+- Golden PDF geometry fixtures live in `tests/fixtures/pdf_layout/` as PDFium character dumps plus hand-reviewed expected lines, columns, and paragraphs, including the tagged fixture's structure order.
 - `src/perf.rs` and `LISTENTOMYHOMEWORK_PERF_*` drive a manual scroll/zoom/RSS benchmark; `scripts/perf-bench.sh` and `scripts/make-perf-doc.sh` run it on a deterministic 1.18 MB, 1,906-paragraph document.
 - Scroll p95 is 1.65 ms worst and zoom p95 is 5.82 ms worst against 16.67 ms. Peak RSS with the model loaded and cold synthesis is 1645.9 MB against the relaxed 2.0 GB budget.
 - The memory budget is now 2.0 GB. Model load alone is about 822 MB; cold continuous synthesis settles around 1.65 GB, so the original 1.5 GB target was not met.
@@ -68,15 +70,15 @@ Kokoro throughput and thread settings are wired. General settings work is not wi
 15. `.agents/docs/manual-pdf-engine.md` — PDFium install and PDF fixture checks from ticket 38.
 16. `.agents/docs/manual-pdf-geometry.md` — line, paragraph, and column fixture checks from ticket 39.
 
-## Next ticket: tagged PDF structure order
+## Next ticket: PDF text normalization
 
-Ticket 40 `.agents/issues/listentomyhomework/issues/40-pdf-structure-order.md`
-prefers the PDF structure tree for reading order when present and falls back to
-the ticket 39 geometric order when tags are absent or malformed.
+Ticket 41 `.agents/issues/listentomyhomework/issues/41-pdf-normalization.md`
+expands ligatures, normalises smart quotes and dashes, removes line-end
+hyphenation, joins wrapped lines, stitches paragraphs across page breaks, and
+reports unreadable text layers as a typed error.
 
-Tickets 41–43 then normalise text, drop skip blocks, and detect verse before
-the PDF reader slice in 44. Ticket 64 is the visual target for the reader
-layout.
+Tickets 42–43 then drop skip blocks and detect verse before the PDF reader
+slice in 44. Ticket 64 is the visual target for the reader layout.
 
 ## Decisions recorded in code and tickets
 
@@ -131,9 +133,13 @@ layout.
 - PDF geometry uses PDF points with a bottom-left page origin. `PdfPage.chars` omits characters without a Unicode mapping; ticket 45 owns classifying an unreadable text layer.
 - `pdfium-render` 0.9.6 is pinned to the `pdfium_8125` API with `thread_safe`; `Pdfium` bindings are process-wide and initialized once, so a document borrows the leaked instance for its lifetime.
 - `pdf_layout::lines` uses baseline tolerance `0.3 * font`, horizontal line continuity `2.5 * font + 2`, and inline space insertion above `0.18 * font`. Column gutters are detected from narrow line extents with a minimum width of `1.25 * font`.
-- Paragraph breaks use a column or spanning change, a font-size change over 15%, a baseline gap over `1.9 * font`, or a first-line indent over `0.75 * font` relative to the column's left edge.
+- Paragraph breaks use a column or spanning change, a font-size change over 15%, a baseline gap over `1.9 * font`, a baseline rise of more than `1 * font`, or a first-line indent over `0.75 * font` relative to the column's left edge. The rise rule keeps structure-ordered and spanning blocks from merging when reading order jumps upward.
 - Full-width lines are excluded from gutter detection and tagged `spans_columns`. Spanning lines above the column content come first; remaining spanning lines come after all columns.
-- PDF geometry golden fixtures store PDFium character dumps, not PDFium calls, so `cargo test` stays offline and independent of the installed library. `examples/dump_pdf_layout.rs` regenerates a dump from a fixture PDF.
+- PDF geometry golden fixtures store PDFium character dumps, not PDFium calls, so `cargo test` stays offline and independent of the installed library. `examples/dump_pdf_layout.rs` regenerates a dump from a fixture PDF, including `structure_order`.
+- `PdfPage.structure_order` is `None` when PDFium finds no tree, no marked-content IDs, or no character maps to a tree ID. A partially valid order appends untagged characters in extraction order.
+- `PdfiumEngine` opens a second low-level document handle from the same path solely for the structure walk; `pdfium-render` 0.9.6 exposes no page handle for structure-tree calls. `StructureDocument` closes that handle on drop.
+- The structure walk is depth-capped at 64. Marked content inside `BT`/`ET` is visible to PDFium; tagged fixture content streams must put `BDC`/`EMC` inside the text object or `FPDFPageObj_GetMarkedContentID` returns -1.
+- `pdf_layout` uses structure order only at line granularity. Characters inside a line still sort left-to-right, and untagged whitespace does not affect a line's rank.
 
 ## Watch out
 
@@ -149,6 +155,7 @@ layout.
 - Text joining between lines is a plain space for now. A line ending in a hyphen will read as `word- next` until ticket 41 removes the break hyphen.
 - A spanning line below the top of the columns is appended after every column. Mid-page full-width blocks are not interleaved by vertical position; revisit only if a real fixture needs it.
 - PDFium bindings are process-wide and initialized once by the first `Pdfium::new`; later library paths do not replace them. Pass one pinned library per process, and do not unload it while a document lives.
+- `PdfPageStructureTree` in `pdfium-render` 0.9.6 has no public element accessors. Keep structure extraction behind `pdf.rs` and do not leak raw PDFium handles into `pdf_layout` or the reader.
 - Model downloads must never start automatically; only the **Download** button calls `DownloadJob::start`.
 - `ModelStore::present()` checks existence only. Digest verification happens on download and in `ModelStore::verify()`, which `KokoroModel::load` calls before ONNX load.
 - A debug-build Kokoro load measured 15.6 s on the 8-core baseline; latency work belongs to tickets 34/35/36, not the G2P seam.
