@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 30, `.agents/issues/listentomyhomework/issues/30-prefetch-window.md` (implementation)
+**Next focus:** ticket 31, `.agents/issues/listentomyhomework/issues/31-speed-control.md` (implementation)
 
 ## State
 
-Ticket 29 is resolved in `f6a8fe4`; tickets 02, 05, and 16–29 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 30 is resolved in `0c9a40f`; tickets 02, 05, and 16–30 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -25,12 +25,11 @@ Ticket 29 is resolved in `f6a8fe4`; tickets 02, 05, and 16–29 are resolved. `c
 - `tts_worker::KokoroSynthesizer` connects G2P, Kokoro, and word timing behind the `SpeechSynthesizer` trait.
 - `audio_cache::AudioCache::read_block`/`write_block` store FLAC plus a `.timing.json` and `.timing.sha256` sidecar.
 - `playback::Timeline` maps global playback seconds to the visual paragraph and spoken word; `tts::Block` carries its paragraph source range.
-- `playback_session::PlaybackPlayer` queues one paragraph's blocks, decodes FLAC, drives `output`, and supports word starts from a decoded sample offset.
+- `playback_session::PlaybackPlayer` schedules every visual paragraph's TTS blocks, keeps six generating and two decoded ahead, and continues playback across paragraphs.
 - `AudioOutput::position_seconds` reports consumed output frames; `ReaderApp` paints paragraph and per-row word highlights and snaps with `z`.
 - Transport keys are wired: `space` pauses or starts from the cursor, `Enter` restarts, `h`/`l` seek ten seconds, `Esc` clears the cursor, click plays a word or paragraph, hover paints a faint outline.
 
-Cross-paragraph playback, prefetch, seek prioritisation, and speed control are
-not wired yet.
+Speed control, playbar paragraph navigation, and latency work are not wired yet.
 
 ## Read first
 
@@ -42,22 +41,22 @@ not wired yet.
 6. `.agents/docs/manual-playback-highlights.md` — highlight and snap script from ticket 28.
 7. `.agents/docs/manual-transport.md` — transport and mouse-seek script from ticket 29.
 
-## Next ticket: prefetch and seek cancellation
+## Next ticket: pitch-preserved speed control
 
-Ticket 30 `.agents/issues/listentomyhomework/issues/30-prefetch-window.md` keeps
-six TTS blocks generating and two decoded blocks ahead, refills below two, and
-makes a seek cancel generation past the target and prioritise the target.
-Its blocker 27 is resolved.
+Ticket 31 `.agents/issues/listentomyhomework/issues/31-speed-control.md` adds
+`,`/`.` speed steps, pitch-preserved playback, and speed in the cache key.
+Its blockers 03 and 27 are resolved. Read ticket 03 first: it chose the
+pitch-preserving stretcher.
 
-Today `PlaybackPlayer` owns one paragraph, waits for every block, keeps all
-decoded PCM for seek, and loads the whole paragraph at once. Ticket 30 should
-turn this into a queue: block status list, bounded generation/decode windows,
-a `TtsJob` per block with cancellation, and a timeline that can grow while
-playing. Keep `origin_seconds` and the `Timeline` shift correct across seeks.
-Cross-paragraph playback is ticket 33; speed and pitch are ticket 31.
+`TtsRequest` already carries `speed_percent`, and `CacheKey` includes it, so the
+cache side is ready. `PlaybackPlayer` currently passes
+`PLAYBACK_SPEED_PERCENT = 100` from the app; add app speed state, remap the
+keystrokes, and apply the stretcher to decoded PCM before it enters the audio
+queue. Pitch preservation must survive seek and prefetch; keep the timeline
+sample offsets aligned with the stretched audio.
 
-Ticket 31 adds speed, ticket 33 playbar navigation, ticket 34 measures the
-latency budgets, and ticket 64 is the visual target for the reader layout.
+Ticket 32 adds voice selection, ticket 33 playbar navigation, ticket 34 measures
+latency, and ticket 64 is the visual target for the reader layout.
 
 ## Decisions recorded in code and tickets
 
@@ -92,7 +91,7 @@ latency budgets, and ticket 64 is the visual target for the reader layout.
 - cpal 0.18 streams start paused; `stream.play()` is required.
 - `AudioOutput::open` requests a f32 default output config and returns an error otherwise.
 - The playback example needs a real audio device; do not add it to the default test run.
-- Playback is wired in `ReaderApp` for one paragraph from the playbar Play button; do not add transport keys or prefetch before tickets 29/30.
+- Playback is wired document-wide. `PlaybackPlayer` owns the generation/decode windows and cancellation; do not add a second queue for speed or voice.
 - Default tests must stay offline and use temporary app-data directories.
 - Model downloads must never start automatically; only the **Download** button calls `DownloadJob::start`.
 - `ModelStore::present()` checks existence only. Digest verification happens on download and in `ModelStore::verify()`, which `KokoroModel::load` calls before ONNX load.
@@ -102,13 +101,15 @@ latency budgets, and ticket 64 is the visual target for the reader layout.
 - Real-model checks can reuse the verified assets at `/tmp/ltmh-kokoro-smoke`.
 - `tts::segment` currently caps strictly at 450 chars and lacks OpenReader's quote merge, citation filter, and overflow-to-punctuation rule. A segmentation change must bump `SEGMENTATION_VERSION`; do not hide it inside the TTS worker ticket.
 - `timing::word_timings` expects one duration per encoded phoneme plus the two pad tokens. Keep `G2p::tokenize` and `KokoroModel::synthesize` on the same phoneme string or the counts diverge.
-- Word timing is cached and rendered. Highlighting uses `AudioOutput::position_seconds` plus `PlaybackPlayer::origin_seconds`; ticket 30 must keep timeline and prefetch queue in sync.
+- Word timing is cached and rendered. Highlighting uses the queue position against a timeline rebuilt at each start or seek; every appended block must keep audio order and timeline order identical.
 - `space` while paused starts from the browse cursor rather than resuming the exact paused word, following desires story 25; `PlaybackPlayer::toggle` owns the decision.
 - Word and paragraph clicks hit-test painted glyph rects, not character indices, so the end of a line still selects the word under the pointer.
 - A start/seek reloads the queue from decoded PCM; it never rewinds consumed samples.
-- Seek is clamped to the loaded paragraph until ticket 30/33 adds cross-paragraph transport.
+- `h`/`l` seek is clamped to already-decoded audio; a relative seek while generating, or past the decoded window, is a no-op. Target seeks (click, `Enter`, cursor start) cancel and restart at the target block.
 - The first Play loads the model synchronously (debug ~15 s) and opens the audio device before the model, so a device failure does not reload the model.
-- A multi-block paragraph waits for every block before audio starts; ticket 30 owns incremental generation and the 400 ms start budget.
+- Playback starts once 400 ms of decoded audio is queued; a final clip shorter than that starts once no more blocks are coming.
+- The generation window is `current + 1 ..= current + 6`; the decode window is `next_block <= current + 2`. Before the first start it may decode more to reach the prebuffer.
+- A seek cancels all jobs and recreates the window at the target block; prioritisation comes from job order, not a priority queue.
 - The temporary playback voice is `af_heart`; the spec default blend is ticket 32.
 - The current `strip_bracketed_citations` removes every square-bracket group and runs after block hashing. Replace it with the exact citation/bracket filter when that change is scheduled.
 - `TtsJob::wait` blocks; the UI should poll or move it off the frame thread, and ticket 29 cancels stale jobs instead of letting their results play.
