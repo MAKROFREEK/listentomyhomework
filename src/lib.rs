@@ -3,6 +3,7 @@ pub mod app_data;
 pub mod audio_cache;
 pub mod audio_output;
 pub mod document;
+pub mod epub;
 pub mod g2p;
 pub mod kokoro;
 pub mod library;
