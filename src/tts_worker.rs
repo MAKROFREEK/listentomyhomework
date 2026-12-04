@@ -324,8 +324,12 @@ pub struct KokoroSynthesizer {
 
 impl KokoroSynthesizer {
     pub fn load(store: &ModelStore) -> Result<Self, KokoroError> {
+        Self::load_with_threads(store, crate::kokoro::resolve_intra_threads(None))
+    }
+
+    pub fn load_with_threads(store: &ModelStore, threads: usize) -> Result<Self, KokoroError> {
         Ok(Self {
-            model: KokoroModel::load(store)?,
+            model: KokoroModel::load_with_threads(store, threads)?,
             g2p: EnglishG2p::new(),
             voices: store.root().join("kokoro/voices"),
         })
@@ -333,6 +337,13 @@ impl KokoroSynthesizer {
 
     pub fn from_data(data: &crate::app_data::AppData) -> Result<Self, KokoroError> {
         Self::load(&ModelStore::from_app_data(data))
+    }
+
+    pub fn from_data_with_threads(
+        data: &crate::app_data::AppData,
+        threads: usize,
+    ) -> Result<Self, KokoroError> {
+        Self::load_with_threads(&ModelStore::from_app_data(data), threads)
     }
 }
 

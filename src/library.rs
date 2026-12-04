@@ -50,6 +50,8 @@ pub struct DocumentRecord {
     pub added_at: i64,
 }
 
+pub const INFERENCE_THREADS_KEY: &str = "inference_threads";
+
 const MIGRATIONS: &[&str] = &[r#"
 CREATE TABLE documents (
     id INTEGER PRIMARY KEY,
@@ -185,6 +187,39 @@ impl Library {
 
         stmt.query_map([], document_record_from_row)?.collect()
     }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        use rusqlite::OptionalExtension;
+        self.conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Saved inference thread count. Missing or malformed values read as
+    /// unset so the physical-core default still applies.
+    pub fn inference_threads(&self) -> Result<Option<usize>> {
+        Ok(self
+            .setting(INFERENCE_THREADS_KEY)?
+            .and_then(|value| value.parse().ok())
+            .filter(|threads| *threads > 0))
+    }
+
+    pub fn set_inference_threads(&self, threads: usize) -> Result<()> {
+        self.set_setting(INFERENCE_THREADS_KEY, &threads.to_string())
+    }
 }
 
 fn document_record_from_row(row: &rusqlite::Row<'_>) -> Result<DocumentRecord> {
@@ -270,6 +305,37 @@ mod tests {
             .unwrap();
 
         assert_eq!(mode, "wal");
+
+        drop(library);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn settings_round_trip_and_overwrite() {
+        let (dir, path) = temp_db("settings");
+        let library = Library::open(&path).unwrap();
+
+        assert_eq!(library.setting("theme").unwrap(), None);
+        library.set_setting("theme", "dark").unwrap();
+        library.set_setting("theme", "light").unwrap();
+        assert_eq!(library.setting("theme").unwrap().as_deref(), Some("light"));
+
+        drop(library);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn inference_threads_ignore_missing_and_malformed_values() {
+        let (dir, path) = temp_db("threads");
+        let library = Library::open(&path).unwrap();
+
+        assert_eq!(library.inference_threads().unwrap(), None);
+        library
+            .set_setting(INFERENCE_THREADS_KEY, "many")
+            .unwrap();
+        assert_eq!(library.inference_threads().unwrap(), None);
+        library.set_inference_threads(6).unwrap();
+        assert_eq!(library.inference_threads().unwrap(), Some(6));
 
         drop(library);
         fs::remove_dir_all(dir).unwrap();

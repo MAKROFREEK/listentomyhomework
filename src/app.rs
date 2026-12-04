@@ -67,6 +67,8 @@ pub struct ReaderApp {
     speed_percent: u16,
     voice: String,
     voice_blend_input: String,
+    inference_threads: Option<usize>,
+    active_threads: Option<usize>,
     data: Option<AppData>,
     library: Option<Library>,
     model: Option<ModelStore>,
@@ -90,6 +92,8 @@ impl Default for ReaderApp {
             speed_percent: 100,
             voice: DEFAULT_VOICE_BLEND.to_owned(),
             voice_blend_input: String::new(),
+            inference_threads: None,
+            active_threads: None,
             data: None,
             library: None,
             model: None,
@@ -130,6 +134,12 @@ impl ReaderApp {
 
         match Library::open(database) {
             Ok(library) => {
+                match library.inference_threads() {
+                    Ok(threads) => self.inference_threads = threads,
+                    Err(error) => {
+                        self.error = Some(format!("Cannot read settings: {error}"));
+                    }
+                }
                 self.library = Some(library);
                 self.refresh_recents();
             }
@@ -244,13 +254,15 @@ impl ReaderApp {
                 return None;
             }
         };
-        let synthesizer = match KokoroSynthesizer::from_data(&data) {
+        let threads = crate::kokoro::resolve_intra_threads(self.inference_threads);
+        let synthesizer = match KokoroSynthesizer::from_data_with_threads(&data, threads) {
             Ok(synthesizer) => synthesizer,
             Err(error) => {
                 self.error = Some(error.to_string());
                 return None;
             }
         };
+        self.active_threads = Some(threads);
         let worker = TtsWorker::spawn(synthesizer, AudioCache::from_app_data(&data));
 
         self.player = Some(PlaybackPlayer::new(worker, output));
@@ -976,6 +988,10 @@ impl ReaderApp {
             .download
             .as_ref()
             .is_some_and(|download| download.running());
+        let default_threads = crate::kokoro::default_intra_threads();
+        let mut threads = self.inference_threads.unwrap_or(default_threads);
+        let mut save_threads = false;
+        let active_threads = self.active_threads;
 
         egui::Window::new("Kokoro model and voices")
             .open(&mut open)
@@ -989,68 +1005,110 @@ impl ReaderApp {
                     return;
                 };
 
-                if store.present() && !running {
+                let ready = store.present() && !running;
+                if ready {
                     ui.label("Kokoro model and voice assets are ready.");
                     ui.label(format!("License: {MODEL_LICENSE}"));
                     ui.hyperlink_to("License and provenance", MODEL_LICENSE_URL);
-                    if ui.button("Close").clicked() {
-                        close = true;
-                    }
-                    return;
-                }
-
-                ui.label("Kokoro-82M ONNX (duration export) and the eight default voice packs.");
-                ui.hyperlink_to(format!("License: {MODEL_LICENSE}"), MODEL_LICENSE_URL);
-                ui.label(format!(
-                    "Download size: {} (model {}, voices {})",
-                    megabytes(total_size()),
-                    megabytes(crate::model_assets::MODEL.size),
-                    megabytes(total_size() - crate::model_assets::MODEL.size),
-                ));
-                ui.label("Nothing downloads until you choose Download.");
-
-                if let Some(job) = &job {
-                    let progress = &job.progress;
-                    let fraction = if progress.overall_total == 0 {
-                        0.0
-                    } else {
-                        progress.overall_bytes as f32 / progress.overall_total as f32
-                    };
-                    ui.add(
-                        egui::ProgressBar::new(fraction)
-                            .show_percentage()
-                            .text(format!(
-                                "{} of {}",
-                                megabytes(progress.overall_bytes),
-                                megabytes(if progress.overall_total == 0 {
-                                    total_size()
-                                } else {
-                                    progress.overall_total
-                                })
-                            )),
+                } else {
+                    ui.label(
+                        "Kokoro-82M ONNX (duration export) and the eight default voice packs.",
                     );
+                    ui.hyperlink_to(format!("License: {MODEL_LICENSE}"), MODEL_LICENSE_URL);
+                    ui.label(format!(
+                        "Download size: {} (model {}, voices {})",
+                        megabytes(total_size()),
+                        megabytes(crate::model_assets::MODEL.size),
+                        megabytes(total_size() - crate::model_assets::MODEL.size),
+                    ));
+                    ui.label("Nothing downloads until you choose Download.");
 
-                    if job.running {
-                        ui.label(format!("Downloading {}", progress.asset));
+                    if let Some(job) = &job {
+                        let progress = &job.progress;
+                        let fraction = if progress.overall_total == 0 {
+                            0.0
+                        } else {
+                            progress.overall_bytes as f32 / progress.overall_total as f32
+                        };
+                        ui.add(
+                            egui::ProgressBar::new(fraction)
+                                .show_percentage()
+                                .text(format!(
+                                    "{} of {}",
+                                    megabytes(progress.overall_bytes),
+                                    megabytes(if progress.overall_total == 0 {
+                                        total_size()
+                                    } else {
+                                        progress.overall_total
+                                    })
+                                )),
+                        );
+
+                        if job.running {
+                            ui.label(format!("Downloading {}", progress.asset));
+                        }
+                        if let Some(error) = &job.error {
+                            ui.colored_label(egui::Color32::RED, error);
+                        } else if job.finished {
+                            ui.label("Downloaded files verified against their pinned SHA-256.");
+                        }
                     }
-                    if let Some(error) = &job.error {
-                        ui.colored_label(egui::Color32::RED, error);
-                    } else if job.finished {
-                        ui.label("Downloaded files verified against their pinned SHA-256.");
+
+                    if !running {
+                        let label =
+                            if job.is_some() && job.as_ref().is_some_and(|job| job.finished) {
+                                "Download again"
+                            } else {
+                                "Download"
+                            };
+                        if ui.button(label).clicked() {
+                            start = true;
+                        }
                     }
                 }
 
-                if !running {
-                    let label = if job.is_some() && job.as_ref().is_some_and(|job| job.finished) {
-                        "Download again"
-                    } else {
-                        "Download"
-                    };
-                    if ui.button(label).clicked() {
-                        start = true;
-                    }
+                ui.separator();
+                ui.heading("Performance");
+                let response = ui.add(
+                    egui::Slider::new(&mut threads, 1..=crate::kokoro::MAX_INTRA_THREADS)
+                        .text("Inference threads"),
+                );
+                if response.changed() {
+                    save_threads = true;
+                }
+                ui.label(format!(
+                    "Default is {default_threads}: physical cores minus one, capped at eight."
+                ));
+                if let Some(active) = active_threads {
+                    ui.label(format!("Active in this session: {active}"));
+                }
+                if ui
+                    .button("Use default thread count")
+                    .on_hover_text("Applies the next time the model loads.")
+                    .clicked()
+                {
+                    threads = default_threads;
+                    save_threads = true;
+                }
+                if active_threads.is_some() {
+                    ui.label("A thread change applies the next time the model loads.");
+                }
+
+                if ready && ui.button("Close").clicked() {
+                    close = true;
                 }
             });
+
+        if save_threads
+            && let Some(library) = &self.library
+        {
+            match library.set_inference_threads(threads) {
+                Ok(()) => self.inference_threads = Some(threads),
+                Err(error) => {
+                    self.error = Some(format!("Cannot save settings: {error}"));
+                }
+            }
+        }
 
         if start && let Some(store) = &self.model {
             self.download = Some(DownloadJob::start(store.clone()));

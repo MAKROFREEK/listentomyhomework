@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -17,6 +18,10 @@ pub const FRAME_SAMPLES: usize = 600;
 pub const VOICE_ROWS: usize = 510;
 pub const STYLE_DIM: usize = 256;
 pub const MAX_TOKENS: usize = 510;
+/// Default intra-op thread cap from the performance contract.
+pub const MAX_DEFAULT_INTRA_THREADS: usize = 8;
+/// Upper bound for a manually configured intra-op thread count.
+pub const MAX_INTRA_THREADS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SynthesisRequest {
@@ -55,12 +60,23 @@ impl KokoroModel {
     /// provider. Verification is deliberately before the session builder so a
     /// missing or corrupt asset never reaches ONNX Runtime.
     pub fn load(store: &ModelStore) -> Result<Self, KokoroError> {
+        Self::load_with_threads(store, resolve_intra_threads(None))
+    }
+
+    /// Loads with an explicit resolved intra-op thread count. The caller owns
+    /// precedence between the saved setting and the environment override.
+    pub fn load_with_threads(store: &ModelStore, threads: usize) -> Result<Self, KokoroError> {
         store.verify()?;
+        if !(1..=MAX_INTRA_THREADS).contains(&threads) {
+            return Err(KokoroError::InvalidInput(format!(
+                "{threads} intra-op threads is outside 1..={MAX_INTRA_THREADS}"
+            )));
+        }
 
         let environment = environment()?;
         let session = Session::builder(&environment)?
             .with_optimization_level(GraphOptimizationLevel::Level3)?
-            .with_intra_threads(intra_threads())?
+            .with_intra_threads(threads)?
             .commit_from_file(store.root().join(MODEL.path))?;
 
         Ok(Self {
@@ -198,15 +214,83 @@ fn environment() -> Result<Environment, KokoroError> {
     Ok(environment)
 }
 
-fn intra_threads() -> usize {
-    std::env::var("LISTENTOMYHOMEWORK_THREADS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or_else(|| {
-            thread::available_parallelism()
-                .map(|count| count.get().saturating_sub(1).clamp(1, 8))
-                .unwrap_or(1)
+/// Saves-thread precedence: `LISTENTOMYHOMEWORK_THREADS`, then a configured
+/// value from settings, then the physical-core default. Invalid values fall
+/// through instead of failing model load.
+pub fn resolve_intra_threads(configured: Option<usize>) -> usize {
+    env_intra_threads()
+        .or(configured)
+        .map_or_else(default_intra_threads, |threads| {
+            threads.clamp(1, MAX_INTRA_THREADS)
         })
+}
+
+/// Physical cores minus one, capped at eight and never below one.
+pub fn default_intra_threads() -> usize {
+    physical_cores()
+        .saturating_sub(1)
+        .clamp(1, MAX_DEFAULT_INTRA_THREADS)
+}
+
+fn env_intra_threads() -> Option<usize> {
+    let value = std::env::var("LISTENTOMYHOMEWORK_THREADS").ok()?;
+    let threads = value.parse().ok()?;
+    (threads > 0).then_some(threads)
+}
+
+fn physical_cores() -> usize {
+    fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .map(|cpuinfo| physical_cores_in(&cpuinfo))
+        .filter(|&cores| cores > 0)
+        .unwrap_or_else(logical_cores)
+}
+
+/// Counts unique `(physical id, core id)` pairs in Linux `/proc/cpuinfo`.
+/// Falls back to the reported `cpu cores` value, then to zero so the caller
+/// can use the logical core count.
+fn physical_cores_in(cpuinfo: &str) -> usize {
+    let mut cores = HashSet::new();
+    let mut package = None;
+    let mut core = None;
+    let mut reported = 0;
+
+    let mut finish = |package: Option<usize>, core: Option<usize>| {
+        if let (Some(package), Some(core)) = (package, core) {
+            cores.insert((package, core));
+        }
+    };
+
+    for line in cpuinfo.lines() {
+        if line.trim().is_empty() {
+            finish(package.take(), core.take());
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        match key.trim() {
+            "physical id" => package = value.trim().parse().ok(),
+            "core id" => core = value.trim().parse().ok(),
+            "cpu cores" => {
+                reported = reported.max(value.trim().parse().unwrap_or(0));
+            }
+            _ => {}
+        }
+    }
+    finish(package, core);
+
+    if !cores.is_empty() {
+        cores.len()
+    } else {
+        reported
+    }
+}
+
+fn logical_cores() -> usize {
+    thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1)
 }
 
 #[derive(Debug)]
@@ -367,6 +451,51 @@ mod tests {
         }
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn physical_cores_count_unique_package_and_core_pairs() {
+        let cpuinfo = "\
+processor\t: 0
+physical id\t: 0
+core id\t\t: 0
+cpu cores\t: 2
+
+processor\t: 1
+physical id\t: 0
+core id\t\t: 1
+cpu cores\t: 2
+
+processor\t: 2
+physical id\t: 1
+core id\t\t: 0
+cpu cores\t: 2
+
+processor\t: 3
+physical id\t: 1
+core id\t\t: 1
+cpu cores\t: 2
+";
+
+        assert_eq!(physical_cores_in(cpuinfo), 4);
+    }
+
+    #[test]
+    fn physical_cores_fall_back_to_cpu_cores_without_topology_ids() {
+        let cpuinfo = "\
+processor\t: 0
+cpu cores\t: 3
+
+processor\t: 1
+cpu cores\t: 3
+";
+
+        assert_eq!(physical_cores_in(cpuinfo), 3);
+    }
+
+    #[test]
+    fn the_default_thread_count_is_between_one_and_eight() {
+        assert!((1..=MAX_DEFAULT_INTRA_THREADS).contains(&default_intra_threads()));
     }
 
     #[test]
