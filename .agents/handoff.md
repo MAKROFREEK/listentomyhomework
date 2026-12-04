@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 39, `.agents/issues/listentomyhomework/issues/39-pdf-geometry.md` (PDF geometric reconstruction)
+**Next focus:** ticket 40, `.agents/issues/listentomyhomework/issues/40-pdf-structure-order.md` (tagged-PDF structure order)
 
 ## State
 
-Ticket 38 is resolved in `bca6f21`; tickets 02, 03, 05, and 16–38 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 39 is resolved in `d1962bb`; tickets 02, 03, 05, and 16–39 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -40,6 +40,9 @@ Ticket 38 is resolved in `bca6f21`; tickets 02, 03, 05, and 16–38 are resolved
 - `ReaderApp::reading_view` virtualizes paragraphs: only the viewport plus 200 points of overscan are laid out; offscreen heights are estimated and visible heights are measured. Zoom scales cached heights instead of re-laying out the document.
 - `pdf::PdfEngine` exposes page count and `PdfPage { text, chars, width, height }`; `pdf::PdfiumEngine` binds a prebuilt PDFium 158.0.8125.0 binary.
 - `pdf::PdfChar` carries one mapped character with tight bounds, baseline origin, and scaled font size, all in PDF points from the bottom-left page origin.
+- `pdf_layout::lines` clusters `PdfChar` boxes into visual lines and returns them in geometric reading order: spanning lines, then columns left-to-right and top-to-bottom.
+- `pdf_layout::paragraphs` groups lines into `PdfParagraph` values by column, vertical gap, first-line indent, and font size. Each paragraph keeps its `PdfLine` values and characters.
+- Golden PDF geometry fixtures live in `tests/fixtures/pdf_layout/` as PDFium character dumps plus hand-reviewed expected lines, columns, and paragraphs.
 - `src/perf.rs` and `LISTENTOMYHOMEWORK_PERF_*` drive a manual scroll/zoom/RSS benchmark; `scripts/perf-bench.sh` and `scripts/make-perf-doc.sh` run it on a deterministic 1.18 MB, 1,906-paragraph document.
 - Scroll p95 is 1.65 ms worst and zoom p95 is 5.82 ms worst against 16.67 ms. Peak RSS with the model loaded and cold synthesis is 1645.9 MB against the relaxed 2.0 GB budget.
 - The memory budget is now 2.0 GB. Model load alone is about 822 MB; cold continuous synthesis settles around 1.65 GB, so the original 1.5 GB target was not met.
@@ -63,17 +66,17 @@ Kokoro throughput and thread settings are wired. General settings work is not wi
 13. `.agents/docs/manual-startup.md` — first-frame cold start measurement from ticket 36.
 14. `.agents/docs/manual-memory-scroll.md` — scroll/zoom frame times and RSS measurement from ticket 37.
 15. `.agents/docs/manual-pdf-engine.md` — PDFium install and PDF fixture checks from ticket 38.
+16. `.agents/docs/manual-pdf-geometry.md` — line, paragraph, and column fixture checks from ticket 39.
 
-## Next ticket: PDF geometric reconstruction
+## Next ticket: tagged PDF structure order
 
-Ticket 39 `.agents/issues/listentomyhomework/issues/39-pdf-geometry.md`
-reconstructs lines and paragraphs from `PdfChar` boxes and reads multi-column
-pages in column order. It consumes `PdfEngine` without adding a PDF dependency
-to the reader or TTS layers.
+Ticket 40 `.agents/issues/listentomyhomework/issues/40-pdf-structure-order.md`
+prefers the PDF structure tree for reading order when present and falls back to
+the ticket 39 geometric order when tags are absent or malformed.
 
-Ticket 40 adds tagged-structure order, 41 normalization, and 42 skip blocks
-before the PDF reader slice in 44. Ticket 64 is the visual target for the
-reader layout.
+Tickets 41–43 then normalise text, drop skip blocks, and detect verse before
+the PDF reader slice in 44. Ticket 64 is the visual target for the reader
+layout.
 
 ## Decisions recorded in code and tickets
 
@@ -127,6 +130,10 @@ reader layout.
 - The PDFium binary is not committed. `PdfiumEngine::open` resolves `LISTENTOMYHOMEWORK_PDFIUM`, then `<app-data>/pdfium`, the executable directory, the debug `target/pdfium/lib` install, then the system library. PDF fixture tests print a skip and return when none is present, so `cargo test` stays offline.
 - PDF geometry uses PDF points with a bottom-left page origin. `PdfPage.chars` omits characters without a Unicode mapping; ticket 45 owns classifying an unreadable text layer.
 - `pdfium-render` 0.9.6 is pinned to the `pdfium_8125` API with `thread_safe`; `Pdfium` bindings are process-wide and initialized once, so a document borrows the leaked instance for its lifetime.
+- `pdf_layout::lines` uses baseline tolerance `0.3 * font`, horizontal line continuity `2.5 * font + 2`, and inline space insertion above `0.18 * font`. Column gutters are detected from narrow line extents with a minimum width of `1.25 * font`.
+- Paragraph breaks use a column or spanning change, a font-size change over 15%, a baseline gap over `1.9 * font`, or a first-line indent over `0.75 * font` relative to the column's left edge.
+- Full-width lines are excluded from gutter detection and tagged `spans_columns`. Spanning lines above the column content come first; remaining spanning lines come after all columns.
+- PDF geometry golden fixtures store PDFium character dumps, not PDFium calls, so `cargo test` stays offline and independent of the installed library. `examples/dump_pdf_layout.rs` regenerates a dump from a fixture PDF.
 
 ## Watch out
 
@@ -136,7 +143,11 @@ reader layout.
 - Playback is wired document-wide. `PlaybackPlayer` owns the generation/decode windows and cancellation; do not add a second queue for speed or voice.
 - Default tests must stay offline and use temporary app-data directories.
 - PDF fixture tests need `scripts/install-pdfium.sh` or `LISTENTOMYHOMEWORK_PDFIUM`; without a library they skip. Do not commit the 7.7 MB `libpdfium.so` or download it at test time.
-- Keep PDF parsing behind `pdf::PdfEngine`. The reader and TTS layers must not import `pdfium-render`; ticket 39 consumes `PdfChar` geometry only.
+- Keep PDF parsing behind `pdf::PdfEngine`. The reader and TTS layers must not import `pdfium-render`; `pdf_layout` consumes `PdfChar` geometry only.
+- `pdf_layout` is page-local and heuristic. Do not put normalisation, dehyphenation, page-break stitching, skip blocks, or verse detection there; tickets 41–43 own those.
+- Keep `PdfLine.chars` with the reconstructed line. PDF click, selection, and highlight mapping need the original character boxes.
+- Text joining between lines is a plain space for now. A line ending in a hyphen will read as `word- next` until ticket 41 removes the break hyphen.
+- A spanning line below the top of the columns is appended after every column. Mid-page full-width blocks are not interleaved by vertical position; revisit only if a real fixture needs it.
 - PDFium bindings are process-wide and initialized once by the first `Pdfium::new`; later library paths do not replace them. Pass one pinned library per process, and do not unload it while a document lives.
 - Model downloads must never start automatically; only the **Download** button calls `DownloadJob::start`.
 - `ModelStore::present()` checks existence only. Digest verification happens on download and in `ModelStore::verify()`, which `KokoroModel::load` calls before ONNX load.
