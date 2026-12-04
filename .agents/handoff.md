@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 45, `.agents/issues/listentomyhomework/issues/45-pdf-scanned-states.md` (scanned and mixed PDF states)
+**Next focus:** manual verification of ticket 45, `.agents/issues/listentomyhomework/issues/45-pdf-scanned-states.md` (scanned and mixed PDF states); ticket 46 follows after the user reports the visual result.
 
 ## Human testing and remote access
 
@@ -62,6 +62,11 @@ Ticket 44 is resolved in `e9ee854`; tickets 02, 03, 05, and 16–44 are resolved
 - `pdf_reader::PdfReaderDocument` wraps a `PdfEngine` and `pdf_text::document`, keeps normalized speech paragraphs, and groups source lines into `ReaderPage`/`PageParagraph` values.
 - `PdfLine.page_index` and `PdfLine.text_sources` tie a line to its page and map every line character to its source `PdfChar`. `PdfParagraph.char_sources` maps every normalized speech character to a `PdfCharSource { page_index, bounds }`.
 - `Document::pdf_view` exposes the PDF reader model. `ReaderApp::pdf_reading_view` draws virtualized white page cards, source-line paragraph highlights, character-box word highlights, and a distinct browse outline.
+- `PdfEngine::render_page` returns `PdfPageImage { width, height, rgba }`; `PdfiumEngine` renders through `PdfRenderConfig` at the requested pixel width.
+- `ReaderPage.state` is `ReaderPageState::Text` or `Scanned { image: Option<PdfPageImage> }`; `image()` exposes the raster. `PdfReaderDocument::from_engine` renders only scanned pages, at 2x the PDF point width capped at 4096 px.
+- `PdfReaderDocument::has_text` is true when any page has extractable text; `first_text_page` reports the first cursor-capable page. The app shows `No text found` above the cards when no page has text.
+- `ReaderApp` caches scanned-page textures by page index and paints `No text on this page` over each scanned page. The texture cache is cleared when a new document opens.
+- PDF fixtures `tests/fixtures/pdf/scanned.pdf` and `mixed.pdf` cover a no-text page and a text page after a scanned page.
 - `PdfReaderDocument::target_at` maps a PDF page-coordinate click through the source boxes to a paragraph and word.
 - `scripts/make-pdf-perf-doc.sh` builds a deterministic synthetic 100 MB PDF with 120 text pages plus an unreferenced padding stream.
 - `src/perf.rs` and `LISTENTOMYHOMEWORK_PERF_*` drive a manual scroll/zoom/RSS benchmark; `scripts/perf-bench.sh` and `scripts/make-perf-doc.sh` run it on a deterministic 1.18 MB, 1,906-paragraph document.
@@ -92,20 +97,31 @@ Kokoro throughput and thread settings are wired. General settings work is not wi
 18. `.agents/docs/manual-pdf-skip.md` — header/footer, footnote, table, rotation, watermark, and superscript skip rules from ticket 42.
 19. `.agents/docs/manual-pdf-verse.md` — stanza detection and line-break preservation from ticket 43.
 20. `.agents/docs/manual-pdf-reader.md` — PDF page cards, highlights, click-to-seek, and the 100 MB fixture from ticket 44.
+21. `.agents/docs/manual-pdf-scanned.md` — scanned-page image, mixed-document playback, and zero-text state from ticket 45.
 
-## Next ticket: scanned and mixed PDF states
+## Current ticket: scanned and mixed PDF states
 
 Ticket 45 `.agents/issues/listentomyhomework/issues/45-pdf-scanned-states.md`
-adds pages without extractable text: render the page image with 'No text on
-this page', keep text pages in a mixed document readable and speakable, show
-'No text found' when no page has text, and make cursor navigation skip
-non-text pages.
+is implemented in `c57020d` but not resolved. It adds pages without
+extractable text: render the page image with 'No text on this page', keep text
+pages in a mixed document readable and speakable, show 'No text found' when no
+page has text, and make cursor navigation skip non-text pages.
 
-`PdfReaderDocument` already keeps every `ReaderPage` even when it has no
-paragraphs, and `pdf_text::document` skips empty pages without error. Page
-images do not render yet: `pdf::PdfEngine` exposes characters only, so ticket
-45 needs a raster seam on `PdfEngine` and a placeholder state on `ReaderPage`.
-Ticket 46 owns lazy extraction and the 100 MB first-page budget.
+Automated tests cover the raster seam, the page state, the zero-text flag, the
+fixtures, and click/cursor mapping. The user must run the GUI script in
+`.agents/docs/manual-pdf-scanned.md` and report the visible result. Do not mark
+the ticket resolved from automated tests alone.
+
+`PdfReaderDocument::from_engine` renders every scanned page synchronously while
+opening. Ticket 46 owns lazy extraction, the first-page budget, and any raster
+deferral for large scanned documents.
+
+## Next ticket: PDF first-page budget
+
+Ticket 46 `.agents/issues/listentomyhomework/issues/46-pdf-first-page-budget.md`
+follows once ticket 45 is resolved. The 100 MB text fixture still extracts
+every page synchronously; the debug measurement was 276 s. Keep the first page
+visible inside 1.5 s without adding more full-document work to `open_path`.
 
 ## Decisions recorded in code and tickets
 
@@ -183,6 +199,9 @@ Ticket 46 owns lazy extraction and the 100 MB first-page budget.
 - PDF page cards scale from PDF points to the available width and use `zoom` as a width multiplier. Text is painted black on a white card in both themes until ticket 64 owns the full page colour and chrome contract.
 - `PdfReaderDocument::target_at` takes PDF page coordinates (bottom-left origin) and returns the paragraph plus word. The app converts the pointer position before calling it; line bounds provide a paragraph-start fallback for whitespace clicks.
 - Opening a PDF currently extracts every page synchronously. The 100 MB synthetic fixture takes 276 s in a debug build; ticket 46 owns lazy extraction and the first-page budget.
+- A scanned page is a page where `pdf_text::has_text` is false, not a page whose reconstructed paragraph list happens to be empty. A text page with only skipped blocks stays a text page.
+- `PdfReaderDocument::from_engine` renders scanned pages eagerly at open. Do not add page-image rendering to text pages; ticket 46 owns deferral for large scanned documents.
+- `PdfReaderDocument::has_text` drives the whole-document `No text found` state. Cursor navigation stays paragraph-based, so scanned pages have no paragraph index to land on.
 
 ## Watch out
 
@@ -195,7 +214,7 @@ Ticket 46 owns lazy extraction and the 100 MB first-page budget.
 - Keep PDF parsing behind `pdf::PdfEngine`. The reader and TTS layers must not import `pdfium-render`; `pdf_layout` consumes `PdfChar` geometry only.
 - `pdf_layout` is page-local and heuristic. Keep normalisation, dehyphenation, and page-break stitching in `pdf_text`; keep header/footer, footnote, table, rotation, and watermark filtering in `pdf_skip`. Ticket 43 owns verse detection.
 - Keep `PdfLine.chars` with the reconstructed line. PDF click, selection, and highlight mapping need the original character boxes.
-- `pdf_text::document` skips empty pages without an error and returns one `UnreadableTextLayer { page_index }` error for the first damaged page. `PdfReaderDocument` keeps those empty pages in `ReaderPage` order; ticket 45 renders their image placeholder.
+- `pdf_text::document` skips empty pages without an error and returns one `UnreadableTextLayer { page_index }` error for the first damaged page. `PdfReaderDocument` keeps those empty pages as `ReaderPageState::Scanned` and `from_engine` renders their image; a missing image still shows the placeholder label.
 - Do not replace PDF page rendering with the text reading view: highlights and clicks must use `PdfChar` source boxes, not egui galley glyph rects. Keep `PdfParagraph.char_sources` aligned with normalized speech text; a normalization change must update the source map.
 - `PdfReaderDocument` currently extracts every page in `from_engine`. Do not add more full-document work to `open_path`; ticket 46 owns lazy page extraction and must keep the first page visible inside 1.5 s.
 - Verse detection is deliberately conservative: it needs a stanza gap. Do not drop that requirement to catch single-stanza poems without a real fixture; short prose stanzas will regress.
