@@ -17,9 +17,11 @@ use crate::tts_worker::{KokoroSynthesizer, TtsWorker};
 
 /// Temporary single voice until ticket 32 adds the default blend.
 const PLAYBACK_VOICE: &str = "af_heart";
-const PLAYBACK_SPEED_PERCENT: u16 = 100;
 const PLAYBACK_REPAINT: Duration = Duration::from_millis(16);
 const SEEK_SECONDS: f64 = 10.0;
+const SPEED_STEP_PERCENT: i16 = 25;
+const SPEED_MIN_PERCENT: u16 = 50;
+const SPEED_MAX_PERCENT: u16 = 200;
 
 enum ScrollRequest {
     Offset(f32),
@@ -37,6 +39,8 @@ struct TransportInput {
     seek_back: bool,
     seek_forward: bool,
     clear_cursor: bool,
+    slower: bool,
+    faster: bool,
 }
 
 struct ReadingInput {
@@ -61,6 +65,7 @@ pub struct ReaderApp {
     show_recents: bool,
     show_models: bool,
     volume: f32,
+    speed_percent: u16,
     data: Option<AppData>,
     library: Option<Library>,
     model: Option<ModelStore>,
@@ -81,6 +86,7 @@ impl Default for ReaderApp {
             show_recents: false,
             show_models: false,
             volume: 1.0,
+            speed_percent: 100,
             data: None,
             library: None,
             model: None,
@@ -279,14 +285,23 @@ impl ReaderApp {
                 .and_then(|word| word_ranges(text).get(word).map(|range| range.start)),
         };
 
+        let speed_percent = self.speed_percent;
         if let Some(player) = self.ensure_player() {
             player.start(
                 &content_hash,
                 schedule,
                 target,
                 PLAYBACK_VOICE,
-                PLAYBACK_SPEED_PERCENT,
+                speed_percent,
             );
+        }
+    }
+
+    fn change_speed(&mut self, delta: i16) {
+        let next = stepped_speed(self.speed_percent, delta);
+        self.speed_percent = next;
+        if let Some(player) = self.player.as_mut() {
+            player.change_speed(next);
         }
     }
 
@@ -519,6 +534,8 @@ impl TransportInput {
                 seek_back: input.key_pressed(egui::Key::H) && plain,
                 seek_forward: input.key_pressed(egui::Key::L) && plain,
                 clear_cursor: input.key_pressed(egui::Key::Escape),
+                slower: input.key_pressed(egui::Key::Comma) && plain && !input.modifiers.shift,
+                faster: input.key_pressed(egui::Key::Period) && plain && !input.modifiers.shift,
             }
         })
     }
@@ -609,6 +626,11 @@ fn word_rects(galley: &egui::Galley, origin: egui::Pos2, range: Range<usize>) ->
     rects
 }
 
+fn stepped_speed(current: u16, delta: i16) -> u16 {
+    (i32::from(current) + i32::from(delta))
+        .clamp(i32::from(SPEED_MIN_PERCENT), i32::from(SPEED_MAX_PERCENT)) as u16
+}
+
 fn playback_schedule(document: &dyn Document) -> Vec<PlaybackBlock> {
     let mut schedule = Vec::new();
 
@@ -673,6 +695,12 @@ impl eframe::App for ReaderApp {
             && let Some(player) = self.player.as_mut()
         {
             player.seek_by(SEEK_SECONDS);
+        }
+        if transport.slower {
+            self.change_speed(-SPEED_STEP_PERCENT);
+        }
+        if transport.faster {
+            self.change_speed(SPEED_STEP_PERCENT);
         }
         if transport.restart {
             self.start_playback();
@@ -927,4 +955,18 @@ impl ReaderApp {
 
 fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speed_steps_clamp_to_the_supported_range() {
+        assert_eq!(stepped_speed(100, SPEED_STEP_PERCENT), 125);
+        assert_eq!(stepped_speed(100, -SPEED_STEP_PERCENT), 75);
+        assert_eq!(stepped_speed(200, SPEED_STEP_PERCENT), 200);
+        assert_eq!(stepped_speed(50, -SPEED_STEP_PERCENT), 50);
+        assert_eq!(stepped_speed(75, SPEED_STEP_PERCENT), 100);
+    }
 }

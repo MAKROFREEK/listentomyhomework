@@ -158,6 +158,38 @@ impl PlaybackPlayer {
         self.rewind(index, offset, None, was_paused);
     }
 
+    /// Changes the synthesis speed. The audio cache key includes speed, so a
+    /// playing block restarts at the spoken word under the new speed. A paused
+    /// player only records the speed; the next start uses it from the cursor.
+    pub fn change_speed(&mut self, speed_percent: u16) {
+        if self.speed_percent == speed_percent {
+            return;
+        }
+        self.speed_percent = speed_percent;
+
+        match self.state {
+            State::Idle | State::Paused | State::Finished => {}
+            State::Generating => {
+                let block = self.current_block;
+                let source = self.start_source;
+                self.rewind(block, 0.0, source, false);
+            }
+            State::Playing => {
+                let Some(position) = self.highlight() else {
+                    return;
+                };
+                let target = StartTarget {
+                    paragraph: position.paragraph,
+                    source: Some(position.source.start),
+                };
+                let Some(index) = find_start_block(&self.schedule, target) else {
+                    return;
+                };
+                self.rewind(index, 0.0, Some(position.source.start), false);
+            }
+        }
+    }
+
     /// Space semantics: pause a playing paragraph. Returns false when the
     /// caller should start a fresh session from the cursor instead.
     pub fn toggle(&mut self) -> bool {
