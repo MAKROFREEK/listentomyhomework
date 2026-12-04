@@ -1,8 +1,10 @@
 pub mod app;
 pub mod app_data;
 pub mod audio_cache;
+pub mod audio_output;
 pub mod document;
 pub mod library;
 pub mod paragraph;
+pub mod playback;
 pub mod reading;
 pub mod tts;
