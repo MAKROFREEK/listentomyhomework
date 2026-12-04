@@ -6,7 +6,7 @@
 
 ## State
 
-Ticket 26 is resolved; tickets 02, 05, and 16–26 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 26 is resolved in `d87ac91` (implementation `e96697d`); tickets 02, 05, and 16–26 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
