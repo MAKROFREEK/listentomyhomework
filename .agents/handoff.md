@@ -1,12 +1,12 @@
 # Handoff: reading, segmentation, cache, playback, and speech seams
 
-**Date:** 2026-12-03
+**Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 26, `.agents/issues/listentomyhomework/issues/26-word-timing.md` (implementation)
+**Next focus:** ticket 27, `.agents/issues/listentomyhomework/issues/27-tts-worker-cache.md` (implementation)
 
 ## State
 
-Ticket 05 is resolved; tickets 02, 05, and 16–25 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 26 is resolved; tickets 02, 05, and 16–26 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -19,6 +19,8 @@ Ticket 05 is resolved; tickets 02, 05, and 16–25 are resolved. `cargo test`, `
 - `model_assets::ModelStore` downloads 9 pinned Kokoro assets into `AppData.models`, resumes `.part` files with HTTP Range, verifies SHA-256, and writes `assets.sha256`.
 - `kokoro::KokoroModel` verifies assets, loads the ONNX graph on CPU, and returns an f32 waveform plus i64 duration frames. `load_voice_row` reads one voice style row.
 - `g2p::G2p` converts text to Kokoro phonemes and ids; `g2p::EnglishG2p` wraps `misaki-rs` with a letter-name fallback for unknown words.
+- `g2p::tokenize` returns `Tokenized`: the phoneme string plus `SpeechToken { text, whitespace, phonemes }` for timing.
+- `timing::word_timings` maps Kokoro duration frames to `TimedWord` values with sample offsets and source character ranges.
 
 TTS generation and audio playback are not wired into `ReaderApp` yet.
 
@@ -30,13 +32,13 @@ TTS generation and audio playback are not wired into `ReaderApp` yet.
 4. `.agents/glossary.md` — use `TTS block`, `Cache key`, `Segmentation version`, and `Document` exactly.
 5. `.agents/docs/manual-kokoro-smoke.md` — real-model smoke check.
 
-## Next ticket: word timing
+## Next ticket: TTS worker and audio cache
 
-Ticket 26 maps Kokoro duration frames through token spans to source text offsets. Ticket 05 recorded the rules to port and drop, the pause behavior, and the duration-align method; read its `## Answer` first.
+Ticket 27 `.agents/issues/listentomyhomework/issues/27-tts-worker-cache.md` generates TTS blocks on one dedicated inference thread and persists them in `audio_cache::AudioCache`. Its blockers 21, 24, and 25 are resolved.
 
-Ticket 26 should keep timing pure and model-free in default tests. It needs the Misaki token stream (`text`, `whitespace`, `phonemes`) from `G2p`, not only `Vec<i64>` ids. `Synthesis.durations` already includes the leading and trailing pad tokens; the leading pad must be counted before the first word.
+Use `g2p::tokenize` and `timing::word_timings` beside `kokoro::KokoroModel::synthesize`; do not add a second model or a forced-alignment path. Ticket 26's timing result is not yet persisted, so ticket 27 is the place to decide whether the timing sidecar lands with the audio entry.
 
-Tickets 27+ follow the TTS worker. Ticket 64 is the visual target for the reader layout and follows the playback tickets.
+Ticket 28 follows 26 and 27 for playback highlights. Ticket 64 is the visual target for the reader layout and follows the playback tickets.
 
 ## Decisions recorded in code and tickets
 
@@ -55,6 +57,7 @@ Tickets 27+ follow the TTS worker. Ticket 64 is the visual target for the reader
 - Ticket 05 recommends porting OpenReader's sentence split, quoted-dialogue merge, punctuation-aware 450-char overflow, citation/bracket filter, and natural-punctuation pauses. See its `## Answer` for the port/drop list.
 - Ticket 05 recommends filtering citations/brackets on the visual paragraph before TTS block splitting, so `Block` text matches the speech and the cache key stays honest. v1 default recommendation: citations on, square brackets skipped.
 - Word timing comes from Kokoro duration frames: 600 samples per frame at 24 kHz, leading pad counted, punctuation excluded from word spans, no Whisper.
+- `timing::TimedWord` uses sample offsets relative to the block; `source` is a character range, not bytes. `source_ranges` uses an LCS anchor map against `reading::word_ranges`.
 
 ## Watch out
 
@@ -69,14 +72,14 @@ Tickets 27+ follow the TTS worker. Ticket 64 is the visual target for the reader
 - Keep `ort` out of G2P unit tests so `cargo test` needs no model or runtime device.
 - Keep the crate and binary name `listentomyhomework`. Tooling has rewritten it to the directory name once; check `Cargo.toml` after dependency commands.
 - Real-model checks can reuse the verified assets at `/tmp/ltmh-kokoro-smoke`.
-- `tts::segment` currently caps strictly at 450 chars and lacks OpenReader's quote merge, citation filter, and overflow-to-punctuation rule. Do not change block boundaries inside ticket 26; a segmentation change must bump `SEGMENTATION_VERSION`.
-- `G2p::tokens()` returns only ids. Ticket 26 needs the Misaki token stream (`text`, `whitespace`, `phonemes`) to recover per-word token spans.
+- `tts::segment` currently caps strictly at 450 chars and lacks OpenReader's quote merge, citation filter, and overflow-to-punctuation rule. A segmentation change must bump `SEGMENTATION_VERSION`; do not hide it inside the TTS worker ticket.
+- `timing::word_timings` expects one duration per encoded phoneme plus the two pad tokens. Keep `G2p::tokenize` and `KokoroModel::synthesize` on the same phoneme string or the counts diverge.
+- Word timing is computed but not yet cached or rendered. Ticket 27 decides the sidecar; ticket 28 consumes it for highlights.
 - The current `strip_bracketed_citations` removes every square-bracket group and runs after block hashing. Replace it with the exact citation/bracket filter when that change is scheduled.
 
 ## Suggested skills
 
-- `tdd` — ticket 26 duration-to-word timing fixtures and source mapping.
-- `code-review` — Standards and Spec review before resolving ticket 26.
+- `tdd` — ticket 27 cache-miss/cache-hit worker slices.
 - `code-review` — Standards and Spec review before resolving each ticket.
 - `domain-modeling` — only if G2P terminology settles into new glossary terms.
 
