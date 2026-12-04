@@ -6,7 +6,7 @@ Type: task
 
 **Blocked by:** 16 (Document seam with TXT and Markdown loading)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A text PDF reports its page count.
 - [ ] Page text and character boxes are available for each page.

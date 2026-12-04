@@ -12,6 +12,7 @@
 | `flacenc` | 0.5.1 | Apache-2.0 |
 | `misaki-rs` | 0.11.0 | MIT |
 | `ort` | 2.0.0-rc.15 | MIT OR Apache-2.0 |
+| `pdfium-render` | 0.9.6 | MIT OR Apache-2.0 |
 | `rusqlite` | 0.43.0 | MIT |
 | `serde` | 1.0.229 | MIT OR Apache-2.0 |
 | `serde_json` | 1.0.154 | MIT OR Apache-2.0 |
@@ -29,11 +30,19 @@ asset ships.
 
 | Asset | Planned license | Confirmed by |
 |---|---|---|
-| PDFium binaries | BSD-3-Clause | ticket 38 |
 | ONNX Runtime CPU binaries | MIT | ticket 24 |
 | Kokoro-82M model | Apache-2.0 | ticket 01 |
 | Kokoro voice/style assets | Apache-2.0 | ticket 01 |
 | G2P lexicons and tagger data (`misaki-rs`) | MIT | ticket 02 |
+
+## PDFium runtime
+
+`scripts/install-pdfium.sh` downloads the prebuilt PDFium 158.0.8125.0 library
+from `bblanchon/pdfium-binaries` tag `chromium/8125`. PDFium is
+BSD-3-Clause; the release also carries the licenses for its bundled
+dependencies. The script verifies the pinned tarball and library SHA-256 before
+installing. The library is not committed to this repository; packaging must
+ship it with the PDFium license and license bundle (ticket 62).
 
 ## Downloaded runtime assets
 
