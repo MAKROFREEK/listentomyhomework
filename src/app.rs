@@ -367,6 +367,26 @@ impl ReaderApp {
         self.start_playback();
     }
 
+    /// Previous/next playbar target. While audio is active the adjacent
+    /// paragraph is relative to the spoken paragraph; otherwise it follows the
+    /// browse cursor.
+    fn move_playback_to_adjacent_paragraph(&mut self, delta: isize) {
+        let count = self.paragraph_count();
+        let current = self
+            .player
+            .as_ref()
+            .and_then(PlaybackPlayer::highlight)
+            .map(|position| position.paragraph)
+            .or_else(|| self.reading.browse_cursor());
+        let Some(current) = current else {
+            return;
+        };
+        let Some(target) = adjacent_paragraph(current, delta, count) else {
+            return;
+        };
+        self.play_from(target, None);
+    }
+
     fn toggle_playback(&mut self) {
         if self.player.as_mut().is_some_and(PlaybackPlayer::toggle) {
             return;
@@ -686,6 +706,20 @@ fn stepped_speed(current: u16, delta: i16) -> u16 {
         .clamp(i32::from(SPEED_MIN_PERCENT), i32::from(SPEED_MAX_PERCENT)) as u16
 }
 
+fn adjacent_paragraph(current: usize, delta: isize, count: usize) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+
+    let current = current.min(count - 1);
+    let next = if delta < 0 {
+        current.checked_sub(delta.unsigned_abs())?
+    } else {
+        current.checked_add(delta as usize)?
+    };
+    (next < count).then_some(next)
+}
+
 fn voice_button_label(voice: &str) -> &str {
     if voice == DEFAULT_VOICE_BLEND {
         "Default blend"
@@ -830,11 +864,17 @@ impl eframe::App for ReaderApp {
 
         egui::Panel::bottom("playbar").show(ui, |ui| {
             ui.horizontal(|ui| {
-                let _ = ui.button("Prev");
-                if ui.button("Play").clicked() {
-                    self.start_playback();
+                if ui.button("Prev").clicked() {
+                    self.move_playback_to_adjacent_paragraph(-1);
                 }
-                let _ = ui.button("Next");
+                let playing = self.player.as_ref().is_some_and(PlaybackPlayer::is_playing);
+                let label = if playing { "Pause" } else { "Play" };
+                if ui.button(label).clicked() {
+                    self.toggle_playback();
+                }
+                if ui.button("Next").clicked() {
+                    self.move_playback_to_adjacent_paragraph(1);
+                }
                 self.voice_menu(ui);
                 ui.separator();
                 ui.spacing_mut().slider_width = 120.0;
@@ -1064,5 +1104,15 @@ mod tests {
             voice_button_label("af_heart(0.5)+am_onyx(0.5)"),
             "Custom blend"
         );
+    }
+
+    #[test]
+    fn adjacent_paragraph_moves_one_step_and_stops_at_the_edges() {
+        assert_eq!(adjacent_paragraph(1, -1, 3), Some(0));
+        assert_eq!(adjacent_paragraph(1, 1, 3), Some(2));
+        assert_eq!(adjacent_paragraph(0, -1, 3), None);
+        assert_eq!(adjacent_paragraph(2, 1, 3), None);
+        assert_eq!(adjacent_paragraph(0, 1, 0), None);
+        assert_eq!(adjacent_paragraph(9, -1, 3), Some(1));
     }
 }

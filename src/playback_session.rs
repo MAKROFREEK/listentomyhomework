@@ -283,6 +283,10 @@ impl PlaybackPlayer {
         matches!(self.state, State::Generating | State::Playing)
     }
 
+    pub fn is_playing(&self) -> bool {
+        self.state == State::Playing
+    }
+
     fn rewind(&mut self, block: usize, offset_seconds: f64, source: Option<usize>, paused: bool) {
         self.cancel_jobs();
         self.output.clear();
