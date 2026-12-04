@@ -1,12 +1,13 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
 
 use crate::app_data::{AppData, content_hash};
 use crate::document::{self, Document};
 use crate::library::{DocumentRecord, Format, Library};
+use crate::model_assets::{DownloadJob, MODEL_LICENSE, MODEL_LICENSE_URL, ModelStore, total_size};
 use crate::reading::{ReadingState, word_ranges};
 
 enum ScrollRequest {
@@ -39,9 +40,12 @@ pub struct ReaderApp {
     fullscreen: bool,
     show_about: bool,
     show_recents: bool,
+    show_models: bool,
     volume: f32,
     data: Option<AppData>,
     library: Option<Library>,
+    model: Option<ModelStore>,
+    download: Option<DownloadJob>,
     current: Option<OpenDocument>,
     reading: ReadingState,
     scroll_offset: f32,
@@ -55,9 +59,12 @@ impl Default for ReaderApp {
             fullscreen: false,
             show_about: false,
             show_recents: false,
+            show_models: false,
             volume: 1.0,
             data: None,
             library: None,
+            model: None,
+            download: None,
             current: None,
             reading: ReadingState::default(),
             scroll_offset: 0.0,
@@ -86,6 +93,9 @@ impl ReaderApp {
         }
 
         let database = data.root.join("library.db");
+        let model = ModelStore::from_app_data(&data);
+        self.show_models = !model.present();
+        self.model = Some(model);
         self.data = Some(data);
 
         match Library::open(database) {
@@ -422,6 +432,7 @@ impl eframe::App for ReaderApp {
                         ui.close();
                     }
                     if ui.button("Settings").clicked() {
+                        self.show_models = true;
                         ui.close();
                     }
                     if ui.button("About").clicked() {
@@ -520,5 +531,114 @@ impl eframe::App for ReaderApp {
                 self.show_recents = false;
             }
         }
+
+        self.model_window(&ctx);
     }
+}
+
+impl ReaderApp {
+    fn model_window(&mut self, ctx: &egui::Context) {
+        if !self.show_models {
+            return;
+        }
+
+        let mut open = true;
+        let mut start = false;
+        let mut close = false;
+        let store = self.model.clone();
+        let job = self.download.as_ref().map(|download| download.state());
+        let running = self
+            .download
+            .as_ref()
+            .is_some_and(|download| download.running());
+
+        egui::Window::new("Kokoro model and voices")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_min_width(440.0);
+
+                let Some(store) = &store else {
+                    ui.label("The app data directory is unavailable.");
+                    return;
+                };
+
+                if store.present() && !running {
+                    ui.label("Kokoro model and voice assets are ready.");
+                    ui.label(format!("License: {MODEL_LICENSE}"));
+                    ui.hyperlink_to("License and provenance", MODEL_LICENSE_URL);
+                    if ui.button("Close").clicked() {
+                        close = true;
+                    }
+                    return;
+                }
+
+                ui.label("Kokoro-82M ONNX (duration export) and the eight default voice packs.");
+                ui.hyperlink_to(format!("License: {MODEL_LICENSE}"), MODEL_LICENSE_URL);
+                ui.label(format!(
+                    "Download size: {} (model {}, voices {})",
+                    megabytes(total_size()),
+                    megabytes(crate::model_assets::MODEL.size),
+                    megabytes(total_size() - crate::model_assets::MODEL.size),
+                ));
+                ui.label("Nothing downloads until you choose Download.");
+
+                if let Some(job) = &job {
+                    let progress = &job.progress;
+                    let fraction = if progress.overall_total == 0 {
+                        0.0
+                    } else {
+                        progress.overall_bytes as f32 / progress.overall_total as f32
+                    };
+                    ui.add(
+                        egui::ProgressBar::new(fraction)
+                            .show_percentage()
+                            .text(format!(
+                                "{} of {}",
+                                megabytes(progress.overall_bytes),
+                                megabytes(if progress.overall_total == 0 {
+                                    total_size()
+                                } else {
+                                    progress.overall_total
+                                })
+                            )),
+                    );
+
+                    if job.running {
+                        ui.label(format!("Downloading {}", progress.asset));
+                    }
+                    if let Some(error) = &job.error {
+                        ui.colored_label(egui::Color32::RED, error);
+                    } else if job.finished {
+                        ui.label("Downloaded files verified against their pinned SHA-256.");
+                    }
+                }
+
+                if !running {
+                    let label = if job.is_some() && job.as_ref().is_some_and(|job| job.finished) {
+                        "Download again"
+                    } else {
+                        "Download"
+                    };
+                    if ui.button(label).clicked() {
+                        start = true;
+                    }
+                }
+            });
+
+        if start && let Some(store) = &self.model {
+            self.download = Some(DownloadJob::start(store.clone()));
+        }
+
+        if running {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+
+        self.show_models = open && !close;
+    }
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / 1_000_000.0)
 }

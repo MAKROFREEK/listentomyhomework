@@ -4,6 +4,7 @@ pub mod audio_cache;
 pub mod audio_output;
 pub mod document;
 pub mod library;
+pub mod model_assets;
 pub mod paragraph;
 pub mod playback;
 pub mod reading;

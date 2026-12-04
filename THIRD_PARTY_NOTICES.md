@@ -10,6 +10,7 @@
 | `eframe` | 0.38.0 | MIT OR Apache-2.0 |
 | `rusqlite` | 0.43.0 | MIT |
 | `sha2` | 0.11.3 | MIT OR Apache-2.0 |
+| `ureq` | 3.5.2 | MIT OR Apache-2.0 |
 
 Transitive Rust dependencies are pinned in `Cargo.lock`. The complete notice
 set for a release is generated from that lockfile during packaging.
@@ -26,6 +27,19 @@ asset ships.
 | Kokoro-82M model | Apache-2.0 | ticket 01 |
 | Kokoro voice/style assets | Apache-2.0 | ticket 01 |
 | G2P crates | to confirm | ticket 02 |
+
+## Downloaded runtime assets
+
+Downloaded assets are pinned by size and SHA-256 in `src/model_assets.rs`. The
+app writes the completed set to `models/assets.sha256`.
+
+| Asset | Source | License |
+|---|---|---|
+| Kokoro-82M ONNX with durations | `richardr1126/Kokoro-82M-OpenReader` | Apache-2.0 |
+| Eight default voice packs | `richardr1126/Kokoro-82M-OpenReader` | Apache-2.0 |
+
+The OpenReader export scripts are BSD-3-Clause; see the upstream
+`EXPORT-LICENSE.txt` and `PROVENANCE.md`.
 
 ## Attribution
 
