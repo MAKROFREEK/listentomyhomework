@@ -2,9 +2,10 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 07,
-`.agents/issues/listentomyhomework/issues/07-epub-renderer.md` (EPUB rendering
-approach prototype). It blocks ticket 48, the block renderer.
+**Next focus:** ticket 48,
+`.agents/issues/listentomyhomework/issues/48-epub-renderer.md` (EPUB block
+renderer). Ticket 07 has chosen the semantic block approach; 08 and 09 are
+resolved too.
 
 ## Human testing and remote access
 
@@ -18,7 +19,7 @@ manual or interactive check as passed unless the user reports the result.
 
 ## State
 
-Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, and ticket 47 in `1896970`; tickets 02, 03, 05, and 16–47 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
+Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, and ticket 09 in `da6f031`; tickets 02, 03, 05, 07–09, and 16–47 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -144,10 +145,34 @@ spine-ordered chapters, and both EPUB 2 NCX and EPUB 3 navigation TOCs. Chapters
 keep raw XHTML; the ticket 48 block renderer owns extraction. App wiring waits
 for tickets 48 and 49.
 
-## Next ticket: EPUB rendering approach
+## Completed ticket: EPUB rendering approach
 
-Ticket 07 `.agents/issues/listentomyhomework/issues/07-epub-renderer.md` is the
-next blocker. It is a prototype to choose the block renderer for ticket 48.
+Ticket 07 `.agents/issues/listentomyhomework/issues/07-epub-renderer.md` is
+resolved in `077b20f`. It chose a semantic block renderer, not a custom HTML/CSS
+engine. The throwaway spike is on branch `prototype/07-epub-block-renderer` at
+`6b855c6` as `examples/epub_block_spike.rs`.
+
+## Completed ticket: PDF drag selection
+
+Ticket 08 `.agents/issues/listentomyhomework/issues/08-pdf-selection.md` is
+resolved in `0c60bda`. Selection uses `PdfChar` boxes plus the reader's
+reconstructed order, not PDFium's text-page selection. The spike is on branch
+`prototype/08-pdf-selection` at `cdfe5b6` as `examples/pdf_selection_spike.rs`.
+
+## Completed ticket: bookmark anchor model
+
+Ticket 09 `.agents/issues/listentomyhomework/issues/09-bookmark-anchor.md` is
+resolved in `da6f031`. Anchors store document hash, paragraph key, ordinal,
+word, and character offset. Resolution is exact, rekeyed, approximate, stale,
+or unavailable. The spike is on branch `prototype/09-bookmark-anchor` at
+`7028b0b` as `examples/bookmark_anchor_spike.rs`.
+
+## Next ticket: EPUB block renderer
+
+Ticket 48 `.agents/issues/listentomyhomework/issues/48-epub-renderer.md` is
+unblocked by tickets 07, 18, and 47. It owns extraction of headings,
+paragraphs, lists, emphasis, code, image placeholders, and the scrollable
+reading view. Ticket 49 then wires EPUB into playback.
 
 ## Decisions recorded in code and tickets
 
@@ -229,6 +254,14 @@ next blocker. It is a prototype to choose the block renderer for ticket 48.
 - A scanned page is a page where `pdf_text::has_text` is false, not a page whose reconstructed paragraph list happens to be empty. A text page with only skipped blocks stays a text page.
 - `PdfReaderDocument::from_engine` renders scanned pages eagerly at open. Do not add page-image rendering to text pages; ticket 46 owns deferral for large scanned documents.
 - `PdfReaderDocument::has_text` drives the whole-document `No text found` state. Cursor navigation stays paragraph-based, so scanned pages have no paragraph index to land on.
+- EPUB rendering uses a semantic block model: headings, paragraphs with inline bold/italic/code/link runs, nested list items, quotes, pre code, image placeholders, and row-fallback tables. Publisher CSS is ignored in v1.
+- EPUB block extraction must allow a DTD, treat an inline-only container as one paragraph, and unwrap table sections such as `tbody`. Do not emit one paragraph per text node.
+- EPUB rendering and TTS share one flattening pass: headings, paragraphs, list items, quotes, and code become visual paragraphs; images and rules do not.
+- PDF selection uses `PdfLine.text` + `PdfLine.text_sources` and the reader's page/paragraph/line order. Copy preserves visual line breaks and hyphens; it does not apply `pdf_text` de-hyphenation.
+- Selection hit tests snap to the nearest `PdfChar` box centre. Rotated and scanned text are not selectable; unusual multi-column layouts inherit the paragraph heuristics.
+- Bookmark anchors store the document content hash, a normalized paragraph text key, the paragraph ordinal as a hint, the word index, and a character offset. Order: exact hash/key, rekey by paragraph key, approximate by ordinal, then stale.
+- A moved file with the same hash re-links without touching anchors. Missing files keep anchors as unavailable. A changed hash resolves read-only; only an explicit jump rewrites the anchor to the current values.
+- The bookmark schema needs `document_hash`, `paragraph_key`, `char_offset`, and a display-only `snippet`; `positions` should use the same resolver.
 
 ## Watch out
 
@@ -283,7 +316,7 @@ next blocker. It is a prototype to choose the block renderer for ticket 48.
 
 ## Suggested skills
 
-- `tdd` — ticket 45 scanned-page seams and tests.
+- `tdd` — ticket 48 EPUB block extraction and fixture snapshots.
 - `code-review` — Standards and Spec review before resolving each ticket.
 - `domain-modeling` — only if G2P terminology settles into new glossary terms.
 
