@@ -4,3 +4,4 @@ pub mod document;
 pub mod library;
 pub mod paragraph;
 pub mod reading;
+pub mod tts;
