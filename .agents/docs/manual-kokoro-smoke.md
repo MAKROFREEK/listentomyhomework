@@ -7,6 +7,7 @@ The smoke test needs the real model and voice assets, so it is marked
 export LISTENTOMYHOMEWORK_DATA_DIR=/tmp/ltmh-kokoro-smoke
 cargo run --example download_kokoro
 cargo test --test kokoro_smoke -- --ignored --nocapture
+cargo test --test tts_worker_smoke -- --ignored --nocapture
 ```
 
 Pass criteria:
@@ -18,6 +19,10 @@ Pass criteria:
    - a non-empty, finite `f32` waveform;
    - exactly `sum(durations) * 600` samples at 24 kHz.
 4. The waveform is at least 0.1 seconds long.
+5. `tts_worker_smoke` synthesizes one real block, writes it as 24 kHz mono
+   FLAC, returns at least eight timed words, and replays the same bytes and
+   timing from the cache with `cache_hit = true`.
 
 Record the machine, ONNX Runtime version from `Cargo.lock`, waveform seconds,
-and elapsed wall time in ticket 24 when running this check.
+and elapsed wall time in ticket 24 for the model smoke and ticket 27 for the
+worker smoke.

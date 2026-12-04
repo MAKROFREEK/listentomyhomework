@@ -1,6 +1,8 @@
 use std::fmt;
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
+
 use crate::g2p::{SpeechToken, token_id};
 use crate::reading::word_ranges;
 
@@ -10,7 +12,7 @@ pub const FRAME_SAMPLES: usize = 600;
 
 /// A word of the source text and when the synthesized block says it. Sample
 /// offsets are relative to the start of the block.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimedWord {
     pub word: String,
     pub start_sample: usize,

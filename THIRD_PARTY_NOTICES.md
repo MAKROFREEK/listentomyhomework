@@ -8,14 +8,18 @@
 |---|---|---|
 | `directories` | 6.0.0 | MIT OR Apache-2.0 |
 | `eframe` | 0.38.0 | MIT OR Apache-2.0 |
+| `flacenc` | 0.5.1 | Apache-2.0 |
 | `misaki-rs` | 0.11.0 | MIT |
 | `ort` | 2.0.0-rc.15 | MIT OR Apache-2.0 |
 | `rusqlite` | 0.43.0 | MIT |
+| `serde` | 1.0.229 | MIT OR Apache-2.0 |
+| `serde_json` | 1.0.154 | MIT OR Apache-2.0 |
 | `sha2` | 0.11.3 | MIT OR Apache-2.0 |
 | `ureq` | 3.5.2 | MIT OR Apache-2.0 |
 
 Transitive Rust dependencies are pinned in `Cargo.lock`. The complete notice
-set for a release is generated from that lockfile during packaging.
+set for a release is generated from that lockfile during packaging. `claxon`
+and `hound` are test-only dev-dependencies and are not distributed.
 
 ## Planned bundled assets
 
