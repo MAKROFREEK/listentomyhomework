@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 44, `.agents/issues/listentomyhomework/issues/44-pdf-reader-slice.md` (PDF reader slice)
+**Next focus:** ticket 45, `.agents/issues/listentomyhomework/issues/45-pdf-scanned-states.md` (scanned and mixed PDF states)
 
 ## State
 
-Ticket 43 is resolved in `1bbc586`; tickets 02, 03, 05, and 16–43 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 44 is resolved in `e9ee854`; tickets 02, 03, 05, and 16–44 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -49,6 +49,11 @@ Ticket 43 is resolved in `1bbc586`; tickets 02, 03, 05, and 16–43 are resolved
 - `pdf_skip::document` drops repeated headers and footers, page numbers, footnote blocks, superscripts, table rows, figure labels, rotated text, and watermark-sized text before paragraphs are built.
 - `PdfChar.rotation_degrees` carries PDFium's glyph angle so the skip pass can reject rotated text.
 - `PdfParagraph.verse` marks short, left-aligned stanzas separated by a stanza gap. `pdf_text::normalize` keeps their line breaks as `\n` and skips de-hyphenation; `tts::segment` treats every newline as a hard TTS block boundary.
+- `pdf_reader::PdfReaderDocument` wraps a `PdfEngine` and `pdf_text::document`, keeps normalized speech paragraphs, and groups source lines into `ReaderPage`/`PageParagraph` values.
+- `PdfLine.page_index` and `PdfLine.text_sources` tie a line to its page and map every line character to its source `PdfChar`. `PdfParagraph.char_sources` maps every normalized speech character to a `PdfCharSource { page_index, bounds }`.
+- `Document::pdf_view` exposes the PDF reader model. `ReaderApp::pdf_reading_view` draws virtualized white page cards, source-line paragraph highlights, character-box word highlights, and a distinct browse outline.
+- `PdfReaderDocument::target_at` maps a PDF page-coordinate click through the source boxes to a paragraph and word.
+- `scripts/make-pdf-perf-doc.sh` builds a deterministic synthetic 100 MB PDF with 120 text pages plus an unreferenced padding stream.
 - `src/perf.rs` and `LISTENTOMYHOMEWORK_PERF_*` drive a manual scroll/zoom/RSS benchmark; `scripts/perf-bench.sh` and `scripts/make-perf-doc.sh` run it on a deterministic 1.18 MB, 1,906-paragraph document.
 - Scroll p95 is 1.65 ms worst and zoom p95 is 5.82 ms worst against 16.67 ms. Peak RSS with the model loaded and cold synthesis is 1645.9 MB against the relaxed 2.0 GB budget.
 - The memory budget is now 2.0 GB. Model load alone is about 822 MB; cold continuous synthesis settles around 1.65 GB, so the original 1.5 GB target was not met.
@@ -76,17 +81,21 @@ Kokoro throughput and thread settings are wired. General settings work is not wi
 17. `.agents/docs/manual-pdf-text.md` — normalization, dehyphenation, page stitching, and unreadable-layer rules from ticket 41.
 18. `.agents/docs/manual-pdf-skip.md` — header/footer, footnote, table, rotation, watermark, and superscript skip rules from ticket 42.
 19. `.agents/docs/manual-pdf-verse.md` — stanza detection and line-break preservation from ticket 43.
+20. `.agents/docs/manual-pdf-reader.md` — PDF page cards, highlights, click-to-seek, and the 100 MB fixture from ticket 44.
 
-## Next ticket: PDF reader slice
+## Next ticket: scanned and mixed PDF states
 
-Ticket 44 `.agents/issues/listentomyhomework/issues/44-pdf-reader-slice.md`
-builds the PDF reader slice: page rendering, the reading view, click and
-highlight mapping, and scanned-page states. Ticket 64 is the visual target for
-the reader layout.
+Ticket 45 `.agents/issues/listentomyhomework/issues/45-pdf-scanned-states.md`
+adds pages without extractable text: render the page image with 'No text on
+this page', keep text pages in a mixed document readable and speakable, show
+'No text found' when no page has text, and make cursor navigation skip
+non-text pages.
 
-Verse already survives as `PdfParagraph.verse` plus `\n` in the paragraph text.
-`PdfLine` has no page index yet; stitched paragraphs keep per-page bounds, so
-the reader slice must associate merged lines with their source pages.
+`PdfReaderDocument` already keeps every `ReaderPage` even when it has no
+paragraphs, and `pdf_text::document` skips empty pages without error. Page
+images do not render yet: `pdf::PdfEngine` exposes characters only, so ticket
+45 needs a raster seam on `PdfEngine` and a placeholder state on `ReaderPage`.
+Ticket 46 owns lazy extraction and the 100 MB first-page budget.
 
 ## Decisions recorded in code and tickets
 
@@ -159,6 +168,11 @@ the reader slice must associate merged lines with their source pages.
 - Verse detection needs two neighbouring short-line stanzas with a stanza gap. A short line is at most 45 non-whitespace characters and at most 55% of the page width; stanza lines need left edges within one font size; the gap is at least 1.5 font sizes. A single stanza with no gap is intentionally not verse.
 - `pdf_text::normalize` keeps verse lines separated by `\n`; prose still joins with spaces and de-hyphenates. `pdf_text::document` does not stitch verse across a page break.
 - `tts::segment` treats `\n` as a hard TTS block boundary, so each verse line becomes its own block. Prose paragraphs carry no newlines, so sentence packing is unchanged. `SEGMENTATION_VERSION` is 2; the cache-key golden digest changed.
+- `pdf_reader::PdfReaderDocument::from_pages` keeps one `ReaderPage` per PDF page. A stitched paragraph is split into consecutive page runs, so the same global paragraph index renders on both source pages.
+- `PdfLine.text_sources` maps line-text characters to `PdfLine.chars`; inserted spaces map to `None`. `pdf_text::normalize` expands that into `PdfParagraph.char_sources`, keeping one source box per normalized speech character.
+- PDF page cards scale from PDF points to the available width and use `zoom` as a width multiplier. Text is painted black on a white card in both themes until ticket 64 owns the full page colour and chrome contract.
+- `PdfReaderDocument::target_at` takes PDF page coordinates (bottom-left origin) and returns the paragraph plus word. The app converts the pointer position before calling it; line bounds provide a paragraph-start fallback for whitespace clicks.
+- Opening a PDF currently extracts every page synchronously. The 100 MB synthetic fixture takes 276 s in a debug build; ticket 46 owns lazy extraction and the first-page budget.
 
 ## Watch out
 
@@ -171,7 +185,9 @@ the reader slice must associate merged lines with their source pages.
 - Keep PDF parsing behind `pdf::PdfEngine`. The reader and TTS layers must not import `pdfium-render`; `pdf_layout` consumes `PdfChar` geometry only.
 - `pdf_layout` is page-local and heuristic. Keep normalisation, dehyphenation, and page-break stitching in `pdf_text`; keep header/footer, footnote, table, rotation, and watermark filtering in `pdf_skip`. Ticket 43 owns verse detection.
 - Keep `PdfLine.chars` with the reconstructed line. PDF click, selection, and highlight mapping need the original character boxes.
-- `pdf_text::document` skips empty pages without an error and returns one `UnreadableTextLayer { page_index }` error for the first damaged page. Ticket 44 owns associating stitched paragraphs with page renders.
+- `pdf_text::document` skips empty pages without an error and returns one `UnreadableTextLayer { page_index }` error for the first damaged page. `PdfReaderDocument` keeps those empty pages in `ReaderPage` order; ticket 45 renders their image placeholder.
+- Do not replace PDF page rendering with the text reading view: highlights and clicks must use `PdfChar` source boxes, not egui galley glyph rects. Keep `PdfParagraph.char_sources` aligned with normalized speech text; a normalization change must update the source map.
+- `PdfReaderDocument` currently extracts every page in `from_engine`. Do not add more full-document work to `open_path`; ticket 46 owns lazy page extraction and must keep the first page visible inside 1.5 s.
 - Verse detection is deliberately conservative: it needs a stanza gap. Do not drop that requirement to catch single-stanza poems without a real fixture; short prose stanzas will regress.
 - Never pass prose text with embedded newlines into `tts::segment`; newlines are now hard block boundaries reserved for verse. Keep `pdf_text` prose joining and `paragraph::segment` behaviour.
 - `pdf_skip` runs before paragraph reconstruction, so skipped lines never become paragraphs. It strips superscript characters from retained lines, so `PdfLine.chars` and `text` stay consistent when a marker is removed.
@@ -208,7 +224,7 @@ the reader slice must associate merged lines with their source pages.
 
 ## Suggested skills
 
-- `tdd` — ticket 44 reader-slice seams and tests.
+- `tdd` — ticket 45 scanned-page seams and tests.
 - `code-review` — Standards and Spec review before resolving each ticket.
 - `domain-modeling` — only if G2P terminology settles into new glossary terms.
 
