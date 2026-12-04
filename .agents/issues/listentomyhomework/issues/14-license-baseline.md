@@ -6,9 +6,13 @@ Type: task
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A GPLv3 license file is present.
-- [ ] A third-party notices file defines attribution and license entries.
-- [ ] The SHA-256 manifest format for bundled assets is documented.
-- [ ] Bundled assets are covered by the manifest.
+- [x] A GPLv3 license file is present.
+- [x] A third-party notices file defines attribution and license entries.
+- [x] The SHA-256 manifest format for bundled assets is documented.
+- [x] Bundled assets are covered by the manifest.
+
+## Comments
+
+`LICENSE`, `THIRD_PARTY_NOTICES.md`, and `.agents/docs/asset-manifest.md` added. No runtime assets are bundled yet; the manifest policy requires an entry before any asset ships. Planned assets are listed with the ticket that confirms their license.
