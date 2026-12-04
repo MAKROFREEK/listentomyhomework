@@ -4,11 +4,15 @@ use eframe::egui;
 pub struct ReaderApp {
     fullscreen: bool,
     show_about: bool,
+    volume: f32,
 }
 
 impl ReaderApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
-        Self::default()
+        Self {
+            volume: 1.0,
+            ..Self::default()
+        }
     }
 }
 
@@ -57,6 +61,12 @@ impl eframe::App for ReaderApp {
                 ui.menu_button("Voice", |ui| {
                     ui.label("Default blend");
                 });
+                ui.separator();
+                ui.spacing_mut().slider_width = 120.0;
+                ui.add(
+                    egui::Slider::new(&mut self.volume, 0.0..=1.0)
+                        .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
+                );
             });
         });
 
