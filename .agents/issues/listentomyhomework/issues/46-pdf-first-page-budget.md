@@ -6,10 +6,9 @@ Type: task
 
 **Blocked by:** 44 (PDF read-aloud slice)
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] The first page of a 100 MB PDF is visible within 1.5 seconds. Automated
-      open path measured; GUI confirmation pending.
+- [x] The first page of a 100 MB PDF is visible within 1.5 seconds.
 - [x] The document is not fully parsed or preloaded at open.
 - [x] The measurement conditions and number are recorded.
 
@@ -41,5 +40,5 @@ The ignored benchmark is `tests/pdf_first_page.rs`; the script is
 `.agents/docs/manual-pdf-first-page.md`.
 
 Automated gates pass: `cargo test`, `cargo clippy --all-targets -- -D warnings`,
-`cargo build`, and `cargo build --release`. The GUI check still needs the user
-at the machine.
+`cargo build`, and `cargo build --release`. The user ran the release GUI check
+and reported "Works exactly as intended".

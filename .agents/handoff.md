@@ -2,9 +2,8 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** confirm ticket 46's GUI first-page check, then start ticket 47,
-`.agents/issues/listentomyhomework/issues/47-epub-parse.md` (EPUB parsing). Ticket
-46 is implemented in `3dc2261`; only the user-run GUI check remains.
+**Next focus:** ticket 47,
+`.agents/issues/listentomyhomework/issues/47-epub-parse.md` (EPUB parsing).
 
 ## Human testing and remote access
 
@@ -18,7 +17,7 @@ manual or interactive check as passed unless the user reports the result.
 
 ## State
 
-Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`; tickets 02, 03, 05, and 16–45 are resolved. Ticket 46 is implemented in `3dc2261` and awaits only its user-run GUI check. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
+Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, and ticket 46 is resolved in `3dc2261`; tickets 02, 03, 05, and 16–46 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -115,17 +114,17 @@ The user confirmed the release manual script in
 checks: debug first-Play model loading is synchronous and can freeze long enough
 for the Wayland compositor to close the window.
 
-## Ticket 46 awaiting GUI confirmation
+## Completed ticket: PDF first-page budget
 
 Ticket 46 `.agents/issues/listentomyhomework/issues/46-pdf-first-page-budget.md`
-is implemented in `3dc2261`. `open` extracts two warm-up pages, the reading view
+is resolved in `3dc2261`. `open` extracts two warm-up pages, the reading view
 extracts pages as they scroll into view, and Playback extracts the rest before
 building its schedule.
 
 Automated first-page measurement is 0.424 s median of five release runs on the
 105,993,375-byte fixture, including the 100 MB read and SHA-256, with 2 of 120
-pages extracted. The ticket stays `claimed` until the user runs the GUI check in
-`.agents/docs/manual-pdf-first-page.md` and reports the Open-to-first-page time.
+pages extracted. The user ran the release GUI check and reported "Works exactly
+as intended".
 
 Scanned-page images are still rendered when their page is extracted, not eagerly
 at open. A fully scanned document larger than the two warm-up pages keeps the
@@ -133,8 +132,7 @@ at open. A fully scanned document larger than the two warm-up pages keeps the
 
 ## Next ticket: EPUB parsing
 
-After confirming ticket 46, start ticket 47,
-`.agents/issues/listentomyhomework/issues/47-epub-parse.md`.
+Ticket 47 `.agents/issues/listentomyhomework/issues/47-epub-parse.md` follows.
 
 ## Decisions recorded in code and tickets
 
