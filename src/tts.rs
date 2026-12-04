@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use sha2::{Digest, Sha256};
 
 pub const SEGMENTATION_VERSION: u32 = 1;
@@ -6,11 +8,17 @@ pub const MAX_BLOCK_CHARS: usize = 450;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
     text: String,
+    /// Character range of the block in the trimmed paragraph it came from.
+    source: Range<usize>,
 }
 
 impl Block {
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    pub fn source(&self) -> &Range<usize> {
+        &self.source
     }
 }
 
@@ -196,10 +204,14 @@ fn preferred_cut(text: &str, start: usize, limit: usize) -> Option<usize> {
 }
 
 fn push_block(text: &str, start: usize, end: usize, blocks: &mut Vec<Block>) {
-    let piece = text[start..end].trim();
+    let raw = &text[start..end];
+    let lead = raw.len() - raw.trim_start().len();
+    let trail = raw.len() - raw.trim_end().len();
+    let piece = &text[start + lead..end - trail];
     if !piece.is_empty() {
         blocks.push(Block {
             text: piece.to_owned(),
+            source: char_count(&text[..start + lead])..char_count(&text[..end - trail]),
         });
     }
 }
@@ -337,6 +349,35 @@ mod tests {
         let expected: Vec<&str> = expected.lines().collect();
 
         assert_eq!(texts(&segment(&text)), expected);
+    }
+
+    fn assert_sources_match(paragraph: &str, blocks: &[Block]) {
+        let trimmed = paragraph.trim();
+        let mut cursor = 0;
+
+        for block in blocks {
+            let length = block.text().chars().count();
+            let start = block.source().start;
+            let text: String = trimmed.chars().skip(start).take(length).collect();
+
+            assert_eq!(text, block.text());
+            assert!(start >= cursor);
+            cursor = block.source().end;
+        }
+    }
+
+    #[test]
+    fn block_sources_point_into_the_trimmed_paragraph() {
+        let paragraph = "  First sentence. Second sentence!  Third?  ";
+
+        assert_sources_match(paragraph, &segment(paragraph));
+    }
+
+    #[test]
+    fn split_block_sources_still_match_their_text() {
+        let paragraph = "word ".repeat(500);
+
+        assert_sources_match(&paragraph, &segment(&paragraph));
     }
 
     #[test]

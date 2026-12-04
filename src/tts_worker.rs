@@ -121,6 +121,15 @@ impl TtsJob {
     pub fn wait(self) -> Result<TtsResult, TtsError> {
         self.result.recv().map_err(|_| TtsError::ThreadGone)?
     }
+
+    /// Non-blocking result check for a frame-driven caller.
+    pub fn try_wait(&self) -> Option<Result<TtsResult, TtsError>> {
+        match self.result.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(TtsError::ThreadGone)),
+        }
+    }
 }
 
 pub struct TtsWorker {

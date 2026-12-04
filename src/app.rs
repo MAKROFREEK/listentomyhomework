@@ -5,10 +5,20 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use eframe::egui;
 
 use crate::app_data::{AppData, content_hash};
+use crate::audio_cache::AudioCache;
+use crate::audio_output::AudioOutput;
 use crate::document::{self, Document};
 use crate::library::{DocumentRecord, Format, Library};
 use crate::model_assets::{DownloadJob, MODEL_LICENSE, MODEL_LICENSE_URL, ModelStore, total_size};
+use crate::playback_session::PlaybackPlayer;
 use crate::reading::{ReadingState, word_ranges};
+use crate::tts;
+use crate::tts_worker::{KokoroSynthesizer, TtsWorker};
+
+/// Temporary single voice until ticket 32 adds the default blend.
+const PLAYBACK_VOICE: &str = "af_heart";
+const PLAYBACK_SPEED_PERCENT: u16 = 100;
+const PLAYBACK_REPAINT: Duration = Duration::from_millis(16);
 
 enum ScrollRequest {
     Offset(f32),
@@ -48,6 +58,7 @@ pub struct ReaderApp {
     download: Option<DownloadJob>,
     current: Option<OpenDocument>,
     reading: ReadingState,
+    player: Option<PlaybackPlayer>,
     scroll_offset: f32,
     recents: Vec<DocumentRecord>,
     error: Option<String>,
@@ -67,6 +78,7 @@ impl Default for ReaderApp {
             download: None,
             current: None,
             reading: ReadingState::default(),
+            player: None,
             scroll_offset: 0.0,
             recents: Vec::new(),
             error: None,
@@ -188,9 +200,88 @@ impl ReaderApp {
             .map(|paragraph| paragraph.as_str())
     }
 
+    fn ensure_player(&mut self) -> Option<&mut PlaybackPlayer> {
+        if self.player.is_some() {
+            return self.player.as_mut();
+        }
+
+        let Some(data) = self.data.clone() else {
+            self.error = Some("The app data directory is unavailable.".to_owned());
+            return None;
+        };
+        let Some(model) = self.model.clone() else {
+            self.error = Some("The Kokoro model store is unavailable.".to_owned());
+            return None;
+        };
+        if !model.present() {
+            self.show_models = true;
+            self.error = Some("Download the Kokoro model and voices before playing.".to_owned());
+            return None;
+        }
+
+        let output = match AudioOutput::open() {
+            Ok(output) => output,
+            Err(error) => {
+                self.error = Some(error.to_string());
+                return None;
+            }
+        };
+        let synthesizer = match KokoroSynthesizer::from_data(&data) {
+            Ok(synthesizer) => synthesizer,
+            Err(error) => {
+                self.error = Some(error.to_string());
+                return None;
+            }
+        };
+        let worker = TtsWorker::spawn(synthesizer, AudioCache::from_app_data(&data));
+
+        self.player = Some(PlaybackPlayer::new(worker, output));
+        self.player.as_mut()
+    }
+
+    /// Starts the current browse paragraph from its beginning. Seeks, transport
+    /// keys, and cross-paragraph playback arrive in tickets 29, 30, and 33.
+    fn start_playback(&mut self) {
+        let Some(open) = self.current.as_ref() else {
+            self.error = Some("Open a document before playing.".to_owned());
+            return;
+        };
+        let Some(document) = open.content.as_ref() else {
+            self.error = Some("This document has no readable text yet.".to_owned());
+            return;
+        };
+        let Some(paragraph) = self.reading.browse_cursor() else {
+            self.error = Some("There is no paragraph to play.".to_owned());
+            return;
+        };
+        let Some(text) = document.paragraphs().get(paragraph) else {
+            return;
+        };
+        let blocks = tts::segment(text);
+        if blocks.is_empty() {
+            self.error = Some("This paragraph has no spoken text.".to_owned());
+            return;
+        }
+        let content_hash = open.record.content_hash.clone();
+
+        if let Some(player) = self.ensure_player() {
+            player.start(
+                &content_hash,
+                paragraph,
+                &blocks,
+                PLAYBACK_VOICE,
+                PLAYBACK_SPEED_PERCENT,
+            );
+        }
+    }
+
     fn reading_view(&mut self, ui: &mut egui::Ui) {
         let count = self.paragraph_count();
         let scroll_request = self.handle_reading_input(ui, count);
+        let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
+        let snap_to_spoken = ui
+            .ctx()
+            .input(|input| input.key_pressed(egui::Key::Z) && plain_key(input));
         let Some(document) = self.current.as_ref().and_then(|open| open.content.as_ref()) else {
             return;
         };
@@ -218,6 +309,11 @@ impl ReaderApp {
                     .flatten()
                     .and_then(|word| word_ranges(paragraph).get(word).cloned());
                 let accent = ui.visuals().selection.stroke.color;
+                let playback = highlight
+                    .as_ref()
+                    .filter(|highlight| highlight.paragraph == index);
+                let playback_paragraph = playback.is_some();
+                let playback_word = playback.map(|highlight| highlight.source.clone());
                 let frame = if selected && word_range.is_none() {
                     egui::Frame::NONE
                         .inner_margin(6)
@@ -226,7 +322,7 @@ impl ReaderApp {
                     egui::Frame::NONE.inner_margin(6)
                 };
 
-                let response = frame
+                let (response, spoken_rect) = frame
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         let text_color = ui.visuals().text_color();
@@ -237,23 +333,49 @@ impl ReaderApp {
                             ui.available_width(),
                         );
                         let size = egui::vec2(ui.available_width(), galley.size().y);
-                        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
-                        ui.painter().galley(rect.min, galley.clone(), text_color);
+                        let (text_rect, response) =
+                            ui.allocate_exact_size(size, egui::Sense::hover());
 
-                        if let Some(range) = word_range
-                            && let Some(outline) = word_outline(&galley, rect.min, range)
-                        {
-                            ui.painter().rect_stroke(
-                                outline.expand(2.0),
-                                0,
-                                egui::Stroke::new(1.5, accent),
-                                egui::StrokeKind::Inside,
+                        if playback_paragraph {
+                            ui.painter().rect_filled(
+                                text_rect.expand(4.0),
+                                4.0,
+                                paragraph_highlight(),
                             );
                         }
 
-                        response
+                        let mut spoken_rect = None;
+                        if let Some(range) = playback_word {
+                            let rects = word_rects(&galley, text_rect.min, range);
+                            for rect in &rects {
+                                ui.painter()
+                                    .rect_filled(rect.expand(1.0), 2.0, word_highlight());
+                            }
+                            spoken_rect = rects.iter().copied().reduce(egui::Rect::union);
+                        }
+
+                        ui.painter()
+                            .galley(text_rect.min, galley.clone(), text_color);
+
+                        if let Some(range) = word_range {
+                            for outline in word_rects(&galley, text_rect.min, range) {
+                                ui.painter().rect_stroke(
+                                    outline.expand(2.0),
+                                    0,
+                                    egui::Stroke::new(1.5, accent),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                        }
+
+                        (response, spoken_rect)
                     })
                     .inner;
+
+                if snap_to_spoken && playback_paragraph {
+                    let target = spoken_rect.unwrap_or(response.rect);
+                    ui.scroll_to_rect(target, Some(egui::Align::Center));
+                }
 
                 if go_bottom && index + 1 == paragraphs.len() {
                     response.scroll_to_me(Some(egui::Align::BOTTOM));
@@ -354,19 +476,43 @@ fn plain_key(input: &egui::InputState) -> bool {
     !input.modifiers.command && !input.modifiers.ctrl
 }
 
-fn word_outline(
-    galley: &egui::Galley,
-    origin: egui::Pos2,
-    range: Range<usize>,
-) -> Option<egui::Rect> {
-    let start = galley
-        .pos_from_cursor(egui::text::CCursor::new(range.start))
-        .translate(origin.to_vec2());
-    let end = galley
-        .pos_from_cursor(egui::text::CCursor::new(range.end))
-        .translate(origin.to_vec2());
+fn paragraph_highlight() -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(90, 160, 255, 48)
+}
 
-    (range.start < range.end).then(|| start.union(end))
+fn word_highlight() -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(45, 115, 235, 110)
+}
+
+/// One rect per row the character range covers, so a word that reaches a line
+/// wrap does not highlight the end of the previous row and the start of the
+/// next as one block.
+fn word_rects(galley: &egui::Galley, origin: egui::Pos2, range: Range<usize>) -> Vec<egui::Rect> {
+    let mut rects = Vec::new();
+    let mut character = 0;
+
+    for row in &galley.rows {
+        let mut left = f32::INFINITY;
+        let mut right = f32::NEG_INFINITY;
+
+        for glyph in &row.row.glyphs {
+            if range.contains(&character) {
+                let x = row.pos.x + glyph.pos.x;
+                left = left.min(x);
+                right = right.max(x + glyph.advance_width);
+            }
+            character += 1;
+        }
+
+        if left <= right {
+            rects.push(egui::Rect::from_min_max(
+                egui::pos2(origin.x + left, origin.y + row.pos.y),
+                egui::pos2(origin.x + right, origin.y + row.pos.y + row.row.size.y),
+            ));
+        }
+    }
+
+    rects
 }
 
 fn load_document(library: &Library, path: &Path, now: i64) -> Result<DocumentRecord, String> {
@@ -400,6 +546,13 @@ fn unix_now() -> i64 {
 impl eframe::App for ReaderApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+
+        let poll = self.player.as_mut().map(PlaybackPlayer::poll);
+        match poll {
+            Some(Ok(true)) => ctx.request_repaint_after(PLAYBACK_REPAINT),
+            Some(Err(error)) => self.error = Some(error.to_string()),
+            _ => {}
+        }
 
         if ctx.input(|input| input.key_pressed(egui::Key::Q)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -450,10 +603,12 @@ impl eframe::App for ReaderApp {
         egui::Panel::bottom("playbar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 let _ = ui.button("Prev");
-                let _ = ui.button("Play");
+                if ui.button("Play").clicked() {
+                    self.start_playback();
+                }
                 let _ = ui.button("Next");
                 ui.menu_button("Voice", |ui| {
-                    ui.label("Default blend");
+                    ui.label("af_heart (default blend in ticket 32)");
                 });
                 ui.separator();
                 ui.spacing_mut().slider_width = 120.0;

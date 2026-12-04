@@ -9,6 +9,7 @@ pub mod library;
 pub mod model_assets;
 pub mod paragraph;
 pub mod playback;
+pub mod playback_session;
 pub mod reading;
 pub mod timing;
 pub mod tts;

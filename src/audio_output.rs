@@ -46,6 +46,7 @@ impl std::error::Error for AudioOutputError {
 
 pub struct AudioOutput {
     commands: Sender<Command>,
+    queue: Arc<Mutex<PlaybackQueue>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -56,6 +57,7 @@ enum Command {
         channels: u16,
     },
     Play,
+    Start,
     Pause,
     Resume,
     Clear,
@@ -69,8 +71,9 @@ impl AudioOutput {
         let thread = thread::spawn(move || run_output_thread(receiver, ready_sender));
 
         match ready_receiver.recv() {
-            Ok(Ok(())) => Ok(Self {
+            Ok(Ok(queue)) => Ok(Self {
                 commands,
+                queue,
                 thread: Some(thread),
             }),
             Ok(Err(error)) => {
@@ -96,6 +99,12 @@ impl AudioOutput {
         let _ = self.commands.send(Command::Play);
     }
 
+    /// Starts without waiting for the 400 ms prebuffer. The caller has already
+    /// loaded the whole clip, so no more audio will arrive.
+    pub fn start(&self) {
+        let _ = self.commands.send(Command::Start);
+    }
+
     pub fn pause(&self) {
         let _ = self.commands.send(Command::Pause);
     }
@@ -106,6 +115,15 @@ impl AudioOutput {
 
     pub fn clear(&self) {
         let _ = self.commands.send(Command::Clear);
+    }
+
+    /// Seconds of audio actually played since the last clear. Pauses and
+    /// starvation do not advance it.
+    pub fn position_seconds(&self) -> f64 {
+        self.queue
+            .lock()
+            .map(|queue| queue.position_seconds())
+            .unwrap_or(0.0)
     }
 }
 
@@ -118,7 +136,10 @@ impl Drop for AudioOutput {
     }
 }
 
-fn run_output_thread(commands: Receiver<Command>, ready: Sender<Result<(), AudioOutputError>>) {
+fn run_output_thread(
+    commands: Receiver<Command>,
+    ready: Sender<Result<Arc<Mutex<PlaybackQueue>>, AudioOutputError>>,
+) {
     let setup = open_stream();
 
     let StreamSetup { queue, stream } = match setup {
@@ -129,7 +150,7 @@ fn run_output_thread(commands: Receiver<Command>, ready: Sender<Result<(), Audio
         }
     };
 
-    let _ = ready.send(Ok(()));
+    let _ = ready.send(Ok(Arc::clone(&queue)));
 
     while let Ok(command) = commands.recv() {
         match command {
@@ -152,6 +173,11 @@ fn run_output_thread(commands: Receiver<Command>, ready: Sender<Result<(), Audio
             Command::Play => {
                 if let Ok(mut queue) = queue.lock() {
                     queue.play();
+                }
+            }
+            Command::Start => {
+                if let Ok(mut queue) = queue.lock() {
+                    queue.start();
                 }
             }
             Command::Pause => {

@@ -6,6 +6,7 @@
 
 | Crate | Version | License |
 |---|---|---|
+| `claxon` | 0.4.3 | Apache-2.0 |
 | `directories` | 6.0.0 | MIT OR Apache-2.0 |
 | `eframe` | 0.38.0 | MIT OR Apache-2.0 |
 | `flacenc` | 0.5.1 | Apache-2.0 |
@@ -18,8 +19,8 @@
 | `ureq` | 3.5.2 | MIT OR Apache-2.0 |
 
 Transitive Rust dependencies are pinned in `Cargo.lock`. The complete notice
-set for a release is generated from that lockfile during packaging. `claxon`
-and `hound` are test-only dev-dependencies and are not distributed.
+set for a release is generated from that lockfile during packaging. `hound`
+is a test-only dev-dependency and is not distributed.
 
 ## Planned bundled assets
 

@@ -5,6 +5,7 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [dependencies]
+claxon = "0.4.3"
 cpal = "0.18.2"
 directories = "6.0.0"
 eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
@@ -19,5 +20,4 @@ sha2 = "0.11.3"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
-claxon = "0.4.3"
 hound = "3.5.1"
