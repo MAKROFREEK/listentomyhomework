@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 36, `.agents/issues/listentomyhomework/issues/36-cold-start-budget.md` (implementation)
+**Next focus:** ticket 37, `.agents/issues/listentomyhomework/issues/37-rss-scroll-budget.md` (implementation)
 
 ## State
 
-Ticket 35 is resolved in `8187e3a`; tickets 02, 03, 05, and 16–35 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 36 is resolved in `f0fa64f`; tickets 02, 03, 05, and 16–36 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -36,6 +36,7 @@ Ticket 35 is resolved in `8187e3a`; tickets 02, 03, 05, and 16–35 are resolved
 - Release latency baseline: cold first audio median 3.75 s (FAIL vs 1.5 s), cached paragraph worst 11.3 ms (PASS vs 150 ms). Model load is about 2.35 s of the cold total.
 - `kokoro::resolve_intra_threads` picks `LISTENTOMYHOMEWORK_THREADS`, then the saved `inference_threads` setting, then physical cores minus one capped at 8.
 - `tests/throughput.rs` measures sustained synthesis at 5.89x–6.01x real-time factor with 7 threads on the baseline (PASS vs 2x).
+- Release cold start to first frame is 182.1 ms median, 190.7 ms worst (PASS vs 300 ms), with the Kokoro model not loaded.
 
 Kokoro throughput and thread settings are wired. General settings work is not wired yet.
 
@@ -53,17 +54,18 @@ Kokoro throughput and thread settings are wired. General settings work is not wi
 10. `.agents/docs/manual-playbar.md` — paragraph navigation and play/pause checks from ticket 33.
 11. `.agents/docs/manual-latency.md` — cold and cached audio latency measurement from ticket 34.
 12. `.agents/docs/manual-throughput.md` — sustained synthesis RTF and thread-setting checks from ticket 35.
+13. `.agents/docs/manual-startup.md` — first-frame cold start measurement from ticket 36.
 
-## Next ticket: cold start budget
+## Next ticket: memory and scroll performance budget
 
-Ticket 36 `.agents/issues/listentomyhomework/issues/36-cold-start-budget.md` keeps
-startup under 300 ms without loading the model or a document eagerly. Its
-blockers 13 and 15 are resolved.
+Ticket 37 `.agents/issues/listentomyhomework/issues/37-rss-scroll-budget.md` holds
+steady-state RSS under 1.5 GB with the model loaded and scroll/zoom at 60 fps on
+a representative large document. Its blocker 18 is resolved.
 
-Measure the time from process start to first frame on the baseline machine,
-record the script and number, and fix any eager work that does not belong on the
-startup path. Do not make playback or model load lazy in a way that changes the
-existing seams.
+Measure RSS with the model loaded and a long document open, then measure scroll
+and zoom frame times with the same document. Record the machine, document,
+model state, and numbers. Keep the benchmark ignored or manual like the audio
+and startup benchmarks; do not load the model in the default test run.
 
 Ticket 64 is the visual target for the reader layout.
 
@@ -108,6 +110,8 @@ Ticket 64 is the visual target for the reader layout.
 - Inference thread precedence is `LISTENTOMYHOMEWORK_THREADS`, then the saved `inference_threads` setting, then physical cores minus one capped at 8. Physical cores come from unique `(physical id, core id)` pairs in `/proc/cpuinfo`.
 - The thread count persists in the `settings` table through `Library::set_inference_threads` and is edited in the Settings window's **Performance** section. A change applies the next time the model loads; the running inference thread is not restarted.
 - Ticket 35's throughput benchmark is `tests/throughput.rs`, ignored by default, release build, three representative blocks after a warm-up. Baseline is 5.89x–6.01x RTF with 7 threads (PASS vs 2x).
+- `LISTENTOMYHOMEWORK_STARTUP_TRACE=1` prints main-entry-to-first-frame time and closes the window; `scripts/startup-bench.sh` runs it three times. Baseline is 182.1 ms median / 190.7 ms worst first frame, and the first frame reports the model as not loaded.
+- Startup only resolves app data, checks model asset presence, opens `library.db`, reads settings and recents metadata, and reads the thread setting. Never add model load or document parsing there.
 
 ## Watch out
 
@@ -174,6 +178,12 @@ Throughput benchmark on disk-backed assets:
 
 ```
 LISTENTOMYHOMEWORK_DATA_DIR=/home/jonesjc/.cache/ltmh-kokoro-bench cargo test --release --test throughput -- --ignored --nocapture
+```
+
+Cold start benchmark (needs a display):
+
+```
+cargo build --release && scripts/startup-bench.sh
 ```
 
 Mark the ticket `Status: resolved` with checked criteria and the commit hash under `## Comments`, then commit.
