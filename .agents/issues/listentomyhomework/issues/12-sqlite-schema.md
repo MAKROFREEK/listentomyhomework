@@ -6,9 +6,13 @@ Type: task
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] All six data areas have tables with a documented schema.
-- [ ] WAL mode and one connection are configured.
-- [ ] An additive migration from an empty database is tested.
-- [ ] Opening an existing database does not lose data.
+- [x] All six data areas have tables with a documented schema.
+- [x] WAL mode and one connection are configured.
+- [x] An additive migration from an empty database is tested.
+- [x] Opening an existing database does not lose data.
+
+## Comments
+
+Completed with nine passing tests, clippy clean.
