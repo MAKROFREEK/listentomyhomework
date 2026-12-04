@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 33, `.agents/issues/listentomyhomework/issues/33-playbar-nav.md` (implementation)
+**Next focus:** ticket 34, `.agents/issues/listentomyhomework/issues/34-audio-latency-bench.md` (benchmark)
 
 ## State
 
-Ticket 32 is resolved in `31d872d`; tickets 02, 03, 05, and 16–32 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 33 is resolved in `408e597`; tickets 02, 03, 05, and 16–33 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -31,8 +31,9 @@ Ticket 32 is resolved in `31d872d`; tickets 02, 03, 05, and 16–32 are resolved
 - Speed uses Kokoro's synthesis `speed` input; `tests/speed_pitch.rs` is an ignored measured pitch check.
 - `voice::VoiceMix` parses a single voice or a `name(weight)+...` blend and normalizes the weights; `voice::DEFAULT_VOICE_BLEND` is the exact spec string.
 - `KokoroSynthesizer` blends the token-count style row from every voice in the override; the playbar voice menu selects the default, a single voice, or a custom blend.
+- The playbar has working `Prev`/`Next` paragraph moves and a `Play`/`Pause` toggle; `Prev`/`Next` follow the spoken paragraph while a session is active, otherwise the browse cursor.
 
-Playbar paragraph navigation and latency work are not wired yet.
+Latency benchmarks and settings work are not wired yet.
 
 ## Read first
 
@@ -45,22 +46,22 @@ Playbar paragraph navigation and latency work are not wired yet.
 7. `.agents/docs/manual-transport.md` — transport and mouse-seek script from ticket 29.
 8. `.agents/docs/manual-speed.md` — speed steps and measured pitch result from ticket 31.
 9. `.agents/docs/manual-voice.md` — voice menu, blend overrides, and cache checks from ticket 32.
+10. `.agents/docs/manual-playbar.md` — paragraph navigation and play/pause checks from ticket 33.
 
-## Next ticket: playbar paragraph navigation
+## Next ticket: first-audio and cached-paragraph benchmarks
 
-Ticket 33 `.agents/issues/listentomyhomework/issues/33-playbar-nav.md` wires the
-playbar Prev/Next buttons to visual-paragraph navigation. Its blocker 28 is
-resolved.
+Ticket 34 `.agents/issues/listentomyhomework/issues/34-audio-latency-bench.md`
+measures the two audio budgets. Its blocker 28 is resolved.
 
-The current playbar renders `Prev` and `Next` as inert buttons in `app.rs`. Use
-the existing `ReaderApp::start_playback` target path: move the browse cursor to
-the previous or next visual paragraph, then start playback from its first
-spoken block. Preserve the key behaviour: a target seek cancels the old window
-and restarts at the target block. Ticket 33 owns the playbar controls; keep the
-bar minimal and do not duplicate transport logic.
+The code path is ready: `PlaybackPlayer::start` opens the queue from the target,
+generation runs on one worker thread, and cache hits return on the caller thread.
+Measure first audio from a cold start (model load included) and a cached
+paragraph start separately. Record the baseline machine, command, and numbers in
+the ticket and a manual benchmark doc. Report any regression outside 1.5 s cold
+or 150 ms cached instead of hiding it.
 
-Ticket 34 measures latency, and ticket 64 is the visual target for the reader
-layout.
+Ticket 35 measures Kokoro throughput, ticket 36 covers cold start, and ticket 64
+is the visual target for the reader layout.
 
 ## Decisions recorded in code and tickets
 
@@ -95,6 +96,8 @@ layout.
 - The default voice blend string is exactly `af_alloy(0.13)+af_heart(0.13)+af_sarah(0.13)+am_eric(0.13)+am_fenrir(0.13)+am_liam(0.13)+am_michael(0.13)+am_onyx(0.13)`, in `voice::DEFAULT_VOICE_BLEND`. It is part of the cache key; do not reorder or reformat it.
 - Voice weights are normalized to 1.0 before blending, so the eight 0.13 entries become 0.125 each. Row selection still uses the phoneme token count.
 - A voice change uses the same restart rule as speed: playing or generating restarts at the spoken word; paused or finished only records the voice for the next Play.
+- Playbar `Prev`/`Next` move one visual paragraph and restart at that paragraph's first spoken block. While a session is active they start from the spoken paragraph; otherwise they start from the browse cursor.
+- Playbar `Prev`/`Next` are no-ops at the document edges; they do not wrap or restart the same paragraph. The play/pause button reads `Pause` only in `State::Playing`; paused Play keeps the `space` semantics and starts from the browse cursor.
 
 ## Watch out
 
@@ -122,6 +125,7 @@ layout.
 - A seek cancels all jobs and recreates the window at the target block; prioritisation comes from job order, not a priority queue.
 - The playbar voice menu replaces the old temporary `af_heart` playback voice. The chosen voice and speed are session-only until ticket 56 adds settings.
 - A custom voice blend must use the bundled eight voice names; a missing voice file surfaces as a synthesis I/O error. Parsing validates syntax and positive weights, not asset presence.
+- `PlaybackPlayer::is_playing` means `State::Playing` only. Generating blocks cannot be paused, so the playbar shows `Play` and treats a click as the existing no-op `toggle` during the initial generation window.
 - Speed changes while paused only record the value; the next Play starts from the browse cursor. Do not add a label to the playbar; keep it minimal for ticket 33.
 - The current `strip_bracketed_citations` removes every square-bracket group and runs after block hashing. Replace it with the exact citation/bracket filter when that change is scheduled.
 - `TtsJob::wait` blocks; the UI should poll or move it off the frame thread, and ticket 29 cancels stale jobs instead of letting their results play.
