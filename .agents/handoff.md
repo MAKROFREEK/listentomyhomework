@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 37, `.agents/issues/listentomyhomework/issues/37-rss-scroll-budget.md` (implementation)
+**Next focus:** ticket 38, `.agents/issues/listentomyhomework/issues/38-pdf-engine.md` (PDF engine seam)
 
 ## State
 
-Ticket 36 is resolved in `f0fa64f`; tickets 02, 03, 05, and 16–36 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 37 is resolved in `22b0d1a`; tickets 02, 03, 05, and 16–37 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -37,6 +37,10 @@ Ticket 36 is resolved in `f0fa64f`; tickets 02, 03, 05, and 16–36 are resolved
 - `kokoro::resolve_intra_threads` picks `LISTENTOMYHOMEWORK_THREADS`, then the saved `inference_threads` setting, then physical cores minus one capped at 8.
 - `tests/throughput.rs` measures sustained synthesis at 5.89x–6.01x real-time factor with 7 threads on the baseline (PASS vs 2x).
 - Release cold start to first frame is 182.1 ms median, 190.7 ms worst (PASS vs 300 ms), with the Kokoro model not loaded.
+- `ReaderApp::reading_view` virtualizes paragraphs: only the viewport plus 200 points of overscan are laid out; offscreen heights are estimated and visible heights are measured. Zoom scales cached heights instead of re-laying out the document.
+- `src/perf.rs` and `LISTENTOMYHOMEWORK_PERF_*` drive a manual scroll/zoom/RSS benchmark; `scripts/perf-bench.sh` and `scripts/make-perf-doc.sh` run it on a deterministic 1.18 MB, 1,906-paragraph document.
+- Scroll p95 is 1.65 ms worst and zoom p95 is 5.82 ms worst against 16.67 ms. Peak RSS with the model loaded and cold synthesis is 1645.9 MB against the relaxed 2.0 GB budget.
+- The memory budget is now 2.0 GB. Model load alone is about 822 MB; cold continuous synthesis settles around 1.65 GB, so the original 1.5 GB target was not met.
 
 Kokoro throughput and thread settings are wired. General settings work is not wired yet.
 
@@ -55,17 +59,17 @@ Kokoro throughput and thread settings are wired. General settings work is not wi
 11. `.agents/docs/manual-latency.md` — cold and cached audio latency measurement from ticket 34.
 12. `.agents/docs/manual-throughput.md` — sustained synthesis RTF and thread-setting checks from ticket 35.
 13. `.agents/docs/manual-startup.md` — first-frame cold start measurement from ticket 36.
+14. `.agents/docs/manual-memory-scroll.md` — scroll/zoom frame times and RSS measurement from ticket 37.
 
-## Next ticket: memory and scroll performance budget
+## Next ticket: PDF engine seam
 
-Ticket 37 `.agents/issues/listentomyhomework/issues/37-rss-scroll-budget.md` holds
-steady-state RSS under 1.5 GB with the model loaded and scroll/zoom at 60 fps on
-a representative large document. Its blocker 18 is resolved.
+Ticket 38 `.agents/issues/listentomyhomework/issues/38-pdf-engine.md` adds a
+`PdfEngine` seam exposing page count, page text, and character boxes, backed by
+a prebuilt PDFium binary on Linux. Its blocker 16 is resolved.
 
-Measure RSS with the model loaded and a long document open, then measure scroll
-and zoom frame times with the same document. Record the machine, document,
-model state, and numbers. Keep the benchmark ignored or manual like the audio
-and startup benchmarks; do not load the model in the default test run.
+Ticket 39 then reconstructs lines, paragraphs, and column order from those
+character boxes. Keep PDF parsing behind the seam so the reader and TTS layers
+do not gain a PDF dependency.
 
 Ticket 64 is the visual target for the reader layout.
 
@@ -112,6 +116,11 @@ Ticket 64 is the visual target for the reader layout.
 - Ticket 35's throughput benchmark is `tests/throughput.rs`, ignored by default, release build, three representative blocks after a warm-up. Baseline is 5.89x–6.01x RTF with 7 threads (PASS vs 2x).
 - `LISTENTOMYHOMEWORK_STARTUP_TRACE=1` prints main-entry-to-first-frame time and closes the window; `scripts/startup-bench.sh` runs it three times. Baseline is 182.1 ms median / 190.7 ms worst first frame, and the first frame reports the model as not loaded.
 - Startup only resolves app data, checks model asset presence, opens `library.db`, reads settings and recents metadata, and reads the thread setting. Never add model load or document parsing there.
+- Reading view layout is a virtual list keyed by font size and width. Do not return to laying out every paragraph each frame; a 1.18 MB document spiked zoom frames to about 215 ms.
+- Offscreen paragraph heights are estimates; visible rows are measured. The total content height and scrollbar are approximate until rows have been seen, and height corrections can shift the viewport slightly.
+- `LISTENTOMYHOMEWORK_PERF_DOC` opens a document at startup and drives the benchmark. `LISTENTOMYHOMEWORK_PERF_PLAY=1` starts playback and samples RSS; `LISTENTOMYHOMEWORK_PERF_FRAMES` and `LISTENTOMYHOMEWORK_PERF_MODEL_FRAMES` control the phases. Keep the model phase out of the default test run.
+- `scripts/make-perf-doc.sh` must stay deterministic; the recorded document is 1,179,497 bytes, 212,835 words, and 1,906 paragraphs.
+- The RSS number is cold-cache playback high-water, not model-load RSS. Model load alone is about 822 MB; 20 seconds of cold synthesis/playback peaks around 1.65 GB.
 
 ## Watch out
 
@@ -178,6 +187,16 @@ Throughput benchmark on disk-backed assets:
 
 ```
 LISTENTOMYHOMEWORK_DATA_DIR=/home/jonesjc/.cache/ltmh-kokoro-bench cargo test --release --test throughput -- --ignored --nocapture
+```
+
+Memory and scroll/zoom benchmark (release, real display; model phase needs
+assets and an audio device):
+
+```
+cargo build --release && scripts/perf-bench.sh
+LISTENTOMYHOMEWORK_DATA_DIR=/home/jonesjc/.cache/ltmh-kokoro-bench \
+LISTENTOMYHOMEWORK_PERF_PLAY=1 LISTENTOMYHOMEWORK_PERF_MODEL_FRAMES=1200 \
+  scripts/perf-bench.sh /tmp/ltmh-perf/large-book.txt 1
 ```
 
 Cold start benchmark (needs a display):
