@@ -6,12 +6,12 @@ Type: task
 
 **Blocked by:** 07 (EPUB rendering approach), 18 (reading view and paragraph browse cursor), 47 (EPUB container, spine, and TOC parsing)
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] Headings, paragraphs, lists, emphasis, and code render.
-- [ ] Images render as placeholders.
-- [ ] Rendering is scrollable and works with the reading view.
-- [ ] Fixture snapshots pin the block output.
+- [x] Headings, paragraphs, lists, emphasis, and code render.
+- [x] Images render as placeholders.
+- [x] Rendering is scrollable and works with the reading view.
+- [x] Fixture snapshots pin the block output.
 
 ## Comments
 
@@ -33,9 +33,9 @@ table rows under `tbody`, and a rule. `tests/fixtures/epub/rich.snap` pins every
 block, its chapter and paragraph mapping, and the flattened speech paragraphs.
 `scripts/make-epub-fixtures.py` regenerates the fixture.
 
-Automated gates pass: `cargo test`, `cargo clippy --all-targets -- -D warnings`,
-`cargo build`, and `cargo build --release`.
+Implemented in `eaf3fa7`. Automated gates pass: `cargo test`, `cargo clippy
+--all-targets -- -D warnings`, `cargo build`, and `cargo build --release`.
 
-Manual script: `.agents/docs/manual-epub-renderer.md`. It is waiting for the
-user's GUI result before the status is resolved.
+The user ran `.agents/docs/manual-epub-renderer.md` and reported "Super
+smooth. Perfect."
 
