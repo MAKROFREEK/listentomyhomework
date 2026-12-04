@@ -1,0 +1,25 @@
+Paragraph 01: The reading view scrolls continuously.
+
+Paragraph 02: The browse cursor starts on the first visual paragraph.
+
+Paragraph 03: This paragraph is wrapped across
+two source lines and must appear as
+one visual paragraph.
+
+Paragraph 04: Use j and k to move the browse cursor.
+
+Paragraph 05: Cursor movement must never start or move playback.
+
+Paragraph 06: g goes to the top and G goes to the bottom.
+
+Paragraph 07: Ctrl+d moves the view down by half a page.
+
+Paragraph 08: Ctrl+u moves the view up by half a page.
+
+Paragraph 09: Plus, minus, and zero change and reset the text size.
+
+Paragraph 10: Ctrl+wheel changes the text size.
+
+Paragraph 11: t toggles the light and dark theme.
+
+Paragraph 12: The last paragraph is the bottom target for G.

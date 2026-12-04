@@ -1,0 +1,167 @@
+const MIN_ZOOM: f32 = 0.5;
+const MAX_ZOOM: f32 = 2.5;
+const BASE_FONT_SIZE: f32 = 16.0;
+const ZOOM_STEP: f32 = 0.1;
+
+pub struct ReadingState {
+    browse_cursor: Option<usize>,
+    zoom: f32,
+    dark: bool,
+}
+
+impl Default for ReadingState {
+    fn default() -> Self {
+        Self {
+            browse_cursor: None,
+            zoom: 1.0,
+            dark: true,
+        }
+    }
+}
+
+impl ReadingState {
+    pub fn open(&mut self, paragraph_count: usize) {
+        self.move_to_first(paragraph_count);
+    }
+
+    pub fn browse_cursor(&self) -> Option<usize> {
+        self.browse_cursor
+    }
+
+    pub fn font_size(&self) -> f32 {
+        BASE_FONT_SIZE * self.zoom
+    }
+
+    pub fn is_dark(&self) -> bool {
+        self.dark
+    }
+
+    pub fn move_browse_cursor(&mut self, delta: isize, paragraph_count: usize) {
+        if paragraph_count == 0 {
+            self.browse_cursor = None;
+            return;
+        }
+
+        let current = self.browse_cursor.unwrap_or(0) as isize;
+        let last = paragraph_count.saturating_sub(1) as isize;
+        self.browse_cursor = Some(current.saturating_add(delta).clamp(0, last) as usize);
+    }
+
+    pub fn move_to_first(&mut self, paragraph_count: usize) {
+        self.browse_cursor = (paragraph_count > 0).then_some(0);
+    }
+
+    pub fn move_to_last(&mut self, paragraph_count: usize) {
+        self.browse_cursor = paragraph_count.checked_sub(1);
+    }
+
+    pub fn zoom_in(&mut self) {
+        self.zoom = (self.zoom + ZOOM_STEP).min(MAX_ZOOM);
+    }
+
+    pub fn zoom_out(&mut self) {
+        self.zoom = (self.zoom - ZOOM_STEP).max(MIN_ZOOM);
+    }
+
+    pub fn zoom_by(&mut self, factor: f32) {
+        if factor.is_finite() && factor > 0.0 {
+            self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        }
+    }
+
+    pub fn reset_zoom(&mut self) {
+        self.zoom = 1.0;
+    }
+
+    pub fn toggle_theme(&mut self) {
+        self.dark = !self.dark;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOLERANCE: f32 = 1e-3;
+
+    #[test]
+    fn opening_a_document_selects_the_first_paragraph() {
+        let mut state = ReadingState::default();
+        state.open(3);
+
+        assert_eq!(state.browse_cursor(), Some(0));
+    }
+
+    #[test]
+    fn empty_documents_have_no_browse_cursor() {
+        let mut state = ReadingState::default();
+        state.open(0);
+        state.move_browse_cursor(1, 0);
+
+        assert_eq!(state.browse_cursor(), None);
+    }
+
+    #[test]
+    fn browse_cursor_movement_clamps_at_both_ends() {
+        let mut state = ReadingState::default();
+        state.open(3);
+
+        state.move_browse_cursor(10, 3);
+        assert_eq!(state.browse_cursor(), Some(2));
+
+        state.move_browse_cursor(-10, 3);
+        assert_eq!(state.browse_cursor(), Some(0));
+    }
+
+    #[test]
+    fn first_and_last_target_the_document_edges() {
+        let mut state = ReadingState::default();
+        state.open(4);
+
+        state.move_to_last(4);
+        assert_eq!(state.browse_cursor(), Some(3));
+
+        state.move_to_first(4);
+        assert_eq!(state.browse_cursor(), Some(0));
+    }
+
+    #[test]
+    fn zoom_steps_reset_and_clamp() {
+        let mut state = ReadingState::default();
+
+        state.zoom_in();
+        assert!((state.font_size() - 17.6).abs() < TOLERANCE);
+
+        state.reset_zoom();
+        assert!((state.font_size() - 16.0).abs() < TOLERANCE);
+
+        for _ in 0..100 {
+            state.zoom_in();
+        }
+        assert!((state.font_size() - 40.0).abs() < TOLERANCE);
+
+        for _ in 0..100 {
+            state.zoom_out();
+        }
+        assert!((state.font_size() - 8.0).abs() < TOLERANCE);
+    }
+
+    #[test]
+    fn zoom_by_scales_the_font_size() {
+        let mut state = ReadingState::default();
+
+        state.zoom_by(1.25);
+
+        assert!((state.font_size() - 20.0).abs() < TOLERANCE);
+    }
+
+    #[test]
+    fn theme_toggles() {
+        let mut state = ReadingState::default();
+        let was_dark = state.is_dark();
+
+        state.toggle_theme();
+
+        assert_eq!(state.is_dark(), !was_dark);
+    }
+}

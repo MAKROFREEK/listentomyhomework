@@ -4,15 +4,43 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use eframe::egui;
 
 use crate::app_data::{AppData, content_hash};
+use crate::document::{self, Document};
 use crate::library::{DocumentRecord, Format, Library};
+use crate::reading::ReadingState;
+
+enum ScrollRequest {
+    Offset(f32),
+    Bottom,
+}
+
+struct OpenDocument {
+    record: DocumentRecord,
+    content: Option<Box<dyn Document>>,
+}
+
+struct ReadingInput {
+    next: bool,
+    previous: bool,
+    first: bool,
+    last: bool,
+    half_down: bool,
+    half_up: bool,
+    zoom_in: bool,
+    zoom_out: bool,
+    reset_zoom: bool,
+    zoom_delta: f32,
+}
 
 pub struct ReaderApp {
     fullscreen: bool,
     show_about: bool,
     show_recents: bool,
     volume: f32,
+    data: Option<AppData>,
     library: Option<Library>,
-    current: Option<DocumentRecord>,
+    current: Option<OpenDocument>,
+    reading: ReadingState,
+    scroll_offset: f32,
     recents: Vec<DocumentRecord>,
     error: Option<String>,
 }
@@ -24,8 +52,11 @@ impl Default for ReaderApp {
             show_about: false,
             show_recents: false,
             volume: 1.0,
+            data: None,
             library: None,
             current: None,
+            reading: ReadingState::default(),
+            scroll_offset: 0.0,
             recents: Vec::new(),
             error: None,
         }
@@ -50,7 +81,10 @@ impl ReaderApp {
             return;
         }
 
-        match Library::open(data.root.join("library.db")) {
+        let database = data.root.join("library.db");
+        self.data = Some(data);
+
+        match Library::open(database) {
             Ok(library) => {
                 self.library = Some(library);
                 self.refresh_recents();
@@ -86,15 +120,171 @@ impl ReaderApp {
         };
 
         match load_document(library, &path, unix_now()) {
-            Ok(document) => {
-                self.current = Some(document);
+            Ok(record) => {
                 self.error = None;
+                let content = self.load_reading_document(&record);
+                let count = content
+                    .as_ref()
+                    .map_or(0, |document| document.paragraphs().len());
+                self.reading.open(count);
+                self.scroll_offset = 0.0;
+                self.current = Some(OpenDocument { record, content });
             }
             Err(error) => self.error = Some(error),
         }
 
         self.refresh_recents();
     }
+
+    fn load_reading_document(&mut self, record: &DocumentRecord) -> Option<Box<dyn Document>> {
+        if !matches!(record.format, Format::Txt | Format::Markdown) {
+            return None;
+        }
+
+        let Some(data) = self.data.as_ref() else {
+            self.error = Some("The app data directory is unavailable.".to_owned());
+            return None;
+        };
+
+        match document::load(Path::new(&record.path), data) {
+            Ok(document) => {
+                self.error = None;
+                Some(document)
+            }
+            Err(error) => {
+                self.error = Some(error.to_string());
+                None
+            }
+        }
+    }
+
+    fn paragraph_count(&self) -> usize {
+        self.current
+            .as_ref()
+            .and_then(|open| open.content.as_ref())
+            .map_or(0, |document| document.paragraphs().len())
+    }
+
+    fn reading_view(&mut self, ui: &mut egui::Ui) {
+        let count = self.paragraph_count();
+        let scroll_request = self.handle_reading_input(ui, count);
+        let Some(document) = self.current.as_ref().and_then(|open| open.content.as_ref()) else {
+            return;
+        };
+
+        let paragraphs = document.paragraphs();
+        let browse_cursor = self.reading.browse_cursor();
+        let font_size = self.reading.font_size();
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt("reading_view")
+            .auto_shrink([false, false]);
+
+        let go_bottom = matches!(scroll_request, Some(ScrollRequest::Bottom));
+        if let Some(ScrollRequest::Offset(offset)) = scroll_request {
+            scroll = scroll.vertical_scroll_offset(offset);
+        }
+
+        let output = scroll.show(ui, |ui| {
+            ui.add_space(16.0);
+
+            for (index, paragraph) in paragraphs.iter().enumerate() {
+                let selected = browse_cursor == Some(index);
+                let frame = if selected {
+                    egui::Frame::NONE
+                        .inner_margin(6)
+                        .stroke(egui::Stroke::new(2.0, ui.visuals().selection.stroke.color))
+                } else {
+                    egui::Frame::NONE.inner_margin(6)
+                };
+
+                let response = frame
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(paragraph).size(font_size)).wrap(),
+                        );
+                    })
+                    .response;
+
+                if go_bottom && index + 1 == paragraphs.len() {
+                    response.scroll_to_me(Some(egui::Align::BOTTOM));
+                }
+
+                ui.add_space(8.0);
+            }
+
+            ui.add_space(16.0);
+        });
+
+        self.scroll_offset = output.state.unclamped_offset().y;
+    }
+
+    fn handle_reading_input(&mut self, ui: &egui::Ui, count: usize) -> Option<ScrollRequest> {
+        let input = ReadingInput::read(ui.ctx());
+        let page_height = ui.available_height();
+
+        if input.next {
+            self.reading.move_browse_cursor(1, count);
+        }
+        if input.previous {
+            self.reading.move_browse_cursor(-1, count);
+        }
+        if input.zoom_in {
+            self.reading.zoom_in();
+        }
+        if input.zoom_out {
+            self.reading.zoom_out();
+        }
+        if input.reset_zoom {
+            self.reading.reset_zoom();
+        }
+        if (input.zoom_delta - 1.0).abs() > f32::EPSILON {
+            self.reading.zoom_by(input.zoom_delta);
+        }
+
+        if input.first {
+            self.reading.move_to_first(count);
+            return Some(ScrollRequest::Offset(0.0));
+        }
+        if input.last {
+            self.reading.move_to_last(count);
+            return Some(ScrollRequest::Bottom);
+        }
+
+        if input.half_down || input.half_up {
+            let delta = page_height * 0.5 * if input.half_down { 1.0 } else { -1.0 };
+            return Some(ScrollRequest::Offset((self.scroll_offset + delta).max(0.0)));
+        }
+
+        None
+    }
+}
+
+impl ReadingInput {
+    fn read(context: &egui::Context) -> Self {
+        context.input(|input| {
+            let plain = plain_key(input);
+            let plus = input.key_pressed(egui::Key::Plus)
+                || (input.key_pressed(egui::Key::Equals) && input.modifiers.shift);
+
+            Self {
+                next: input.key_pressed(egui::Key::J) && plain,
+                previous: input.key_pressed(egui::Key::K) && plain,
+                first: input.key_pressed(egui::Key::G) && plain && !input.modifiers.shift,
+                last: input.key_pressed(egui::Key::G) && input.modifiers.shift,
+                half_down: input.modifiers.command && input.key_pressed(egui::Key::D),
+                half_up: input.modifiers.command && input.key_pressed(egui::Key::U),
+                zoom_in: plus && plain,
+                zoom_out: input.key_pressed(egui::Key::Minus) && plain,
+                reset_zoom: input.key_pressed(egui::Key::Num0) && plain,
+                zoom_delta: input.zoom_delta(),
+            }
+        })
+    }
+}
+
+fn plain_key(input: &egui::InputState) -> bool {
+    !input.modifiers.command && !input.modifiers.ctrl
 }
 
 fn load_document(library: &Library, path: &Path, now: i64) -> Result<DocumentRecord, String> {
@@ -104,8 +294,8 @@ fn load_document(library: &Library, path: &Path, now: i64) -> Result<DocumentRec
     let format = Format::from_path(&path)
         .ok_or_else(|| format!("Unsupported format: {}", path.display()))?;
 
-    let bytes = std::fs::read(&path)
-        .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+    let bytes =
+        std::fs::read(&path).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
 
     let title = path
         .file_stem()
@@ -137,6 +327,16 @@ impl eframe::App for ReaderApp {
             self.fullscreen = !self.fullscreen;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
         }
+
+        if ctx.input(|input| input.key_pressed(egui::Key::T) && plain_key(input)) {
+            self.reading.toggle_theme();
+        }
+
+        ctx.set_visuals(if self.reading.is_dark() {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        });
 
         egui::Panel::top("menu_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -187,9 +387,15 @@ impl eframe::App for ReaderApp {
                 ui.separator();
             }
 
-            if let Some(document) = &self.current {
-                ui.heading(&document.title);
-                ui.label(&document.path);
+            if self
+                .current
+                .as_ref()
+                .is_some_and(|open| open.content.is_some())
+            {
+                self.reading_view(ui);
+            } else if let Some(open) = &self.current {
+                ui.heading(&open.record.title);
+                ui.label(&open.record.path);
             } else if self.recents.is_empty() {
                 ui.centered_and_justified(|ui| {
                     ui.label("Open a document to begin.");
