@@ -15,6 +15,11 @@ pub trait Document {
     fn pdf_view(&self) -> Option<&PdfReaderDocument> {
         None
     }
+
+    /// Mutable PDF reading view, used to extract pages that scroll into view.
+    fn pdf_view_mut(&mut self) -> Option<&mut PdfReaderDocument> {
+        None
+    }
 }
 
 #[derive(Debug)]

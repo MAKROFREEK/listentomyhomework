@@ -58,7 +58,5 @@ Open the fixture and record:
 - That scrolling remains responsive.
 - That `space` starts the first paragraph and the word highlight tracks it.
 
-The ticket 46 budget is the first page visible within 1.5 seconds. Record the
-machine, build profile, measured time, and the fixture byte size. Do not
-classify a slower result as a pass; ticket 46 owns the missing lazy or
-background extraction.
+Ticket 46 made page extraction lazy; the first page budget and its measurement
+now live in `.agents/docs/manual-pdf-first-page.md`.

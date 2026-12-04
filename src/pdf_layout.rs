@@ -337,6 +337,49 @@ fn structure_ranks(page: &PdfPage) -> Option<Vec<Option<usize>>> {
     Some(ranks)
 }
 
+/// One candidate line while characters are clustered by baseline. The summary
+/// fields are recomputed when a character joins, so a page with many lines does
+/// not rescan every group for every character.
+struct LineGroup {
+    members: Vec<(usize, PdfChar)>,
+    baseline: f32,
+    font_size: f32,
+    left: f32,
+    right: f32,
+}
+
+impl LineGroup {
+    fn new(index: usize, character: PdfChar) -> Self {
+        Self {
+            baseline: character.origin_y,
+            font_size: character.font_size,
+            left: character.bounds.left,
+            right: character.bounds.right,
+            members: vec![(index, character)],
+        }
+    }
+
+    fn push(&mut self, index: usize, character: PdfChar) {
+        self.members.push((index, character));
+        self.recompute();
+    }
+
+    fn recompute(&mut self) {
+        self.baseline = median(self.members.iter().map(|(_, item)| item.origin_y).collect());
+        self.font_size = median(self.members.iter().map(|(_, item)| item.font_size).collect());
+        self.left = self
+            .members
+            .iter()
+            .map(|(_, item)| item.bounds.left)
+            .fold(f32::INFINITY, f32::min);
+        self.right = self
+            .members
+            .iter()
+            .map(|(_, item)| item.bounds.right)
+            .fold(f32::NEG_INFINITY, f32::max);
+    }
+}
+
 fn cluster_lines(chars: &[PdfChar], ranks: Option<&[Option<usize>]>) -> Vec<(usize, PdfLine)> {
     let mut ordered: Vec<(usize, &PdfChar)> = chars.iter().enumerate().collect();
     ordered.sort_by(|a, b| {
@@ -351,64 +394,45 @@ fn cluster_lines(chars: &[PdfChar], ranks: Option<&[Option<usize>]>) -> Vec<(usi
             })
     });
 
-    let mut groups: Vec<Vec<(usize, PdfChar)>> = Vec::new();
+    let mut groups: Vec<LineGroup> = Vec::new();
 
     for (index, character) in ordered {
         let mut best: Option<(usize, f32)> = None;
         for (group_index, group) in groups.iter().enumerate() {
-            let baseline = median(
-                group
-                    .iter()
-                    .map(|(_, item)| item.origin_y)
-                    .collect::<Vec<_>>(),
-            );
-            let font = median(
-                group
-                    .iter()
-                    .map(|(_, item)| item.font_size)
-                    .collect::<Vec<_>>(),
-            );
-            let tolerance = 0.3 * font.max(character.font_size).max(1.0);
-            if (baseline - character.origin_y).abs() > tolerance {
+            let tolerance = 0.3 * group.font_size.max(character.font_size).max(1.0);
+            if (group.baseline - character.origin_y).abs() > tolerance {
                 continue;
             }
 
-            let left = group
-                .iter()
-                .map(|(_, item)| item.bounds.left)
-                .fold(f32::INFINITY, f32::min);
-            let right = group
-                .iter()
-                .map(|(_, item)| item.bounds.right)
-                .fold(f32::NEG_INFINITY, f32::max);
-            let gap = horizontal_gap(character, left, right);
-            let max_gap = 2.5 * font.max(character.font_size).max(1.0) + 2.0;
+            let gap = horizontal_gap(character, group.left, group.right);
+            let max_gap = 2.5 * group.font_size.max(character.font_size).max(1.0) + 2.0;
             if gap > max_gap {
                 continue;
             }
 
-            let distance = (baseline - character.origin_y).abs();
+            let distance = (group.baseline - character.origin_y).abs();
             if best.is_none_or(|(_, current)| distance < current) {
                 best = Some((group_index, distance));
             }
         }
 
         match best {
-            Some((group_index, _)) => groups[group_index].push((index, character.clone())),
-            None => groups.push(vec![(index, character.clone())]),
+            Some((group_index, _)) => groups[group_index].push(index, character.clone()),
+            None => groups.push(LineGroup::new(index, character.clone())),
         }
     }
 
     groups
         .into_iter()
         .filter_map(|mut group| {
-            group.sort_by(|a, b| {
+            let mut members = std::mem::take(&mut group.members);
+            members.sort_by(|a, b| {
                 a.1.bounds
                     .left
                     .partial_cmp(&b.1.bounds.left)
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
-            let characters = group
+            let characters = members
                 .iter()
                 .map(|(_, item)| item.clone())
                 .collect::<Vec<_>>();
@@ -416,7 +440,7 @@ fn cluster_lines(chars: &[PdfChar], ranks: Option<&[Option<usize>]>) -> Vec<(usi
             if text.is_empty() {
                 return None;
             }
-            let rank = group
+            let rank = members
                 .iter()
                 .filter_map(|(index, _)| {
                     ranks.and_then(|ranks| ranks.get(*index)).copied().flatten()

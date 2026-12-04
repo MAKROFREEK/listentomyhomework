@@ -321,10 +321,19 @@ impl ReaderApp {
     /// Starts playback at the browse word, or the paragraph start when no word
     /// cursor is set. Playback continues into the following paragraphs.
     fn start_playback(&mut self) {
-        let Some(open) = self.current.as_ref() else {
+        let Some(open) = self.current.as_mut() else {
             self.error = Some("Open a document before playing.".to_owned());
             return;
         };
+        let extraction = open
+            .content
+            .as_mut()
+            .and_then(|document| document.pdf_view_mut())
+            .map_or(Ok(()), |pdf| pdf.ensure_all());
+        if let Err(error) = extraction {
+            self.error = Some(error.to_string());
+            return;
+        }
         let Some(document) = open.content.as_ref() else {
             self.error = Some("This document has no readable text yet.".to_owned());
             return;
@@ -688,6 +697,50 @@ impl ReaderApp {
         let snap_to_spoken = ui
             .ctx()
             .input(|input| input.key_pressed(egui::Key::Z) && plain_key(input));
+        let zoom = self.reading.zoom();
+        let layout_width = (ui.available_width() - READING_PADDING * 2.0).max(1.0);
+        let page_width = (layout_width * zoom).max(1.0);
+        let viewport_height = ui.available_height();
+        let last_page = {
+            let Some(pdf) = self
+                .current
+                .as_ref()
+                .and_then(|open| open.content.as_ref())
+                .and_then(|document| document.pdf_view())
+            else {
+                return;
+            };
+            let pages = pdf.pages();
+            let page_heights = pdf_page_heights(pages, page_width);
+            let offsets = page_offsets(&page_heights);
+            match &scroll_request {
+                Some(ScrollRequest::Bottom) => pages.len().saturating_sub(1),
+                Some(ScrollRequest::Offset(offset)) => {
+                    last_visible_paragraph(&offsets, *offset + viewport_height + 200.0, pages.len())
+                        .saturating_sub(1)
+                }
+                None => last_visible_paragraph(
+                    &offsets,
+                    self.scroll_offset + viewport_height + 200.0,
+                    pages.len(),
+                )
+                .saturating_sub(1),
+            }
+        };
+        let extraction = self
+            .current
+            .as_mut()
+            .and_then(|open| open.content.as_mut())
+            .and_then(|document| document.pdf_view_mut())
+            .map_or(Ok(()), |pdf| pdf.ensure_through(last_page));
+        if let Err(error) = extraction {
+            self.error = Some(error.to_string());
+        }
+        if matches!(&scroll_request, Some(ScrollRequest::Bottom)) {
+            let count = self.paragraph_count();
+            self.reading.move_to_last(count);
+        }
+
         let Some(pdf) = self
             .current
             .as_ref()
@@ -699,20 +752,8 @@ impl ReaderApp {
 
         let browse_cursor = self.reading.browse_cursor();
         let word_cursor = self.reading.word_cursor();
-        let zoom = self.reading.zoom();
-        let layout_width = (ui.available_width() - READING_PADDING * 2.0).max(1.0);
-        let page_width = (layout_width * zoom).max(1.0);
         let pages = pdf.pages();
-        let page_heights = pages
-            .iter()
-            .map(|page| {
-                if page.width > 0.0 {
-                    page_width * page.height / page.width
-                } else {
-                    page_width
-                }
-            })
-            .collect::<Vec<_>>();
+        let page_heights = pdf_page_heights(pages, page_width);
         let offsets = page_offsets(&page_heights);
         let total_height = match (offsets.last(), page_heights.last()) {
             (Some(top), Some(height)) => top + height + READING_PADDING * 2.0,
@@ -1074,6 +1115,19 @@ fn page_offsets(heights: &[f32]) -> Vec<f32> {
         top += height + PDF_PAGE_GAP;
     }
     offsets
+}
+
+fn pdf_page_heights(pages: &[ReaderPage], page_width: f32) -> Vec<f32> {
+    pages
+        .iter()
+        .map(|page| {
+            if page.width > 0.0 {
+                page_width * page.height / page.width
+            } else {
+                page_width
+            }
+        })
+        .collect()
 }
 
 fn pdf_rect(page: &ReaderPage, page_rect: egui::Rect, scale: f32, bounds: PdfBox) -> egui::Rect {

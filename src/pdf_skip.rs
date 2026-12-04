@@ -7,26 +7,100 @@ use crate::pdf_layout::{self, PdfLine};
 ///
 /// The result is parallel to `pages`: one line list per page, in reading order.
 pub fn document(pages: &[PdfPage]) -> Vec<Vec<PdfLine>> {
-    let mut lines: Vec<Vec<PdfLine>> = pages
-        .iter()
-        .map(|page| strip_superscripts(pdf_layout::lines(page)))
-        .collect();
-
-    let body_font = body_font(&lines);
-    let repeated_margins = repeated_margins(pages, &lines);
-    let repeated_large = repeated_large_text(pages.len(), &lines, body_font);
+    let mut lines: Vec<Vec<PdfLine>> = pages.iter().map(page_lines).collect();
+    let mut stats = SkipStats::default();
+    for (page, page_lines) in pages.iter().zip(&lines) {
+        stats.add_page(page, page_lines);
+    }
 
     for (page, page_lines) in pages.iter().zip(lines.iter_mut()) {
+        *page_lines = stats.filter_page(page, std::mem::take(page_lines));
+    }
+
+    lines
+}
+
+/// Reads and strips one page's lines without applying prose filters.
+pub(crate) fn page_lines(page: &PdfPage) -> Vec<PdfLine> {
+    strip_superscripts(pdf_layout::lines(page))
+}
+
+/// Cross-page statistics used to filter prose blocks. Lazy extraction adds a
+/// page at a time, so the same counters must work incrementally.
+#[derive(Debug, Default)]
+pub(crate) struct SkipStats {
+    font_weights: HashMap<i32, usize>,
+    margin_counts: HashMap<String, usize>,
+    large_counts: HashMap<(u32, String), usize>,
+    page_count: usize,
+}
+
+impl SkipStats {
+    pub(crate) fn add_page(&mut self, page: &PdfPage, lines: &[PdfLine]) {
+        self.page_count += 1;
+
+        for line in lines {
+            let key = (line.font_size.max(1.0) * 10.0).round() as i32;
+            let weight = line
+                .text
+                .chars()
+                .filter(|character| !character.is_whitespace())
+                .count()
+                .max(1);
+            *self.font_weights.entry(key).or_default() += weight;
+
+            let repeated = repeat_key(&line.text);
+            if repeated.is_empty() {
+                continue;
+            }
+            if in_margin(line, page) {
+                *self.margin_counts.entry(repeated.clone()).or_default() += 1;
+            }
+            // The body font is not known until enough pages have been added,
+            // so keep each line's size and filter on the current body font.
+            *self
+                .large_counts
+                .entry((line.font_size.to_bits(), repeated))
+                .or_default() += 1;
+        }
+    }
+
+    pub(crate) fn filter_page(&self, page: &PdfPage, lines: Vec<PdfLine>) -> Vec<PdfLine> {
+        let body_font = self.body_font();
+        let needed = self.page_count.div_ceil(2).max(2);
+        let repeated_margins = self
+            .margin_counts
+            .iter()
+            .filter(|(_, count)| **count >= needed)
+            .map(|(key, _)| key.clone())
+            .collect::<HashSet<_>>();
+        let repeated_large = self
+            .large_counts
+            .iter()
+            .filter(|((font, _), count)| {
+                f32::from_bits(*font) >= 1.5 * body_font && **count >= needed
+            })
+            .map(|((_, key), _)| key.clone())
+            .collect::<HashSet<_>>();
+
+        let mut lines = lines;
         filter_page(
             page,
-            page_lines,
+            &mut lines,
             body_font,
             &repeated_margins,
             &repeated_large,
         );
+        lines
     }
 
-    lines
+    fn body_font(&self) -> f32 {
+        self.font_weights
+            .iter()
+            .max_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)))
+            .map(|(font, _)| *font as f32 / 10.0)
+            .unwrap_or(12.0)
+    }
 }
 
 fn filter_page(
@@ -98,72 +172,6 @@ fn strip_superscripts(lines: Vec<PdfLine>) -> Vec<PdfLine> {
             line.text_sources = text_sources;
             (!line.text.is_empty()).then_some(line)
         })
-        .collect()
-}
-
-fn body_font(pages: &[Vec<PdfLine>]) -> f32 {
-    let mut weights: HashMap<i32, usize> = HashMap::new();
-    for line in pages.iter().flatten() {
-        let key = (line.font_size.max(1.0) * 10.0).round() as i32;
-        let weight = line
-            .text
-            .chars()
-            .filter(|character| !character.is_whitespace())
-            .count()
-            .max(1);
-        *weights.entry(key).or_default() += weight;
-    }
-
-    weights
-        .into_iter()
-        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
-        .map(|(font, _)| font as f32 / 10.0)
-        .unwrap_or(12.0)
-}
-
-fn repeated_margins(pages: &[PdfPage], lines: &[Vec<PdfLine>]) -> HashSet<String> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for (page, page_lines) in pages.iter().zip(lines) {
-        for line in page_lines {
-            if !in_margin(line, page) {
-                continue;
-            }
-            let key = repeat_key(&line.text);
-            if !key.is_empty() {
-                *counts.entry(key).or_default() += 1;
-            }
-        }
-    }
-
-    let needed = pages.len().div_ceil(2).max(2);
-    counts
-        .into_iter()
-        .filter_map(|(key, count)| (count >= needed).then_some(key))
-        .collect()
-}
-
-fn repeated_large_text(
-    page_count: usize,
-    lines: &[Vec<PdfLine>],
-    body_font: f32,
-) -> HashSet<String> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for page_lines in lines {
-        for line in page_lines {
-            if line.font_size < 1.5 * body_font {
-                continue;
-            }
-            let key = repeat_key(&line.text);
-            if !key.is_empty() {
-                *counts.entry(key).or_default() += 1;
-            }
-        }
-    }
-
-    let needed = page_count.div_ceil(2).max(2);
-    counts
-        .into_iter()
-        .filter_map(|(key, count)| (count >= needed).then_some(key))
         .collect()
 }
 

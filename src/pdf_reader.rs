@@ -5,6 +5,7 @@ use crate::app_data::AppData;
 use crate::document::Document;
 use crate::pdf::{PdfEngine, PdfError, PdfPage, PdfPageImage, PdfiumEngine};
 use crate::pdf_layout::{PdfCharSource, PdfLine, PdfParagraph};
+use crate::pdf_skip;
 use crate::pdf_text::{self, PdfTextError};
 use crate::reading::word_ranges;
 
@@ -17,6 +18,8 @@ const MAX_SCANNED_PAGE_WIDTH: u32 = 4096;
 /// paragraphs; scanned pages fall back to a rendered page image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReaderPageState {
+    /// Page metadata is known, but its text layer has not been extracted yet.
+    Pending,
     Text,
     Scanned { image: Option<PdfPageImage> },
 }
@@ -42,10 +45,14 @@ impl ReaderPage {
         matches!(self.state, ReaderPageState::Scanned { .. })
     }
 
+    pub fn is_pending(&self) -> bool {
+        matches!(self.state, ReaderPageState::Pending)
+    }
+
     pub fn image(&self) -> Option<&PdfPageImage> {
         match &self.state {
             ReaderPageState::Scanned { image } => image.as_ref(),
-            ReaderPageState::Text => None,
+            ReaderPageState::Pending | ReaderPageState::Text => None,
         }
     }
 }
@@ -65,7 +72,16 @@ pub struct PdfReaderDocument {
     texts: Vec<String>,
     paragraphs: Vec<PdfParagraph>,
     pages: Vec<ReaderPage>,
+    /// Engine retained for pages that have not been extracted yet.
+    engine: Option<Box<dyn PdfEngine>>,
+    skip_stats: pdf_skip::SkipStats,
+    /// Number of leading pages that have been extracted.
+    extracted_through: usize,
 }
+
+/// Pages extracted eagerly when a PDF opens. Two pages establish the repeated
+/// margin and body-font statistics without parsing the whole document.
+const WARMUP_PAGES: usize = 2;
 
 #[derive(Debug)]
 pub enum PdfReaderError {
@@ -104,11 +120,105 @@ impl From<PdfTextError> for PdfReaderError {
 }
 
 impl PdfReaderDocument {
+    /// Opens a PDF and extracts only the first pages. The rest are extracted
+    /// on demand by [`Self::ensure_through`], so a large file does not block
+    /// the first frame.
     pub fn open(path: &Path, app_data: &AppData) -> Result<Self, PdfReaderError> {
         let engine = PdfiumEngine::open(path, app_data)?;
-        Self::from_engine(&engine)
+        Self::from_lazy_engine(Box::new(engine))
     }
 
+    /// Opens a PDF through any engine, extracting only the warm-up pages.
+    pub fn from_lazy_engine(engine: Box<dyn PdfEngine>) -> Result<Self, PdfReaderError> {
+        let page_count = engine.page_count();
+        if page_count == 0 {
+            return Ok(Self {
+                texts: Vec::new(),
+                paragraphs: Vec::new(),
+                pages: Vec::new(),
+                engine: Some(engine),
+                skip_stats: pdf_skip::SkipStats::default(),
+                extracted_through: 0,
+            });
+        }
+
+        let first = engine.page(0)?;
+        let pages = (0..page_count)
+            .map(|index| ReaderPage {
+                index,
+                width: first.width,
+                height: first.height,
+                state: ReaderPageState::Pending,
+                paragraphs: Vec::new(),
+            })
+            .collect();
+
+        let mut document = Self {
+            texts: Vec::new(),
+            paragraphs: Vec::new(),
+            pages,
+            engine: Some(engine),
+            skip_stats: pdf_skip::SkipStats::default(),
+            extracted_through: 0,
+        };
+        let warmup = WARMUP_PAGES.min(page_count);
+        document.ensure_through(warmup - 1)?;
+        Ok(document)
+    }
+
+    /// Extracts every page from the first unloaded page through `last_page`.
+    /// Paragraph indices never change for pages already extracted.
+    pub fn ensure_through(&mut self, last_page: usize) -> Result<(), PdfReaderError> {
+        if self.engine.is_none() || self.pages.is_empty() {
+            return Ok(());
+        }
+        let last = last_page.min(self.pages.len() - 1);
+
+        for index in self.extracted_through..=last {
+            let Some(engine) = self.engine.as_deref() else {
+                break;
+            };
+            let page = engine.page(index)?;
+            let lines = pdf_skip::page_lines(&page);
+            self.skip_stats.add_page(&page, &lines);
+            let filtered = self.skip_stats.filter_page(&page, lines);
+            let runs = pdf_text::push_page(&mut self.paragraphs, index, &page, filtered)?;
+            self.texts = self
+                .paragraphs
+                .iter()
+                .map(|paragraph| paragraph.text.clone())
+                .collect();
+
+            let state = if pdf_text::has_text(&page) {
+                ReaderPageState::Text
+            } else if let Ok(image) = engine.render_page(index, scanned_page_width(page.width)) {
+                ReaderPageState::Scanned { image: Some(image) }
+            } else {
+                ReaderPageState::Scanned { image: None }
+            };
+
+            let reader_page = &mut self.pages[index];
+            reader_page.width = page.width;
+            reader_page.height = page.height;
+            reader_page.state = state;
+            reader_page.paragraphs = runs
+                .into_iter()
+                .map(|(paragraph, lines)| PageParagraph { paragraph, lines })
+                .collect();
+            self.extracted_through = index + 1;
+        }
+
+        Ok(())
+    }
+
+    /// Extracts the whole document. Playback builds one schedule for the
+    /// document, so it needs every paragraph before it starts.
+    pub fn ensure_all(&mut self) -> Result<(), PdfReaderError> {
+        self.ensure_through(self.pages.len().saturating_sub(1))
+    }
+
+    /// Extracts every page eagerly. Kept for tests and for callers that already
+    /// hold all page data.
     pub fn from_engine(engine: &dyn PdfEngine) -> Result<Self, PdfReaderError> {
         let page_count = engine.page_count();
         let mut pages = Vec::with_capacity(page_count);
@@ -175,6 +285,9 @@ impl PdfReaderDocument {
             texts,
             paragraphs,
             pages: reader_pages,
+            engine: None,
+            skip_stats: pdf_skip::SkipStats::default(),
+            extracted_through: pages.len(),
         })
     }
 
@@ -188,8 +301,12 @@ impl PdfReaderDocument {
 
     /// True when at least one page carries extractable text. A mixed document
     /// stays readable; a fully scanned document shows the zero-text state.
+    /// Pages that have not been extracted remain unknown, so the zero-text
+    /// state waits for them instead of hiding readable pages.
     pub fn has_text(&self) -> bool {
-        self.pages.iter().any(ReaderPage::is_text)
+        self.pages
+            .iter()
+            .any(|page| page.is_text() || page.is_pending())
     }
 
     /// First page that can receive a browse cursor. Cursor navigation is
@@ -263,6 +380,10 @@ impl Document for PdfReaderDocument {
     }
 
     fn pdf_view(&self) -> Option<&PdfReaderDocument> {
+        Some(self)
+    }
+
+    fn pdf_view_mut(&mut self) -> Option<&mut PdfReaderDocument> {
         Some(self)
     }
 }
@@ -446,6 +567,83 @@ mod tests {
         assert!(document.paragraphs().is_empty());
         assert_eq!(document.first_text_page(), None);
         assert!(document.pages().iter().all(ReaderPage::is_scanned));
+    }
+
+    struct CountingEngine {
+        pages: Vec<PdfPage>,
+        page_loads: std::cell::Cell<usize>,
+    }
+
+    impl PdfEngine for CountingEngine {
+        fn page_count(&self) -> usize {
+            self.pages.len()
+        }
+
+        fn page(&self, index: usize) -> Result<PdfPage, PdfError> {
+            self.page_loads.set(self.page_loads.get() + 1);
+            Ok(self.pages[index].clone())
+        }
+
+        fn render_page(&self, _index: usize, _target_width: u32) -> Result<PdfPageImage, PdfError> {
+            Ok(PdfPageImage {
+                width: 1,
+                height: 1,
+                rgba: vec![0, 0, 0, 255],
+            })
+        }
+    }
+
+    #[test]
+    fn lazy_open_extracts_only_the_warmup_pages() {
+        let engine = CountingEngine {
+            pages: vec![
+                page(&["First page."]),
+                page(&["Second page."]),
+                page(&["Third page."]),
+            ],
+            page_loads: std::cell::Cell::new(0),
+        };
+
+        let mut document =
+            PdfReaderDocument::from_lazy_engine(Box::new(engine)).expect("lazy document");
+
+        assert_eq!(document.page_count(), 3);
+        assert_eq!(document.paragraphs(), ["First page.", "Second page."]);
+        assert!(document.pages()[2].is_pending());
+
+        document.ensure_through(2).expect("extract third page");
+
+        assert_eq!(
+            document.paragraphs(),
+            ["First page.", "Second page.", "Third page."]
+        );
+        assert!(document.pages()[2].is_text());
+        assert_eq!(document.pages()[2].paragraphs[0].paragraph, 2);
+    }
+
+    #[test]
+    fn lazy_extraction_stitches_a_later_page_into_the_previous_paragraph() {
+        let engine = CountingEngine {
+            pages: vec![
+                page(&["Page one."]),
+                page(&["The sentence continues"]),
+                page(&["on the next page."]),
+            ],
+            page_loads: std::cell::Cell::new(0),
+        };
+
+        let mut document =
+            PdfReaderDocument::from_lazy_engine(Box::new(engine)).expect("lazy document");
+        assert_eq!(document.paragraphs().len(), 2);
+
+        document.ensure_through(2).expect("extract third page");
+
+        assert_eq!(document.paragraphs().len(), 2);
+        assert_eq!(
+            document.paragraphs()[1],
+            "The sentence continues on the next page."
+        );
+        assert_eq!(document.pages()[2].paragraphs[0].paragraph, 1);
     }
 
     #[test]

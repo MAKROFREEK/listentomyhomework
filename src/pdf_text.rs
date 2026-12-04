@@ -38,41 +38,60 @@ impl std::error::Error for PdfTextError {}
 /// state. A page whose text layer is mostly damaged returns a typed error
 /// instead of producing mojibake narration.
 pub fn document(pages: &[PdfPage]) -> Result<Vec<PdfParagraph>, PdfTextError> {
+    let filtered = pdf_skip::document(pages);
     let mut paragraphs: Vec<PdfParagraph> = Vec::new();
-    let mut filtered = pdf_skip::document(pages);
-    for (page_index, page_lines) in filtered.iter_mut().enumerate() {
-        for line in page_lines {
-            line.page_index = page_index;
-        }
-    }
 
-    for ((page_index, page), page_lines) in pages.iter().enumerate().zip(filtered) {
-        if is_unreadable(page) {
-            return Err(PdfTextError::UnreadableTextLayer { page_index });
-        }
-
-        for (paragraph_index, paragraph) in pdf_layout::paragraphs_from(page_lines, page.width)
-            .iter()
-            .enumerate()
-        {
-            let paragraph = normalize(paragraph);
-            if paragraph.text.is_empty() {
-                continue;
-            }
-
-            if paragraph_index == 0
-                && let Some(previous) = paragraphs.last_mut()
-                && continues_across_page(previous, &paragraph)
-            {
-                merge(previous, paragraph);
-                continue;
-            }
-
-            paragraphs.push(paragraph);
-        }
+    for (page_index, (page, page_lines)) in pages.iter().zip(filtered).enumerate() {
+        push_page(&mut paragraphs, page_index, page, page_lines)?;
     }
 
     Ok(paragraphs)
+}
+
+/// Appends one page's speech paragraphs, stitching a continuation into the
+/// previous page's last paragraph when the rules allow it.
+///
+/// Returns the paragraph runs that belong to this page, so a reader can map
+/// the new lines back to their paragraph index.
+pub(crate) fn push_page(
+    paragraphs: &mut Vec<PdfParagraph>,
+    page_index: usize,
+    page: &PdfPage,
+    mut page_lines: Vec<pdf_layout::PdfLine>,
+) -> Result<Vec<(usize, Vec<pdf_layout::PdfLine>)>, PdfTextError> {
+    if is_unreadable(page) {
+        return Err(PdfTextError::UnreadableTextLayer { page_index });
+    }
+    for line in &mut page_lines {
+        line.page_index = page_index;
+    }
+
+    let mut runs = Vec::new();
+    for (paragraph_index, paragraph) in
+        pdf_layout::paragraphs_from(page_lines, page.width).into_iter().enumerate()
+    {
+        let paragraph = normalize(&paragraph);
+        if paragraph.text.is_empty() {
+            continue;
+        }
+
+        if paragraph_index == 0
+            && let Some(index) = paragraphs.len().checked_sub(1)
+            && continues_across_page(&paragraphs[index], &paragraph)
+        {
+            let lines = paragraph.lines.clone();
+            merge(&mut paragraphs[index], paragraph);
+            runs.push((index, lines));
+            continue;
+        }
+
+        let index = paragraphs.len();
+        let lines = paragraph.lines.clone();
+        paragraphs.push(paragraph);
+        runs.push((index, lines));
+    }
+
+    Ok(runs)
 }
 
 /// Normalises one reconstructed paragraph for speech.
