@@ -3,6 +3,7 @@ use std::time::Instant;
 use listentomyhomework::app_data::AppData;
 use listentomyhomework::audio_cache::AudioCache;
 use listentomyhomework::tts_worker::{KokoroSynthesizer, TtsRequest, TtsWorker};
+use listentomyhomework::voice::DEFAULT_VOICE_BLEND;
 
 #[test]
 #[ignore = "requires downloaded Kokoro assets; see .agents/docs/manual-kokoro-smoke.md"]
@@ -44,6 +45,20 @@ fn a_real_block_is_synthesized_cached_and_replayed() {
         "synth={synth_elapsed:?} cache hit={hit_elapsed:?} samples={samples} words={}",
         first.timing.len()
     );
+
+    let blended = worker
+        .request(TtsRequest::new(
+            "tts-worker-smoke-blend",
+            "The quick brown fox jumps over the lazy dog.",
+            DEFAULT_VOICE_BLEND,
+            100,
+        ))
+        .wait()
+        .unwrap();
+
+    assert!(!blended.cache_hit);
+    assert!(blended.audio.starts_with(b"fLaC"));
+    assert!(blended.timing.len() >= 8, "timing: {:?}", blended.timing);
 
     let _ = std::fs::remove_dir_all(&cache_root);
 }

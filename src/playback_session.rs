@@ -166,7 +166,21 @@ impl PlaybackPlayer {
             return;
         }
         self.speed_percent = speed_percent;
+        self.restart_at_current_word();
+    }
 
+    /// Changes the voice or blend. The cache key includes the voice string, so
+    /// a playing block restarts at the spoken word under the new voice. A paused
+    /// player only records the voice; the next start uses it from the cursor.
+    pub fn change_voice(&mut self, voice: &str) {
+        if self.voice == voice {
+            return;
+        }
+        self.voice = voice.to_owned();
+        self.restart_at_current_word();
+    }
+
+    fn restart_at_current_word(&mut self) {
         match self.state {
             State::Idle | State::Paused | State::Finished => {}
             State::Generating => {

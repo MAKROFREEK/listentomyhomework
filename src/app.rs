@@ -14,9 +14,8 @@ use crate::playback_session::{PlaybackBlock, PlaybackPlayer, StartTarget};
 use crate::reading::{ReadingState, word_ranges};
 use crate::tts;
 use crate::tts_worker::{KokoroSynthesizer, TtsWorker};
+use crate::voice::{AVAILABLE_VOICES, DEFAULT_VOICE_BLEND, VoiceMix};
 
-/// Temporary single voice until ticket 32 adds the default blend.
-const PLAYBACK_VOICE: &str = "af_heart";
 const PLAYBACK_REPAINT: Duration = Duration::from_millis(16);
 const SEEK_SECONDS: f64 = 10.0;
 const SPEED_STEP_PERCENT: i16 = 25;
@@ -66,6 +65,8 @@ pub struct ReaderApp {
     show_models: bool,
     volume: f32,
     speed_percent: u16,
+    voice: String,
+    voice_blend_input: String,
     data: Option<AppData>,
     library: Option<Library>,
     model: Option<ModelStore>,
@@ -87,6 +88,8 @@ impl Default for ReaderApp {
             show_models: false,
             volume: 1.0,
             speed_percent: 100,
+            voice: DEFAULT_VOICE_BLEND.to_owned(),
+            voice_blend_input: String::new(),
             data: None,
             library: None,
             model: None,
@@ -286,14 +289,9 @@ impl ReaderApp {
         };
 
         let speed_percent = self.speed_percent;
+        let voice = self.voice.clone();
         if let Some(player) = self.ensure_player() {
-            player.start(
-                &content_hash,
-                schedule,
-                target,
-                PLAYBACK_VOICE,
-                speed_percent,
-            );
+            player.start(&content_hash, schedule, target, &voice, speed_percent);
         }
     }
 
@@ -303,6 +301,63 @@ impl ReaderApp {
         if let Some(player) = self.player.as_mut() {
             player.change_speed(next);
         }
+    }
+
+    fn set_voice(&mut self, voice: impl Into<String>) {
+        let voice = voice.into();
+        if self.voice == voice {
+            return;
+        }
+        self.voice = voice.clone();
+        if let Some(player) = self.player.as_mut() {
+            player.change_voice(&voice);
+        }
+    }
+
+    fn voice_menu(&mut self, ui: &mut egui::Ui) {
+        let active = self.voice.clone();
+        ui.menu_button(format!("Voice: {}", voice_button_label(&active)), |ui| {
+            ui.label(format!("Active: {}", voice_label(&active)));
+            ui.separator();
+
+            if ui
+                .selectable_label(
+                    active == DEFAULT_VOICE_BLEND,
+                    "Default blend (eight voices)",
+                )
+                .clicked()
+            {
+                self.set_voice(DEFAULT_VOICE_BLEND);
+                ui.close();
+            }
+
+            for voice in AVAILABLE_VOICES {
+                if ui.selectable_label(active == voice, voice).clicked() {
+                    self.set_voice(voice);
+                    ui.close();
+                }
+            }
+
+            ui.separator();
+            ui.label("Custom blend");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.voice_blend_input)
+                    .hint_text("af_heart(0.5)+am_onyx(0.5)"),
+            );
+            if ui.button("Apply blend").clicked() {
+                let candidate = self.voice_blend_input.trim().to_owned();
+                match VoiceMix::parse(&candidate) {
+                    Ok(_) => {
+                        self.set_voice(candidate);
+                        self.voice_blend_input.clear();
+                        ui.close();
+                    }
+                    Err(error) => {
+                        self.error = Some(format!("Invalid voice blend: {error}"));
+                    }
+                }
+            }
+        });
     }
 
     /// Click-to-play target: move the browse cursor to the clicked paragraph or
@@ -631,6 +686,24 @@ fn stepped_speed(current: u16, delta: i16) -> u16 {
         .clamp(i32::from(SPEED_MIN_PERCENT), i32::from(SPEED_MAX_PERCENT)) as u16
 }
 
+fn voice_button_label(voice: &str) -> &str {
+    if voice == DEFAULT_VOICE_BLEND {
+        "Default blend"
+    } else if AVAILABLE_VOICES.contains(&voice) {
+        voice
+    } else {
+        "Custom blend"
+    }
+}
+
+fn voice_label(voice: &str) -> &str {
+    if voice == DEFAULT_VOICE_BLEND {
+        "Default blend (eight voices)"
+    } else {
+        voice
+    }
+}
+
 fn playback_schedule(document: &dyn Document) -> Vec<PlaybackBlock> {
     let mut schedule = Vec::new();
 
@@ -762,9 +835,7 @@ impl eframe::App for ReaderApp {
                     self.start_playback();
                 }
                 let _ = ui.button("Next");
-                ui.menu_button("Voice", |ui| {
-                    ui.label("af_heart (default blend in ticket 32)");
-                });
+                self.voice_menu(ui);
                 ui.separator();
                 ui.spacing_mut().slider_width = 120.0;
                 ui.add(
@@ -968,5 +1039,30 @@ mod tests {
         assert_eq!(stepped_speed(200, SPEED_STEP_PERCENT), 200);
         assert_eq!(stepped_speed(50, -SPEED_STEP_PERCENT), 50);
         assert_eq!(stepped_speed(75, SPEED_STEP_PERCENT), 100);
+    }
+
+    #[test]
+    fn first_run_uses_the_default_voice_blend() {
+        let app = ReaderApp::default();
+
+        assert_eq!(app.voice, DEFAULT_VOICE_BLEND);
+        assert_eq!(
+            VoiceMix::parse(&app.voice).unwrap().components().len(),
+            AVAILABLE_VOICES.len()
+        );
+    }
+
+    #[test]
+    fn the_voice_menu_labels_default_single_and_custom_choices() {
+        assert_eq!(voice_button_label(DEFAULT_VOICE_BLEND), "Default blend");
+        assert_eq!(
+            voice_label(DEFAULT_VOICE_BLEND),
+            "Default blend (eight voices)"
+        );
+        assert_eq!(voice_button_label("af_heart"), "af_heart");
+        assert_eq!(
+            voice_button_label("af_heart(0.5)+am_onyx(0.5)"),
+            "Custom blend"
+        );
     }
 }

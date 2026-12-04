@@ -15,11 +15,12 @@ use flacenc::error::Verify;
 use crate::audio_cache::{AudioCache, CachedTtsBlock};
 use crate::g2p::{EnglishG2p, G2p, phoneme_tokens};
 use crate::kokoro::{
-    KokoroError, KokoroModel, SAMPLE_RATE, SynthesisRequest, VOICE_ROWS, load_voice_row,
+    KokoroError, KokoroModel, SAMPLE_RATE, STYLE_DIM, SynthesisRequest, VOICE_ROWS, load_voice_row,
 };
 use crate::model_assets::ModelStore;
 use crate::timing::{TimedWord, TimingError, word_timings};
 use crate::tts::CacheKey;
+use crate::voice::VoiceMix;
 
 /// One TTS block to synthesize. The cache key is built once from the same
 /// request fields the synthesizer reads, so the key and the request agree.
@@ -359,7 +360,7 @@ impl SpeechSynthesizer for KokoroSynthesizer {
             )));
         }
 
-        let style = load_voice_row(&voice_path(&self.voices, voice), tokens.len())?;
+        let style = voice_style(&self.voices, voice, tokens.len())?;
         let synthesis = self.model.synthesize(&SynthesisRequest {
             tokens,
             style,
@@ -376,6 +377,23 @@ impl SpeechSynthesizer for KokoroSynthesizer {
 
 fn voice_path(voices: &Path, voice: &str) -> PathBuf {
     voices.join(format!("{voice}.bin"))
+}
+
+/// Blends the selected style row from each voice in the override. Weights are
+/// normalized by the parser, so `af_heart` and `af_heart(1)` sound identical.
+fn voice_style(voices: &Path, voice: &str, row: usize) -> Result<Vec<f32>, TtsError> {
+    let mix = VoiceMix::parse(voice)
+        .map_err(|error| TtsError::Synthesis(format!("invalid voice \"{voice}\": {error}")))?;
+    let mut style = vec![0.0; STYLE_DIM];
+
+    for component in mix.components() {
+        let voice_row = load_voice_row(&voice_path(voices, &component.name), row)?;
+        for (sample, value) in style.iter_mut().zip(voice_row) {
+            *sample += value * component.weight;
+        }
+    }
+
+    Ok(style)
 }
 
 #[derive(Debug)]
@@ -426,6 +444,7 @@ impl From<KokoroError> for TtsError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread::{self, ThreadId};
@@ -521,6 +540,30 @@ mod tests {
         let samples: Vec<i32> = reader.samples().map(Result::unwrap).collect();
         assert_eq!(samples.len(), 4_800);
         assert!(samples.iter().all(|sample| (sample - 8_192).abs() <= 1));
+    }
+
+    fn write_voice_row(directory: &Path, name: &str, first_value: f32) {
+        let mut bytes = vec![0_u8; VOICE_ROWS * STYLE_DIM * size_of::<f32>()];
+        bytes[..size_of::<f32>()].copy_from_slice(&first_value.to_le_bytes());
+        fs::write(directory.join(format!("{name}.bin")), bytes).unwrap();
+    }
+
+    #[test]
+    fn a_voice_blend_weights_and_normalizes_style_rows() {
+        let root = temp_root("voice-blend");
+        fs::create_dir_all(&root).unwrap();
+        write_voice_row(&root, "af_heart", 1.0);
+        write_voice_row(&root, "am_onyx", 3.0);
+
+        let blend = voice_style(&root, "af_heart(1)+am_onyx(3)", 0).unwrap();
+        let single = voice_style(&root, "af_heart", 0).unwrap();
+
+        assert_eq!(blend.len(), STYLE_DIM);
+        assert!((blend[0] - 2.5).abs() < 1e-6);
+        assert_eq!(single[0], 1.0);
+        assert_eq!(single[1], 0.0);
+
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

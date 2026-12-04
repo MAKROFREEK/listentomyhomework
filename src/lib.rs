@@ -14,3 +14,4 @@ pub mod reading;
 pub mod timing;
 pub mod tts;
 pub mod tts_worker;
+pub mod voice;
