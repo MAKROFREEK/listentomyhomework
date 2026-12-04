@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 29, `.agents/issues/listentomyhomework/issues/29-transport-seek.md` (implementation)
+**Next focus:** ticket 30, `.agents/issues/listentomyhomework/issues/30-prefetch-window.md` (implementation)
 
 ## State
 
-Ticket 28 is resolved in `b51d844`; tickets 02, 05, and 16–28 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 29 is resolved in `f6a8fe4`; tickets 02, 05, and 16–29 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -25,11 +25,12 @@ Ticket 28 is resolved in `b51d844`; tickets 02, 05, and 16–28 are resolved. `c
 - `tts_worker::KokoroSynthesizer` connects G2P, Kokoro, and word timing behind the `SpeechSynthesizer` trait.
 - `audio_cache::AudioCache::read_block`/`write_block` store FLAC plus a `.timing.json` and `.timing.sha256` sidecar.
 - `playback::Timeline` maps global playback seconds to the visual paragraph and spoken word; `tts::Block` carries its paragraph source range.
-- `playback_session::PlaybackPlayer` queues one paragraph's blocks, decodes FLAC, and drives `audio_output::AudioOutput`.
+- `playback_session::PlaybackPlayer` queues one paragraph's blocks, decodes FLAC, drives `output`, and supports word starts from a decoded sample offset.
 - `AudioOutput::position_seconds` reports consumed output frames; `ReaderApp` paints paragraph and per-row word highlights and snaps with `z`.
+- Transport keys are wired: `space` pauses or starts from the cursor, `Enter` restarts, `h`/`l` seek ten seconds, `Esc` clears the cursor, click plays a word or paragraph, hover paints a faint outline.
 
-The playbar Play button starts the current browse paragraph. Seek, space/Enter,
-cross-paragraph playback, prefetch, and speed are not wired yet.
+Cross-paragraph playback, prefetch, seek prioritisation, and speed control are
+not wired yet.
 
 ## Read first
 
@@ -39,20 +40,24 @@ cross-paragraph playback, prefetch, and speed are not wired yet.
 4. `.agents/glossary.md` — use `TTS block`, `Cache key`, `Segmentation version`, and `Document` exactly.
 5. `.agents/docs/manual-kokoro-smoke.md` — real-model smoke check.
 6. `.agents/docs/manual-playback-highlights.md` — highlight and snap script from ticket 28.
+7. `.agents/docs/manual-transport.md` — transport and mouse-seek script from ticket 29.
 
-## Next ticket: transport and seek
+## Next ticket: prefetch and seek cancellation
 
-Ticket 29 `.agents/issues/listentomyhomework/issues/29-transport-seek.md` adds click-to-seek, `space`, `Enter`, `h`/`l`, and `Esc`. Its blocker 28 is resolved.
+Ticket 30 `.agents/issues/listentomyhomework/issues/30-prefetch-window.md` keeps
+six TTS blocks generating and two decoded blocks ahead, refills below two, and
+makes a seek cancel generation past the target and prioritise the target.
+Its blocker 27 is resolved.
 
-Extend `PlaybackPlayer` rather than adding a second player. `start` already
-cancels queued jobs and clears the queue; seek should choose the target paragraph
-and word before calling it. Word clicks need the rendered glyph rect, which
-`word_rects` computes per row. `Esc` must clear only the browse cursor. Keep
-generation cancellation ahead of stale audio; ticket 30 adds the prefetch window
-and prioritised seek cancellation.
+Today `PlaybackPlayer` owns one paragraph, waits for every block, keeps all
+decoded PCM for seek, and loads the whole paragraph at once. Ticket 30 should
+turn this into a queue: block status list, bounded generation/decode windows,
+a `TtsJob` per block with cancellation, and a timeline that can grow while
+playing. Keep `origin_seconds` and the `Timeline` shift correct across seeks.
+Cross-paragraph playback is ticket 33; speed and pitch are ticket 31.
 
-Ticket 30 follows 29, ticket 33 adds playbar navigation, and ticket 64 is the
-visual target for the reader layout.
+Ticket 31 adds speed, ticket 33 playbar navigation, ticket 34 measures the
+latency budgets, and ticket 64 is the visual target for the reader layout.
 
 ## Decisions recorded in code and tickets
 
@@ -97,7 +102,11 @@ visual target for the reader layout.
 - Real-model checks can reuse the verified assets at `/tmp/ltmh-kokoro-smoke`.
 - `tts::segment` currently caps strictly at 450 chars and lacks OpenReader's quote merge, citation filter, and overflow-to-punctuation rule. A segmentation change must bump `SEGMENTATION_VERSION`; do not hide it inside the TTS worker ticket.
 - `timing::word_timings` expects one duration per encoded phoneme plus the two pad tokens. Keep `G2p::tokenize` and `KokoroModel::synthesize` on the same phoneme string or the counts diverge.
-- Word timing is cached and rendered. Highlighting uses `AudioOutput::position_seconds`; ticket 30 must keep the timeline and prefetch queue in sync.
+- Word timing is cached and rendered. Highlighting uses `AudioOutput::position_seconds` plus `PlaybackPlayer::origin_seconds`; ticket 30 must keep timeline and prefetch queue in sync.
+- `space` while paused starts from the browse cursor rather than resuming the exact paused word, following desires story 25; `PlaybackPlayer::toggle` owns the decision.
+- Word and paragraph clicks hit-test painted glyph rects, not character indices, so the end of a line still selects the word under the pointer.
+- A start/seek reloads the queue from decoded PCM; it never rewinds consumed samples.
+- Seek is clamped to the loaded paragraph until ticket 30/33 adds cross-paragraph transport.
 - The first Play loads the model synchronously (debug ~15 s) and opens the audio device before the model, so a device failure does not reload the model.
 - A multi-block paragraph waits for every block before audio starts; ticket 30 owns incremental generation and the 400 ms start budget.
 - The temporary playback voice is `af_heart`; the spec default blend is ticket 32.
