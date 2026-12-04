@@ -1,0 +1,17 @@
+{
+  "lines": [
+    "Left paragraph one line one.",
+    "Left paragraph one line two.",
+    "Left paragraph two.",
+    "Right paragraph one line one.",
+    "Right paragraph one line two.",
+    "Right paragraph two."
+  ],
+  "columns": [0, 0, 0, 1, 1, 1],
+  "paragraphs": [
+    "Left paragraph one line one. Left paragraph one line two.",
+    "Left paragraph two.",
+    "Right paragraph one line one. Right paragraph one line two.",
+    "Right paragraph two."
+  ]
+}

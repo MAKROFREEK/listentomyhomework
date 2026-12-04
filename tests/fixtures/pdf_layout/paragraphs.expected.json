@@ -1,0 +1,14 @@
+{
+  "lines": [
+    "Indented first paragraph starts here.",
+    "It continues on the next line.",
+    "Second paragraph without indent.",
+    "Third paragraph starts indented."
+  ],
+  "columns": [0, 0, 0, 0],
+  "paragraphs": [
+    "Indented first paragraph starts here. It continues on the next line.",
+    "Second paragraph without indent.",
+    "Third paragraph starts indented."
+  ]
+}

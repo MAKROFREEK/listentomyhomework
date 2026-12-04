@@ -1,0 +1,10 @@
+{
+  "lines": [
+    "Hello, PDF.",
+    "Second line."
+  ],
+  "columns": [0, 0],
+  "paragraphs": [
+    "Hello, PDF. Second line."
+  ]
+}

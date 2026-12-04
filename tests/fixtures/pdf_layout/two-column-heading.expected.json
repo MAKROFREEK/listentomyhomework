@@ -1,0 +1,15 @@
+{
+  "lines": [
+    "A Full Width Heading Across The Page",
+    "Left paragraph one.",
+    "Left paragraph two.",
+    "Right paragraph one.",
+    "Right paragraph two."
+  ],
+  "columns": [0, 0, 0, 1, 1],
+  "paragraphs": [
+    "A Full Width Heading Across The Page",
+    "Left paragraph one. Left paragraph two.",
+    "Right paragraph one. Right paragraph two."
+  ]
+}

@@ -6,7 +6,7 @@ Type: task
 
 **Blocked by:** 38 (PDF engine seam and PDFium integration)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Characters cluster into lines by baseline.
 - [ ] Lines cluster into paragraphs by indent, gap, and font size.
