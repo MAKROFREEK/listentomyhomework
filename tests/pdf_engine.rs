@@ -104,14 +104,16 @@ fn page_index_out_of_bounds_is_a_typed_error() {
 }
 
 #[test]
-fn explicit_library_path_reports_a_load_error() {
+fn a_later_library_path_reuses_the_initial_bindings() {
+    let Some(_engine) = open_fixture() else {
+        return;
+    };
     let missing = PathBuf::from("/nonexistent/libpdfium.so");
 
-    let Err(error) = PdfiumEngine::open_with_library(&fixture(), &missing) else {
-        panic!("missing library should fail");
-    };
+    let reopened = PdfiumEngine::open_with_library(&fixture(), &missing)
+        .expect("later library paths reuse the process bindings");
 
-    assert!(matches!(error, PdfError::Library { .. }));
+    assert_eq!(reopened.page_count(), 2);
 }
 
 #[test]

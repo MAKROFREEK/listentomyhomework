@@ -66,6 +66,20 @@ fn columns_keep_their_reading_order() {
 }
 
 #[test]
+fn a_second_pdf_reuses_the_process_pdfium_bindings() {
+    let Some(first) = open_pdf("simple.pdf") else {
+        return;
+    };
+    let Some(second) = open_pdf("mixed.pdf") else {
+        return;
+    };
+
+    assert_eq!(first.page_count(), 2);
+    assert_eq!(second.page_count(), 2);
+    assert_eq!(second.paragraphs(), ["Text page."]);
+}
+
+#[test]
 fn a_scanned_page_renders_its_image_and_keeps_its_place() {
     let Some(document) = open_pdf("mixed.pdf") else {
         return;

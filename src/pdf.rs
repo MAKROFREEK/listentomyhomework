@@ -146,6 +146,11 @@ pub struct PdfiumEngine {
     structure: Option<StructureDocument>,
 }
 
+/// One leaked, process-wide Pdfium instance. `pdfium-render` permits binding
+/// only once per process, so every later engine reuses this instance and the
+/// first library path wins.
+static PDFIUM: OnceLock<&'static Pdfium> = OnceLock::new();
+
 /// A second, low-level handle to the same file. The high-level `PdfDocument`
 /// does not expose its page handles, but the structure tree walk needs one.
 struct StructureDocument {
@@ -185,6 +190,10 @@ impl PdfiumEngine {
     }
 
     pub fn open_with_library(path: &Path, library: &Path) -> Result<Self, PdfError> {
+        if let Some(pdfium) = PDFIUM.get() {
+            return Self::from_pdfium(path, pdfium);
+        }
+
         let bindings = Pdfium::bind_to_library(library).map_err(|source| PdfError::Library {
             path: library.to_owned(),
             source,
@@ -193,6 +202,10 @@ impl PdfiumEngine {
     }
 
     fn open_with_system_library(path: &Path) -> Result<Self, PdfError> {
+        if let Some(pdfium) = PDFIUM.get() {
+            return Self::from_pdfium(path, pdfium);
+        }
+
         let bindings = Pdfium::bind_to_system_library().map_err(|source| PdfError::Library {
             path: PathBuf::from(Pdfium::pdfium_platform_library_name()),
             source,
@@ -204,15 +217,18 @@ impl PdfiumEngine {
         path: &Path,
         bindings: Box<dyn PdfiumLibraryBindings>,
     ) -> Result<Self, PdfError> {
+        // PdfDocument borrows its Pdfium instance for the document's whole
+        // lifetime. One leaked, process-wide instance keeps that borrow valid.
+        let pdfium = PDFIUM.get_or_init(|| Box::leak(Box::new(Pdfium::new(bindings))));
+        Self::from_pdfium(path, pdfium)
+    }
+
+    fn from_pdfium(path: &Path, pdfium: &'static Pdfium) -> Result<Self, PdfError> {
         let bytes = fs::read(path).map_err(|source| PdfError::Io {
             path: path.to_owned(),
             source,
         })?;
 
-        // PdfDocument borrows its Pdfium instance for the document's whole
-        // lifetime. One leaked, process-wide instance keeps that borrow valid.
-        static PDFIUM: OnceLock<&'static Pdfium> = OnceLock::new();
-        let pdfium = PDFIUM.get_or_init(|| Box::leak(Box::new(Pdfium::new(bindings))));
         let bindings = pdfium.bindings();
         let structure = StructureDocument::open(path, bindings);
         let document = pdfium.load_pdf_from_byte_vec(bytes, None)?;
