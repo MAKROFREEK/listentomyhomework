@@ -58,6 +58,8 @@ Ticket 26 is blocked by 05, 20, and 25. Ticket 05 is still open research. Ticket
 - `ModelStore::present()` checks existence only. Digest verification happens on download and in `ModelStore::verify()`, which `KokoroModel::load` calls before ONNX load.
 - A debug-build Kokoro load measured 15.6 s on the 8-core baseline; latency work belongs to tickets 34/35/36, not the G2P seam.
 - Keep `ort` out of G2P unit tests so `cargo test` needs no model or runtime device.
+- Keep the crate and binary name `listentomyhomework`. Tooling has rewritten it to the directory name once; check `Cargo.toml` after dependency commands.
+- Real-model checks can reuse the verified assets at `/tmp/ltmh-kokoro-smoke`.
 
 ## Suggested skills
 
@@ -72,6 +74,12 @@ Ticket 26 is blocked by 05, 20, and 25. Ticket 05 is still open research. Ticket
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo build
+```
+
+Real-model smoke, only after ticket 23 assets are present:
+
+```
+LISTENTOMYHOMEWORK_DATA_DIR=/tmp/ltmh-kokoro-smoke cargo test --test kokoro_smoke -- --ignored --nocapture
 ```
 
 Mark the ticket `Status: resolved` with checked criteria and the commit hash under `## Comments`, then commit.
