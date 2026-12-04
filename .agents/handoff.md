@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 35, `.agents/issues/listentomyhomework/issues/35-kokoro-throughput.md` (implementation)
+**Next focus:** ticket 36, `.agents/issues/listentomyhomework/issues/36-cold-start-budget.md` (implementation)
 
 ## State
 
-Ticket 34 is resolved in `b56fce9`; tickets 02, 03, 05, and 16–34 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 35 is resolved in `8187e3a`; tickets 02, 03, 05, and 16–35 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -34,8 +34,10 @@ Ticket 34 is resolved in `b56fce9`; tickets 02, 03, 05, and 16–34 are resolved
 - The playbar has working `Prev`/`Next` paragraph moves and a `Play`/`Pause` toggle; `Prev`/`Next` follow the spoken paragraph while a session is active, otherwise the browse cursor.
 - `PlaybackPlayer::position_seconds` exposes consumed output frames; `tests/audio_latency.rs` measures cold first audio and cached paragraph starts against an audio device.
 - Release latency baseline: cold first audio median 3.75 s (FAIL vs 1.5 s), cached paragraph worst 11.3 ms (PASS vs 150 ms). Model load is about 2.35 s of the cold total.
+- `kokoro::resolve_intra_threads` picks `LISTENTOMYHOMEWORK_THREADS`, then the saved `inference_threads` setting, then physical cores minus one capped at 8.
+- `tests/throughput.rs` measures sustained synthesis at 5.89x–6.01x real-time factor with 7 threads on the baseline (PASS vs 2x).
 
-Kokoro throughput/thread settings and general settings work are not wired yet.
+Kokoro throughput and thread settings are wired. General settings work is not wired yet.
 
 ## Read first
 
@@ -50,21 +52,20 @@ Kokoro throughput/thread settings and general settings work are not wired yet.
 9. `.agents/docs/manual-voice.md` — voice menu, blend overrides, and cache checks from ticket 32.
 10. `.agents/docs/manual-playbar.md` — paragraph navigation and play/pause checks from ticket 33.
 11. `.agents/docs/manual-latency.md` — cold and cached audio latency measurement from ticket 34.
+12. `.agents/docs/manual-throughput.md` — sustained synthesis RTF and thread-setting checks from ticket 35.
 
-## Next ticket: Kokoro throughput and thread configuration
+## Next ticket: cold start budget
 
-Ticket 35 `.agents/issues/listentomyhomework/issues/35-kokoro-throughput.md`
-measures the real-time-factor budget and exposes the inference thread count. Its
-blocker 27 is resolved.
+Ticket 36 `.agents/issues/listentomyhomework/issues/36-cold-start-budget.md` keeps
+startup under 300 ms without loading the model or a document eagerly. Its
+blockers 13 and 15 are resolved.
 
-`kokoro::intra_threads` already reads `LISTENTOMYHOMEWORK_THREADS`, otherwise
-uses `available_parallelism() - 1` clamped to 1..8. Measure sustained synthesis
-throughput on the baseline machine with the pinned assets, then wire the thread
-count choice into the model/settings UI and record the active value. Keep the
-ignored real-model benchmark pattern from tickets 31 and 34.
+Measure the time from process start to first frame on the baseline machine,
+record the script and number, and fix any eager work that does not belong on the
+startup path. Do not make playback or model load lazy in a way that changes the
+existing seams.
 
-Ticket 36 covers app cold start, and ticket 64 is the visual target for the
-reader layout.
+Ticket 64 is the visual target for the reader layout.
 
 ## Decisions recorded in code and tickets
 
@@ -104,6 +105,9 @@ reader layout.
 - First-audio timing uses `PlaybackPlayer::position_seconds`, so it counts consumed output frames. Cold includes audio open, asset verification/model load, worker spawn, first synthesis, and the 400 ms prebuffer; cached excludes model load.
 - Cold first audio is a known release regression: median 3.75 s against 1.5 s. Model load is about 2.35 s; audio open plus start-to-audio is about 1.25–1.4 s. Do not reclassify this as a pass.
 - Cached paragraph starts are about 10–11 ms, well under 150 ms. Ticket 34's benchmark is `tests/audio_latency.rs`, ignored by default.
+- Inference thread precedence is `LISTENTOMYHOMEWORK_THREADS`, then the saved `inference_threads` setting, then physical cores minus one capped at 8. Physical cores come from unique `(physical id, core id)` pairs in `/proc/cpuinfo`.
+- The thread count persists in the `settings` table through `Library::set_inference_threads` and is edited in the Settings window's **Performance** section. A change applies the next time the model loads; the running inference thread is not restarted.
+- Ticket 35's throughput benchmark is `tests/throughput.rs`, ignored by default, release build, three representative blocks after a warm-up. Baseline is 5.89x–6.01x RTF with 7 threads (PASS vs 2x).
 
 ## Watch out
 
@@ -133,7 +137,7 @@ reader layout.
 - A custom voice blend must use the bundled eight voice names; a missing voice file surfaces as a synthesis I/O error. Parsing validates syntax and positive weights, not asset presence.
 - `PlaybackPlayer::is_playing` means `State::Playing` only. Generating blocks cannot be paused, so the playbar shows `Play` and treats a click as the existing no-op `toggle` during the initial generation window.
 - The latency benchmark needs an audio device and disk-backed assets. `/tmp` is tmpfs on the baseline, so use `/home/jonesjc/.cache/ltmh-kokoro-bench` and `--release`; the OS page cache is warm, so it is not a true cold-disk measurement.
-- `LISTENTOMYHOMEWORK_THREADS` is the only current intra-op thread override; it is not saved in the library or settings. Ticket 35 wires the setting.
+- `LISTENTOMYHOMEWORK_THREADS` overrides the saved intra-op setting for one-off benchmarks; it is not persisted. Ticket 35 wired the persisted setting.
 - Speed changes while paused only record the value; the next Play starts from the browse cursor. Do not add a label to the playbar; keep it minimal for ticket 33.
 - The current `strip_bracketed_citations` removes every square-bracket group and runs after block hashing. Replace it with the exact citation/bracket filter when that change is scheduled.
 - `TtsJob::wait` blocks; the UI should poll or move it off the frame thread, and ticket 29 cancels stale jobs instead of letting their results play.
@@ -164,6 +168,12 @@ Latency benchmark on disk-backed assets:
 
 ```
 LISTENTOMYHOMEWORK_DATA_DIR=/home/jonesjc/.cache/ltmh-kokoro-bench cargo test --release --test audio_latency -- --ignored --nocapture
+```
+
+Throughput benchmark on disk-backed assets:
+
+```
+LISTENTOMYHOMEWORK_DATA_DIR=/home/jonesjc/.cache/ltmh-kokoro-bench cargo test --release --test throughput -- --ignored --nocapture
 ```
 
 Mark the ticket `Status: resolved` with checked criteria and the commit hash under `## Comments`, then commit.
