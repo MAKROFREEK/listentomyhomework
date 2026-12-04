@@ -41,7 +41,7 @@ impl Format {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Document {
+pub struct DocumentRecord {
     pub id: i64,
     pub path: String,
     pub content_hash: String,
@@ -137,7 +137,7 @@ impl Library {
         format: Format,
         title: &str,
         now: i64,
-    ) -> Result<Document> {
+    ) -> Result<DocumentRecord> {
         let path = path.to_string_lossy().into_owned();
 
         self.conn.execute(
@@ -163,19 +163,19 @@ impl Library {
             params![id, now],
         )?;
 
-        self.document(id)
+        self.document_record(id)
     }
 
-    pub fn document(&self, id: i64) -> Result<Document> {
+    pub fn document_record(&self, id: i64) -> Result<DocumentRecord> {
         self.conn.query_row(
             "SELECT id, path, content_hash, format, COALESCE(title, ''), added_at
              FROM documents WHERE id = ?1",
             [id],
-            document_from_row,
+            document_record_from_row,
         )
     }
 
-    pub fn recents(&self) -> Result<Vec<Document>> {
+    pub fn recents(&self) -> Result<Vec<DocumentRecord>> {
         let mut stmt = self.conn.prepare(
             "SELECT d.id, d.path, d.content_hash, d.format, COALESCE(d.title, ''), d.added_at
              FROM documents d
@@ -183,14 +183,14 @@ impl Library {
              ORDER BY r.last_opened_at DESC, d.id DESC",
         )?;
 
-        stmt.query_map([], document_from_row)?.collect()
+        stmt.query_map([], document_record_from_row)?.collect()
     }
 }
 
-fn document_from_row(row: &rusqlite::Row<'_>) -> Result<Document> {
+fn document_record_from_row(row: &rusqlite::Row<'_>) -> Result<DocumentRecord> {
     let format: String = row.get(3)?;
 
-    Ok(Document {
+    Ok(DocumentRecord {
         id: row.get(0)?,
         path: row.get(1)?,
         content_hash: row.get(2)?,
@@ -382,7 +382,7 @@ mod tests {
             .open_document(Path::new("/tmp/beta.txt"), "b", Format::Txt, "beta", 20)
             .unwrap();
 
-        let paths = |recents: &[Document]| {
+        let paths = |recents: &[DocumentRecord]| {
             recents
                 .iter()
                 .map(|document| document.path.clone())

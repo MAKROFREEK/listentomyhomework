@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use eframe::egui;
 
 use crate::app_data::{AppData, content_hash};
-use crate::library::{Document, Format, Library};
+use crate::library::{DocumentRecord, Format, Library};
 
 pub struct ReaderApp {
     fullscreen: bool,
@@ -12,8 +12,8 @@ pub struct ReaderApp {
     show_recents: bool,
     volume: f32,
     library: Option<Library>,
-    current: Option<Document>,
-    recents: Vec<Document>,
+    current: Option<DocumentRecord>,
+    recents: Vec<DocumentRecord>,
     error: Option<String>,
 }
 
@@ -97,7 +97,7 @@ impl ReaderApp {
     }
 }
 
-fn load_document(library: &Library, path: &Path, now: i64) -> Result<Document, String> {
+fn load_document(library: &Library, path: &Path, now: i64) -> Result<DocumentRecord, String> {
     let path = std::fs::canonicalize(path)
         .map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
 

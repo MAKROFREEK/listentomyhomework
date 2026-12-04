@@ -59,8 +59,12 @@ _Avoid_: custom voice, custom model
 ### Library and storage
 
 **Document**:
-A supported source file: EPUB, PDF, Markdown, or plain text.
+A supported source file: EPUB, PDF, Markdown, or plain text. The `Document` loading seam exposes its ordered visual paragraphs.
 _Avoid_: book, file
+
+**Document record**:
+The library's SQLite row for a document: id, path, content hash, format, title, and added time.
+_Avoid_: document, book row
 
 **Library**:
 The user's set of documents the app knows about, including recents and reading state.
