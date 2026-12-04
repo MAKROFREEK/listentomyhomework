@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** manual verification of ticket 45, `.agents/issues/listentomyhomework/issues/45-pdf-scanned-states.md` (scanned and mixed PDF states); ticket 46 follows after the user reports the visual result.
+**Next focus:** ticket 46, `.agents/issues/listentomyhomework/issues/46-pdf-first-page-budget.md` (100 MB PDF first-page budget).
 
 ## Human testing and remote access
 
@@ -16,7 +16,7 @@ manual or interactive check as passed unless the user reports the result.
 
 ## State
 
-Ticket 44 is resolved in `e9ee854`; tickets 02, 03, 05, and 16–44 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`; tickets 02, 03, 05, and 16–45 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -99,29 +99,29 @@ Kokoro throughput and thread settings are wired. General settings work is not wi
 20. `.agents/docs/manual-pdf-reader.md` — PDF page cards, highlights, click-to-seek, and the 100 MB fixture from ticket 44.
 21. `.agents/docs/manual-pdf-scanned.md` — scanned-page image, mixed-document playback, and zero-text state from ticket 45.
 
-## Current ticket: scanned and mixed PDF states
+## Completed ticket: scanned and mixed PDF states
 
 Ticket 45 `.agents/issues/listentomyhomework/issues/45-pdf-scanned-states.md`
-is implemented in `c57020d` but not resolved. It adds pages without
-extractable text: render the page image with 'No text on this page', keep text
-pages in a mixed document readable and speakable, show 'No text found' when no
-page has text, and make cursor navigation skip non-text pages.
+is resolved in `c57020d` with the PDFium reuse fix `cae7171`. It renders scanned
+pages as images with 'No text on this page', keeps mixed documents speakable,
+shows 'No text found' when no page has text, and skips scanned pages for cursor
+navigation.
 
-Automated tests cover the raster seam, the page state, the zero-text flag, the
-fixtures, and click/cursor mapping. The user must run the GUI script in
-`.agents/docs/manual-pdf-scanned.md` and report the visible result. Do not mark
-the ticket resolved from automated tests alone.
+The user confirmed the release manual script in
+`.agents/docs/manual-pdf-scanned.md`. Use a release build for PDF playback
+checks: debug first-Play model loading is synchronous and can freeze long enough
+for the Wayland compositor to close the window.
 
-`PdfReaderDocument::from_engine` renders every scanned page synchronously while
-opening. Ticket 46 owns lazy extraction, the first-page budget, and any raster
-deferral for large scanned documents.
+`PdfReaderDocument::from_engine` still renders every scanned page synchronously
+while opening. Ticket 46 owns lazy extraction, the first-page budget, and any
+raster deferral for large scanned documents.
 
 ## Next ticket: PDF first-page budget
 
 Ticket 46 `.agents/issues/listentomyhomework/issues/46-pdf-first-page-budget.md`
-follows once ticket 45 is resolved. The 100 MB text fixture still extracts
-every page synchronously; the debug measurement was 276 s. Keep the first page
-visible inside 1.5 s without adding more full-document work to `open_path`.
+follows. The 100 MB text fixture still extracts every page synchronously; the debug
+measurement was 276 s. Keep the first page visible inside 1.5 s without adding
+more full-document work to `open_path`.
 
 ## Decisions recorded in code and tickets
 
@@ -172,9 +172,9 @@ visible inside 1.5 s without adding more full-document work to `open_path`.
 - `scripts/make-perf-doc.sh` must stay deterministic; the recorded document is 1,179,497 bytes, 212,835 words, and 1,906 paragraphs.
 - The RSS number is cold-cache playback high-water, not model-load RSS. Model load alone is about 822 MB; 20 seconds of cold synthesis/playback peaks around 1.65 GB.
 - PDFium is pinned to `bblanchon/pdfium-binaries` tag `chromium/8125` (PDFium 158.0.8125.0, BSD-3-Clause) in `scripts/install-pdfium.sh`. The tarball SHA-256 is `e1c3ce6e…d6659` and the Linux x64 library SHA-256 is `1c251efc…ca723`; the script verifies both before installing under `target/pdfium/lib`.
-- The PDFium binary is not committed. `PdfiumEngine::open` resolves `LISTENTOMYHOMEWORK_PDFIUM`, then `<app-data>/pdfium`, the executable directory, the debug `target/pdfium/lib` install, then the system library. PDF fixture tests print a skip and return when none is present, so `cargo test` stays offline.
+- The PDFium binary is not committed. `PdfiumEngine::open` resolves `LISTENTOMYHOMEWORK_PDFIUM`, then `<app-data>/pdfium`, the executable directory, the debug `target/pdfium/lib` install, then the system library. PDF fixture tests print a skip and return when none is present, so `cargo test` stays offline. Release builds do not search the debug install; install under `<app-data>/pdfium` or set `LISTENTOMYHOMEWORK_PDFIUM` for release manual checks.
 - PDF geometry uses PDF points with a bottom-left page origin. `PdfPage.chars` holds mapped characters; characters without a mapping may appear as replacement or private-use code points. Ticket 41's `pdf_text::is_unreadable` rejects mostly damaged layers, and ticket 45 owns pages with no text.
-- `pdfium-render` 0.9.6 is pinned to the `pdfium_8125` API with `thread_safe`; `Pdfium` bindings are process-wide and initialized once, so a document borrows the leaked instance for its lifetime.
+- `pdfium-render` 0.9.6 is pinned to the `pdfium_8125` API with `thread_safe`; `Pdfium` bindings are process-wide and initialized once, so a document borrows the leaked instance for its lifetime. `PdfiumEngine` checks its own `OnceLock` before binding, so later PDF opens reuse the first instance instead of failing with `PdfiumLibraryBindingsAlreadyInitialized`.
 - `pdf_layout::lines` uses baseline tolerance `0.3 * font`, horizontal line continuity `2.5 * font + 2`, and inline space insertion above `0.18 * font`. Column gutters are detected from narrow line extents with a minimum width of `1.25 * font`.
 - Paragraph breaks use a column or spanning change, a font-size change over 15%, a baseline gap over `1.9 * font`, a baseline rise of more than `1 * font`, or a first-line indent over `0.75 * font` relative to the column's left edge. The rise rule keeps structure-ordered and spanning blocks from merging when reading order jumps upward.
 - Full-width lines are excluded from gutter detection and tagged `spans_columns`. Spanning lines above the column content come first; remaining spanning lines come after all columns.
@@ -222,7 +222,7 @@ visible inside 1.5 s without adding more full-document work to `open_path`.
 - `pdf_skip` runs before paragraph reconstruction, so skipped lines never become paragraphs. It strips superscript characters from retained lines, so `PdfLine.chars` and `text` stay consistent when a marker is removed.
 - The skip heuristics are deliberately blunt: small body text may be removed if it is below 85% of the dominant font, and wide justified gaps can look like table cells. Revisit with real fixtures before widening the thresholds.
 - A spanning line below the top of the columns is appended after every column. Mid-page full-width blocks are not interleaved by vertical position; revisit only if a real fixture needs it.
-- PDFium bindings are process-wide and initialized once by the first `Pdfium::new`; later library paths do not replace them. Pass one pinned library per process, and do not unload it while a document lives.
+- PDFium bindings are process-wide and initialized once by the first `Pdfium::new`; later library paths do not replace them. `PdfiumEngine::open_with_library` must keep reusing the existing instance, not call `Pdfium::bind_to_library` again. Do not unload the library while a document lives.
 - `PdfPageStructureTree` in `pdfium-render` 0.9.6 has no public element accessors. Keep structure extraction behind `pdf.rs` and do not leak raw PDFium handles into `pdf_layout` or the reader.
 - Model downloads must never start automatically; only the **Download** button calls `DownloadJob::start`.
 - `ModelStore::present()` checks existence only. Digest verification happens on download and in `ModelStore::verify()`, which `KokoroModel::load` calls before ONNX load.

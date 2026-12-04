@@ -6,16 +6,16 @@ Type: task
 
 **Blocked by:** 44 (PDF read-aloud slice)
 
-**Status:** ready-for-human
+**Status:** resolved
 
-- [ ] A scanned page renders its image with 'No text on this page'.
-- [ ] Text pages in a mixed document remain readable and speakable.
-- [ ] A document with zero text pages shows 'No text found'.
-- [ ] Cursor navigation skips non-text pages safely.
+- [x] A scanned page renders its image with 'No text on this page'.
+- [x] Text pages in a mixed document remain readable and speakable.
+- [x] A document with zero text pages shows 'No text found'.
+- [x] Cursor navigation skips non-text pages safely.
 
 ## Comments
 
-Implemented in `c57020d`; the visible check still needs the user.
+Completed in `c57020d`, with the process-wide PDFium reuse fix in `cae7171`.
 
 `pdf::PdfEngine::render_page` renders a page to `PdfPageImage { width, height,
 rgba }` through PDFium's `PdfRenderConfig`. `ReaderPage.state` is now
@@ -34,10 +34,19 @@ puts a centered `No text on this page` band over it. When no page has text it
 also shows `No text found` above the cards.
 
 Fixtures `tests/fixtures/pdf/scanned.pdf` and `mixed.pdf` cover zero-text and
-mixed documents. Automated tests pass: `cargo test` (182 library tests plus 5
+mixed documents. Automated tests pass: `cargo test` (182 library tests plus 6
 PDF reader and 9 PDF engine integration tests), `cargo clippy --all-targets --
--D warnings`, and `cargo build`.
+-D warnings`, `cargo build`, and `cargo build --release`.
 
-The GUI result is not reported as passed. Run
-`.agents/docs/manual-pdf-scanned.md` and record the results before resolving
-this ticket.
+`PdfiumEngine` now keeps one leaked, process-wide `Pdfium` and reuses it for
+every later document. Before `cae7171`, opening `scanned.pdf` and then
+`mixed.pdf` in one session failed with
+`PdfiumLibraryBindingsAlreadyInitialized`. A regression test opens two PDFs in
+sequence.
+
+The user ran the release manual script and reported "Works as intended this
+time": scanned and mixed documents open in one session, scanned pages show the
+image and placeholder, text pages speak, and cursor navigation skips non-text
+pages. Debug first-Play model loading is still synchronous and can freeze long
+enough for the Wayland compositor to close the window; use a release build for
+the manual PDF checks.
