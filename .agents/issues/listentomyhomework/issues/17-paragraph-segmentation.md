@@ -6,9 +6,15 @@ Type: task
 
 **Blocked by:** 16 (Document seam with TXT and Markdown loading)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Blank-line-separated paragraphs are preserved.
-- [ ] Wrapped prose lines are joined.
-- [ ] Golden fixtures pin paragraph boundaries and counts.
-- [ ] Segmentation is deterministic across runs.
+- [x] Blank-line-separated paragraphs are preserved.
+- [x] Wrapped prose lines are joined.
+- [x] Golden fixtures pin paragraph boundaries and counts.
+- [x] Segmentation is deterministic across runs.
+
+## Comments
+
+Completed in `c0a533c`.
+
+`paragraph::segment` now owns visual paragraph rules. Fixtures under `tests/fixtures/paragraphs/` cover empty, short, wrapped, blank-line, Markdown, and CRLF input. `document::load` consumes the segmenter.
