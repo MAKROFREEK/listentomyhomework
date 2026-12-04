@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 const MIN_ZOOM: f32 = 0.5;
 const MAX_ZOOM: f32 = 2.5;
 const BASE_FONT_SIZE: f32 = 16.0;
@@ -5,6 +7,7 @@ const ZOOM_STEP: f32 = 0.1;
 
 pub struct ReadingState {
     browse_cursor: Option<usize>,
+    word_cursor: Option<usize>,
     zoom: f32,
     dark: bool,
 }
@@ -13,6 +16,7 @@ impl Default for ReadingState {
     fn default() -> Self {
         Self {
             browse_cursor: None,
+            word_cursor: None,
             zoom: 1.0,
             dark: true,
         }
@@ -28,6 +32,10 @@ impl ReadingState {
         self.browse_cursor
     }
 
+    pub fn word_cursor(&self) -> Option<usize> {
+        self.word_cursor
+    }
+
     pub fn font_size(&self) -> f32 {
         BASE_FONT_SIZE * self.zoom
     }
@@ -37,6 +45,8 @@ impl ReadingState {
     }
 
     pub fn move_browse_cursor(&mut self, delta: isize, paragraph_count: usize) {
+        self.word_cursor = None;
+
         if paragraph_count == 0 {
             self.browse_cursor = None;
             return;
@@ -49,10 +59,37 @@ impl ReadingState {
 
     pub fn move_to_first(&mut self, paragraph_count: usize) {
         self.browse_cursor = (paragraph_count > 0).then_some(0);
+        self.word_cursor = None;
     }
 
     pub fn move_to_last(&mut self, paragraph_count: usize) {
         self.browse_cursor = paragraph_count.checked_sub(1);
+        self.word_cursor = None;
+    }
+
+    pub fn move_word_forward(&mut self, word_count: usize) {
+        self.step_word(1, word_count);
+    }
+
+    pub fn move_word_back(&mut self, word_count: usize) {
+        self.step_word(-1, word_count);
+    }
+
+    pub fn move_word_end(&mut self, word_count: usize) {
+        self.step_word(1, word_count);
+    }
+
+    fn step_word(&mut self, delta: isize, word_count: usize) {
+        if word_count == 0 {
+            self.word_cursor = None;
+            return;
+        }
+
+        let last = word_count.saturating_sub(1) as isize;
+        self.word_cursor = Some(match self.word_cursor {
+            None => 0,
+            Some(index) => (index as isize).saturating_add(delta).clamp(0, last) as usize,
+        });
     }
 
     pub fn zoom_in(&mut self) {
@@ -76,6 +113,27 @@ impl ReadingState {
     pub fn toggle_theme(&mut self) {
         self.dark = !self.dark;
     }
+}
+
+pub fn word_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut start = None;
+
+    for (index, character) in text.chars().enumerate() {
+        if character.is_whitespace() {
+            if let Some(start) = start.take() {
+                ranges.push(start..index);
+            }
+        } else if start.is_none() {
+            start = Some(index);
+        }
+    }
+
+    if let Some(start) = start {
+        ranges.push(start..text.chars().count());
+    }
+
+    ranges
 }
 
 #[cfg(test)]
@@ -123,6 +181,101 @@ mod tests {
 
         state.move_to_first(4);
         assert_eq!(state.browse_cursor(), Some(0));
+    }
+
+    #[test]
+    fn word_ranges_split_on_whitespace_and_use_char_offsets() {
+        assert_eq!(
+            word_ranges("  one  two\tthree\nfour "),
+            vec![2..5, 7..10, 11..16, 17..21]
+        );
+        assert!(word_ranges(" \n\t ").is_empty());
+    }
+
+    #[test]
+    fn word_cursor_moves_forward_and_clamps_at_the_last_word() {
+        let mut state = ReadingState::default();
+        state.open(1);
+
+        state.move_word_forward(3);
+        assert_eq!(state.word_cursor(), Some(0));
+
+        state.move_word_forward(3);
+        assert_eq!(state.word_cursor(), Some(1));
+
+        state.move_word_forward(3);
+        assert_eq!(state.word_cursor(), Some(2));
+
+        state.move_word_forward(3);
+        assert_eq!(state.word_cursor(), Some(2));
+    }
+
+    #[test]
+    fn word_cursor_moves_back_and_clamps_at_the_first_word() {
+        let mut state = ReadingState::default();
+        state.open(1);
+
+        state.move_word_back(3);
+        assert_eq!(state.word_cursor(), Some(0));
+
+        state.move_word_forward(3);
+        state.move_word_forward(3);
+        assert_eq!(state.word_cursor(), Some(2));
+
+        state.move_word_back(3);
+        assert_eq!(state.word_cursor(), Some(1));
+
+        state.move_word_back(3);
+        assert_eq!(state.word_cursor(), Some(0));
+
+        state.move_word_back(3);
+        assert_eq!(state.word_cursor(), Some(0));
+    }
+
+    #[test]
+    fn word_end_stays_within_the_paragraph() {
+        let mut state = ReadingState::default();
+        state.open(1);
+
+        state.move_word_end(2);
+        assert_eq!(state.word_cursor(), Some(0));
+
+        state.move_word_end(2);
+        assert_eq!(state.word_cursor(), Some(1));
+
+        state.move_word_end(2);
+        assert_eq!(state.word_cursor(), Some(1));
+    }
+
+    #[test]
+    fn empty_paragraphs_have_no_word_cursor() {
+        let mut state = ReadingState::default();
+        state.open(1);
+
+        state.move_word_forward(0);
+        assert_eq!(state.word_cursor(), None);
+
+        state.move_word_back(0);
+        assert_eq!(state.word_cursor(), None);
+    }
+
+    #[test]
+    fn paragraph_movement_clears_the_word_cursor() {
+        let mut state = ReadingState::default();
+        state.open(3);
+        state.move_word_forward(2);
+        assert_eq!(state.word_cursor(), Some(0));
+
+        state.move_browse_cursor(1, 3);
+        assert_eq!(state.word_cursor(), None);
+
+        state.move_word_forward(2);
+        state.move_to_first(3);
+        assert_eq!(state.word_cursor(), None);
+
+        state.move_word_forward(2);
+        state.move_to_last(3);
+        assert_eq!(state.word_cursor(), None);
     }
 
     #[test]

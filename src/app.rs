@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -6,7 +7,7 @@ use eframe::egui;
 use crate::app_data::{AppData, content_hash};
 use crate::document::{self, Document};
 use crate::library::{DocumentRecord, Format, Library};
-use crate::reading::ReadingState;
+use crate::reading::{ReadingState, word_ranges};
 
 enum ScrollRequest {
     Offset(f32),
@@ -21,6 +22,9 @@ struct OpenDocument {
 struct ReadingInput {
     next: bool,
     previous: bool,
+    word_forward: bool,
+    word_back: bool,
+    word_end: bool,
     first: bool,
     last: bool,
     half_down: bool,
@@ -165,6 +169,15 @@ impl ReaderApp {
             .map_or(0, |document| document.paragraphs().len())
     }
 
+    fn current_paragraph(&self) -> Option<&str> {
+        let document = self.current.as_ref()?.content.as_ref()?;
+        let cursor = self.reading.browse_cursor()?;
+        document
+            .paragraphs()
+            .get(cursor)
+            .map(|paragraph| paragraph.as_str())
+    }
+
     fn reading_view(&mut self, ui: &mut egui::Ui) {
         let count = self.paragraph_count();
         let scroll_request = self.handle_reading_input(ui, count);
@@ -174,6 +187,7 @@ impl ReaderApp {
 
         let paragraphs = document.paragraphs();
         let browse_cursor = self.reading.browse_cursor();
+        let word_cursor = self.reading.word_cursor();
         let font_size = self.reading.font_size();
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("reading_view")
@@ -189,10 +203,15 @@ impl ReaderApp {
 
             for (index, paragraph) in paragraphs.iter().enumerate() {
                 let selected = browse_cursor == Some(index);
-                let frame = if selected {
+                let word_range = selected
+                    .then_some(word_cursor)
+                    .flatten()
+                    .and_then(|word| word_ranges(paragraph).get(word).cloned());
+                let accent = ui.visuals().selection.stroke.color;
+                let frame = if selected && word_range.is_none() {
                     egui::Frame::NONE
                         .inner_margin(6)
-                        .stroke(egui::Stroke::new(2.0, ui.visuals().selection.stroke.color))
+                        .stroke(egui::Stroke::new(2.0, accent))
                 } else {
                     egui::Frame::NONE.inner_margin(6)
                 };
@@ -200,11 +219,31 @@ impl ReaderApp {
                 let response = frame
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(paragraph).size(font_size)).wrap(),
+                        let text_color = ui.visuals().text_color();
+                        let galley = ui.painter().layout(
+                            paragraph.clone(),
+                            egui::FontId::proportional(font_size),
+                            text_color,
+                            ui.available_width(),
                         );
+                        let size = egui::vec2(ui.available_width(), galley.size().y);
+                        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+                        ui.painter().galley(rect.min, galley.clone(), text_color);
+
+                        if let Some(range) = word_range
+                            && let Some(outline) = word_outline(&galley, rect.min, range)
+                        {
+                            ui.painter().rect_stroke(
+                                outline.expand(2.0),
+                                0,
+                                egui::Stroke::new(1.5, accent),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+
+                        response
                     })
-                    .response;
+                    .inner;
 
                 if go_bottom && index + 1 == paragraphs.len() {
                     response.scroll_to_me(Some(egui::Align::BOTTOM));
@@ -229,6 +268,21 @@ impl ReaderApp {
         if input.previous {
             self.reading.move_browse_cursor(-1, count);
         }
+
+        let word_count = self
+            .current_paragraph()
+            .map_or(0, |paragraph| word_ranges(paragraph).len());
+
+        if input.word_forward {
+            self.reading.move_word_forward(word_count);
+        }
+        if input.word_back {
+            self.reading.move_word_back(word_count);
+        }
+        if input.word_end {
+            self.reading.move_word_end(word_count);
+        }
+
         if input.zoom_in {
             self.reading.zoom_in();
         }
@@ -270,6 +324,9 @@ impl ReadingInput {
             Self {
                 next: input.key_pressed(egui::Key::J) && plain,
                 previous: input.key_pressed(egui::Key::K) && plain,
+                word_forward: input.key_pressed(egui::Key::W) && plain,
+                word_back: input.key_pressed(egui::Key::B) && plain,
+                word_end: input.key_pressed(egui::Key::E) && plain,
                 first: input.key_pressed(egui::Key::G) && plain && !input.modifiers.shift,
                 last: input.key_pressed(egui::Key::G) && input.modifiers.shift,
                 half_down: input.modifiers.command && input.key_pressed(egui::Key::D),
@@ -285,6 +342,21 @@ impl ReadingInput {
 
 fn plain_key(input: &egui::InputState) -> bool {
     !input.modifiers.command && !input.modifiers.ctrl
+}
+
+fn word_outline(
+    galley: &egui::Galley,
+    origin: egui::Pos2,
+    range: Range<usize>,
+) -> Option<egui::Rect> {
+    let start = galley
+        .pos_from_cursor(egui::text::CCursor::new(range.start))
+        .translate(origin.to_vec2());
+    let end = galley
+        .pos_from_cursor(egui::text::CCursor::new(range.end))
+        .translate(origin.to_vec2());
+
+    (range.start < range.end).then(|| start.union(end))
 }
 
 fn load_document(library: &Library, path: &Path, now: i64) -> Result<DocumentRecord, String> {
