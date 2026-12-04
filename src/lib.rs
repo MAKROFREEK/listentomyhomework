@@ -8,6 +8,7 @@ pub mod kokoro;
 pub mod library;
 pub mod model_assets;
 pub mod paragraph;
+pub mod perf;
 pub mod playback;
 pub mod playback_session;
 pub mod reading;

@@ -10,6 +10,7 @@ use crate::audio_output::AudioOutput;
 use crate::document::{self, Document};
 use crate::library::{DocumentRecord, Format, Library};
 use crate::model_assets::{DownloadJob, MODEL_LICENSE, MODEL_LICENSE_URL, ModelStore, total_size};
+use crate::perf::{PerfAction, PerfRun};
 use crate::playback_session::{PlaybackBlock, PlaybackPlayer, StartTarget};
 use crate::reading::{ReadingState, word_ranges};
 use crate::tts;
@@ -21,6 +22,10 @@ const SEEK_SECONDS: f64 = 10.0;
 const SPEED_STEP_PERCENT: i16 = 25;
 const SPEED_MIN_PERCENT: u16 = 50;
 const SPEED_MAX_PERCENT: u16 = 200;
+const PERF_SCROLL_STEP: f32 = 32.0;
+const PARAGRAPH_GAP: f32 = 8.0;
+const READING_PADDING: f32 = 16.0;
+const PARAGRAPH_MARGIN: f32 = 6.0;
 
 enum ScrollRequest {
     Offset(f32),
@@ -81,6 +86,11 @@ pub struct ReaderApp {
     error: Option<String>,
     startup: Option<Instant>,
     startup_logged: bool,
+    perf: Option<PerfRun>,
+    perf_scroll: Option<f32>,
+    paragraph_heights: Vec<f32>,
+    layout_font_size: f32,
+    layout_width: f32,
 }
 
 impl Default for ReaderApp {
@@ -108,6 +118,11 @@ impl Default for ReaderApp {
             error: None,
             startup: None,
             startup_logged: false,
+            perf: None,
+            perf_scroll: None,
+            paragraph_heights: Vec::new(),
+            layout_font_size: 0.0,
+            layout_width: 0.0,
         }
     }
 }
@@ -128,6 +143,13 @@ impl ReaderApp {
             ..Self::default()
         };
         app.start_library();
+
+        if let Some(perf) = PerfRun::from_env() {
+            let document = perf.document().to_owned();
+            app.perf = Some(perf);
+            app.open_path(document);
+        }
+
         app
     }
 
@@ -198,6 +220,9 @@ impl ReaderApp {
                     .map_or(0, |document| document.paragraphs().len());
                 self.reading.open(count);
                 self.scroll_offset = 0.0;
+                self.paragraph_heights.clear();
+                self.layout_font_size = 0.0;
+                self.layout_width = 0.0;
                 self.current = Some(OpenDocument { record, content });
             }
             Err(error) => self.error = Some(error),
@@ -425,7 +450,10 @@ impl ReaderApp {
 
     fn reading_view(&mut self, ui: &mut egui::Ui) {
         let count = self.paragraph_count();
-        let scroll_request = self.handle_reading_input(ui, count);
+        let scroll_request = self.perf_scroll.take().map_or_else(
+            || self.handle_reading_input(ui, count),
+            |offset| Some(ScrollRequest::Offset(offset)),
+        );
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
         let snap_to_spoken = ui
             .ctx()
@@ -438,20 +466,57 @@ impl ReaderApp {
         let browse_cursor = self.reading.browse_cursor();
         let word_cursor = self.reading.word_cursor();
         let font_size = self.reading.font_size();
+        let font_id = egui::FontId::proportional(font_size);
+        let row_height = ui.ctx().fonts_mut(|fonts| fonts.row_height(&font_id));
+        let layout_width = (ui.available_width() - 16.0).max(1.0);
+
+        let mut heights = std::mem::take(&mut self.paragraph_heights);
+        sync_paragraph_heights(
+            &mut heights,
+            &mut self.layout_font_size,
+            &mut self.layout_width,
+            paragraphs,
+            font_size,
+            layout_width,
+            row_height,
+        );
+
+        let offsets = paragraph_offsets(&heights);
+        let total_height = match (offsets.last(), heights.last()) {
+            (Some(top), Some(height)) => top + height + READING_PADDING * 2.0,
+            _ => READING_PADDING * 2.0,
+        };
+
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("reading_view")
             .auto_shrink([false, false]);
-
-        let go_bottom = matches!(scroll_request, Some(ScrollRequest::Bottom));
-        if let Some(ScrollRequest::Offset(offset)) = scroll_request {
+        if let Some(request) = &scroll_request {
+            let offset = match request {
+                ScrollRequest::Offset(offset) => *offset,
+                ScrollRequest::Bottom => total_height,
+            };
             scroll = scroll.vertical_scroll_offset(offset);
         }
 
         let mut click_action = None;
-        let output = scroll.show(ui, |ui| {
-            ui.add_space(16.0);
+        let mut measured = Vec::new();
+        let mut spoken_rect = None;
+        let output = scroll.show_viewport(ui, |ui, viewport| {
+            ui.set_height(total_height);
+            let origin = ui.max_rect().top();
+            let left = ui.max_rect().left();
+            let view_min = viewport.min.y - 200.0;
+            let view_max = viewport.max.y + 200.0;
+            let first = first_visible_paragraph(&offsets, &heights, view_min);
+            let last = last_visible_paragraph(&offsets, view_max, count);
 
-            for (index, paragraph) in paragraphs.iter().enumerate() {
+            for index in first..last {
+                let paragraph = &paragraphs[index];
+                let top = origin + offsets[index] + READING_PADDING;
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(left, top),
+                    egui::vec2(layout_width, heights[index]),
+                );
                 let selected = browse_cursor == Some(index);
                 let words = word_ranges(paragraph);
                 let word_range = selected
@@ -472,98 +537,122 @@ impl ReaderApp {
                     egui::Frame::NONE.inner_margin(6)
                 };
 
-                let (response, spoken_rect) = frame
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        let text_color = ui.visuals().text_color();
-                        let galley = ui.painter().layout(
-                            paragraph.clone(),
-                            egui::FontId::proportional(font_size),
-                            text_color,
-                            ui.available_width(),
-                        );
-                        let size = egui::vec2(ui.available_width(), galley.size().y);
-                        let (text_rect, response) =
-                            ui.allocate_exact_size(size, egui::Sense::click());
+                let frame_response =
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                        frame
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                let text_color = ui.visuals().text_color();
+                                let galley = ui.painter().layout(
+                                    paragraph.clone(),
+                                    egui::FontId::proportional(font_size),
+                                    text_color,
+                                    ui.available_width(),
+                                );
+                                let size = egui::vec2(ui.available_width(), galley.size().y);
+                                let (text_rect, response) =
+                                    ui.allocate_exact_size(size, egui::Sense::click());
 
-                        if playback_paragraph {
-                            ui.painter().rect_filled(
-                                text_rect.expand(4.0),
-                                4.0,
-                                paragraph_highlight(),
-                            );
-                        }
+                                if playback_paragraph {
+                                    ui.painter().rect_filled(
+                                        text_rect.expand(4.0),
+                                        4.0,
+                                        paragraph_highlight(),
+                                    );
+                                }
 
-                        let mut spoken_rect = None;
-                        if let Some(range) = playback_word {
-                            let rects = word_rects(&galley, text_rect.min, range);
-                            for rect in &rects {
+                                let mut word_rect = None;
+                                if let Some(range) = playback_word {
+                                    let rects = word_rects(&galley, text_rect.min, range);
+                                    for rect in &rects {
+                                        ui.painter().rect_filled(
+                                            rect.expand(1.0),
+                                            2.0,
+                                            word_highlight(),
+                                        );
+                                    }
+                                    word_rect = rects.iter().copied().reduce(egui::Rect::union);
+                                }
+
                                 ui.painter()
-                                    .rect_filled(rect.expand(1.0), 2.0, word_highlight());
-                            }
-                            spoken_rect = rects.iter().copied().reduce(egui::Rect::union);
-                        }
+                                    .galley(text_rect.min, galley.clone(), text_color);
 
-                        ui.painter()
-                            .galley(text_rect.min, galley.clone(), text_color);
+                                if let Some(range) = word_range {
+                                    for outline in word_rects(&galley, text_rect.min, range) {
+                                        ui.painter().rect_stroke(
+                                            outline.expand(2.0),
+                                            0,
+                                            egui::Stroke::new(1.5, accent),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    }
+                                }
 
-                        if let Some(range) = word_range {
-                            for outline in word_rects(&galley, text_rect.min, range) {
-                                ui.painter().rect_stroke(
-                                    outline.expand(2.0),
-                                    0,
-                                    egui::Stroke::new(1.5, accent),
-                                    egui::StrokeKind::Inside,
+                                let hit = ui.interact(
+                                    text_rect.expand2(egui::vec2(0.0, 4.0)),
+                                    response.id.with("paragraph_hit"),
+                                    egui::Sense::click(),
                                 );
-                            }
-                        }
 
-                        let hit = ui.interact(
-                            text_rect.expand2(egui::vec2(0.0, 4.0)),
-                            response.id.with("paragraph_hit"),
-                            egui::Sense::click(),
-                        );
+                                if let Some(position) = hit.hover_pos()
+                                    && let Some(word) =
+                                        word_at(&galley, &words, position, text_rect.min)
+                                {
+                                    for outline in
+                                        word_rects(&galley, text_rect.min, words[word].clone())
+                                    {
+                                        ui.painter().rect_stroke(
+                                            outline.expand(1.0),
+                                            1.0,
+                                            egui::Stroke::new(1.0, accent.gamma_multiply(0.5)),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    }
+                                }
 
-                        if let Some(position) = hit.hover_pos()
-                            && let Some(word) = word_at(&galley, &words, position, text_rect.min)
-                        {
-                            for outline in word_rects(&galley, text_rect.min, words[word].clone()) {
-                                ui.painter().rect_stroke(
-                                    outline.expand(1.0),
-                                    1.0,
-                                    egui::Stroke::new(1.0, accent.gamma_multiply(0.5)),
-                                    egui::StrokeKind::Inside,
-                                );
-                            }
-                        }
+                                if hit.clicked()
+                                    && let Some(position) = hit.interact_pointer_pos()
+                                {
+                                    click_action = Some((
+                                        index,
+                                        word_at(&galley, &words, position, text_rect.min),
+                                    ));
+                                }
 
-                        if hit.clicked()
-                            && let Some(position) = hit.interact_pointer_pos()
-                        {
-                            click_action =
-                                Some((index, word_at(&galley, &words, position, text_rect.min)));
-                        }
+                                (response, word_rect)
+                            })
+                            .inner
+                    });
 
-                        (response, spoken_rect)
-                    })
-                    .inner;
-
-                if snap_to_spoken && playback_paragraph {
-                    let target = spoken_rect.unwrap_or(response.rect);
-                    ui.scroll_to_rect(target, Some(egui::Align::Center));
+                if playback_paragraph && snap_to_spoken {
+                    spoken_rect = frame_response.inner.1;
                 }
 
-                if go_bottom && index + 1 == paragraphs.len() {
-                    response.scroll_to_me(Some(egui::Align::BOTTOM));
-                }
-
-                ui.add_space(8.0);
+                measured.push((index, frame_response.inner.0.rect.height().max(row_height)));
             }
 
-            ui.add_space(16.0);
+            if snap_to_spoken
+                && spoken_rect.is_none()
+                && let Some(highlight) = &highlight
+                && let Some(&top) = offsets.get(highlight.paragraph)
+            {
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(left, origin + top + READING_PADDING),
+                    egui::vec2(layout_width, heights[highlight.paragraph].max(row_height)),
+                );
+                ui.scroll_to_rect(rect, Some(egui::Align::Center));
+            }
         });
 
+        for (index, height) in measured {
+            heights[index] = height;
+        }
+        self.paragraph_heights = heights;
         self.scroll_offset = output.state.unclamped_offset().y;
+
+        if snap_to_spoken && let Some(rect) = spoken_rect {
+            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+        }
 
         if let Some((paragraph, word)) = click_action {
             self.play_from(paragraph, word);
@@ -672,6 +761,65 @@ impl ReadingInput {
 
 fn plain_key(input: &egui::InputState) -> bool {
     !input.modifiers.command && !input.modifiers.ctrl
+}
+
+fn sync_paragraph_heights(
+    heights: &mut Vec<f32>,
+    layout_font_size: &mut f32,
+    layout_width: &mut f32,
+    paragraphs: &[String],
+    font_size: f32,
+    width: f32,
+    row_height: f32,
+) {
+    if heights.len() != paragraphs.len() || *layout_font_size <= 0.0 || *layout_width <= 0.0 {
+        heights.clear();
+        heights.resize(paragraphs.len(), 0.0);
+        *layout_font_size = font_size;
+        *layout_width = width;
+    } else if *layout_font_size != font_size || *layout_width != width {
+        let scale = (font_size / *layout_font_size) * (*layout_width / width);
+        for height in heights.iter_mut().filter(|height| **height > 0.0) {
+            *height *= scale;
+        }
+        *layout_font_size = font_size;
+        *layout_width = width;
+    }
+
+    for (height, paragraph) in heights.iter_mut().zip(paragraphs) {
+        if *height <= 0.0 {
+            *height = estimated_paragraph_height(paragraph, font_size, width, row_height);
+        }
+    }
+}
+
+fn estimated_paragraph_height(text: &str, font_size: f32, width: f32, row_height: f32) -> f32 {
+    let text_width = (width - PARAGRAPH_MARGIN * 2.0).max(1.0);
+    let average_char_width = (font_size * 0.5).max(1.0);
+    let chars_per_line = (text_width / average_char_width).max(1.0);
+    let lines = (text.chars().count() as f32 / chars_per_line)
+        .ceil()
+        .max(1.0);
+    lines * row_height + PARAGRAPH_MARGIN * 2.0
+}
+
+fn paragraph_offsets(heights: &[f32]) -> Vec<f32> {
+    let mut offsets = Vec::with_capacity(heights.len());
+    let mut top = 0.0;
+    for height in heights {
+        offsets.push(top);
+        top += height + PARAGRAPH_GAP;
+    }
+    offsets
+}
+
+fn first_visible_paragraph(offsets: &[f32], heights: &[f32], view_min: f32) -> usize {
+    let first = offsets.partition_point(|&top| top < view_min);
+    first.saturating_sub(1).min(heights.len())
+}
+
+fn last_visible_paragraph(offsets: &[f32], view_max: f32, count: usize) -> usize {
+    (offsets.partition_point(|&top| top <= view_max) + 1).min(count)
 }
 
 fn paragraph_highlight() -> egui::Color32 {
@@ -808,7 +956,33 @@ fn unix_now() -> i64 {
 
 impl eframe::App for ReaderApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let frame_started = Instant::now();
         let ctx = ui.ctx().clone();
+
+        let perf_action = self.perf.as_mut().map(PerfRun::begin_frame);
+        match perf_action {
+            Some(PerfAction::Scroll) => {
+                self.perf_scroll = Some(self.scroll_offset + PERF_SCROLL_STEP);
+            }
+            Some(PerfAction::Zoom(zoom_in)) => {
+                if zoom_in {
+                    self.reading.zoom_in();
+                } else {
+                    self.reading.zoom_out();
+                }
+            }
+            Some(PerfAction::LoadModel) => {
+                self.start_playback();
+                let ready = self.player.is_some();
+                if let Some(perf) = self.perf.as_mut() {
+                    perf.model_ready(ready);
+                }
+            }
+            Some(PerfAction::None) | None => {}
+        }
+        if self.perf.is_some() {
+            ctx.request_repaint();
+        }
 
         let poll = self.player.as_mut().map(PlaybackPlayer::poll);
         match poll {
@@ -988,6 +1162,12 @@ impl eframe::App for ReaderApp {
         }
 
         self.finish_startup_trace(&ctx);
+
+        if let Some(perf) = self.perf.as_mut()
+            && perf.end_frame(frame_started.elapsed())
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 }
 
@@ -1211,5 +1391,54 @@ mod tests {
         assert_eq!(adjacent_paragraph(2, 1, 3), None);
         assert_eq!(adjacent_paragraph(0, 1, 0), None);
         assert_eq!(adjacent_paragraph(9, -1, 3), Some(1));
+    }
+
+    #[test]
+    fn paragraph_offsets_include_the_gap_between_paragraphs() {
+        let offsets = paragraph_offsets(&[100.0, 50.0, 20.0]);
+
+        assert_eq!(offsets, vec![0.0, 108.0, 166.0]);
+    }
+
+    #[test]
+    fn the_visible_range_includes_one_paragraph_beyond_the_padding() {
+        let heights = [100.0; 4];
+        let offsets = paragraph_offsets(&heights);
+
+        assert_eq!(first_visible_paragraph(&offsets, &heights, 100.0), 0);
+        assert_eq!(last_visible_paragraph(&offsets, 300.0, heights.len()), 4);
+    }
+
+    #[test]
+    fn paragraph_heights_scale_with_the_font_and_are_estimated_once() {
+        let paragraphs = vec!["A short paragraph.".to_owned(), "Another paragraph.".to_owned()];
+        let mut heights = Vec::new();
+        let mut font_size = 0.0;
+        let mut width = 0.0;
+
+        sync_paragraph_heights(
+            &mut heights,
+            &mut font_size,
+            &mut width,
+            &paragraphs,
+            16.0,
+            800.0,
+            20.0,
+        );
+        let at_default = heights.clone();
+        assert!(at_default.iter().all(|height| *height > 0.0));
+
+        sync_paragraph_heights(
+            &mut heights,
+            &mut font_size,
+            &mut width,
+            &paragraphs,
+            32.0,
+            800.0,
+            40.0,
+        );
+        for (scaled, original) in heights.iter().zip(&at_default) {
+            assert!((scaled - original * 2.0).abs() < f32::EPSILON);
+        }
     }
 }

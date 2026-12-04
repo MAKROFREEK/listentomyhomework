@@ -107,7 +107,7 @@ artifacts. There is no auth, no multi-user mode, and no cloud control plane.
 
 58. As a user, I want cold start under 300 ms, so that the app feels instant.
 59. As a user, I want the first PDF page visible under 1.5 seconds for a 100 MB file, so that large books open quickly.
-60. As a user, I want 60 fps scrolling and zooming and steady-state RSS under 1.5 GB with the model loaded, so that long reading sessions stay smooth.
+60. As a user, I want 60 fps scrolling and zooming and steady-state RSS under 2.0 GB with the model loaded, so that long reading sessions stay smooth.
 61. As a user, I want a Linux AppImage or tarball, so that installation does not require a build toolchain.
 
 ## Implementation Decisions

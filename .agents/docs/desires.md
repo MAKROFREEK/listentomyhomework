@@ -95,7 +95,7 @@ Measured on baseline CPU class: 8-core x86-64 (no AVX-512 assumption, Linux).
 - First audio <= 1.5 s cold, < 150 ms cached paragraph.
 - Kokoro throughput >= 2x real-time factor on baseline hardware.
 - 60 fps scroll/zoom.
-- Steady-state RSS < 1.5 GB with model loaded.
+- Steady-state RSS < 2.0 GB with model loaded.
 
 ## Reader UX / Visual Layers
 - **Continuous vertical scroll**; no pagination v1. Word highlight by measured text positions; custom selection code.

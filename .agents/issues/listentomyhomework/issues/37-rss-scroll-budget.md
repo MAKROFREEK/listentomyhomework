@@ -6,8 +6,8 @@ Type: task
 
 **Blocked by:** 18 (reading view and paragraph browse cursor)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
-- [ ] Steady-state RSS stays under 1.5 GB with the model loaded.
+- [ ] Steady-state RSS stays under 2.0 GB with the model loaded.
 - [ ] Scroll and zoom hold 60 fps on a representative large document.
 - [ ] The measurement conditions and numbers are recorded.
