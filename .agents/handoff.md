@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 42, `.agents/issues/listentomyhomework/issues/42-pdf-skip-blocks.md` (skip headers, footers, footnotes, and figures)
+**Next focus:** ticket 43, `.agents/issues/listentomyhomework/issues/43-pdf-verse.md` (PDF verse and poetry detection)
 
 ## State
 
-Ticket 41 is resolved in `bd91c2c`; tickets 02, 03, 05, and 16–41 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 42 is resolved in `248321e`; tickets 02, 03, 05, and 16–42 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -46,6 +46,8 @@ Ticket 41 is resolved in `bd91c2c`; tickets 02, 03, 05, and 16–41 are resolved
 - `pdf_layout::lines` sorts clustered lines by their lowest structure rank when that order is present, and falls back to geometric order otherwise.
 - Golden PDF geometry fixtures live in `tests/fixtures/pdf_layout/` as PDFium character dumps plus hand-reviewed expected lines, columns, and paragraphs, including the tagged fixture's structure order.
 - `pdf_text::document` reconstructs every page, normalises speech text, skips empty pages, stitches continuations across page breaks, and returns `PdfTextError::UnreadableTextLayer` for damaged text layers.
+- `pdf_skip::document` drops repeated headers and footers, page numbers, footnote blocks, superscripts, table rows, figure labels, rotated text, and watermark-sized text before paragraphs are built.
+- `PdfChar.rotation_degrees` carries PDFium's glyph angle so the skip pass can reject rotated text.
 - `src/perf.rs` and `LISTENTOMYHOMEWORK_PERF_*` drive a manual scroll/zoom/RSS benchmark; `scripts/perf-bench.sh` and `scripts/make-perf-doc.sh` run it on a deterministic 1.18 MB, 1,906-paragraph document.
 - Scroll p95 is 1.65 ms worst and zoom p95 is 5.82 ms worst against 16.67 ms. Peak RSS with the model loaded and cold synthesis is 1645.9 MB against the relaxed 2.0 GB budget.
 - The memory budget is now 2.0 GB. Model load alone is about 822 MB; cold continuous synthesis settles around 1.65 GB, so the original 1.5 GB target was not met.
@@ -71,16 +73,16 @@ Kokoro throughput and thread settings are wired. General settings work is not wi
 15. `.agents/docs/manual-pdf-engine.md` — PDFium install and PDF fixture checks from ticket 38.
 16. `.agents/docs/manual-pdf-geometry.md` — line, paragraph, and column fixture checks from ticket 39.
 17. `.agents/docs/manual-pdf-text.md` — normalization, dehyphenation, page stitching, and unreadable-layer rules from ticket 41.
+18. `.agents/docs/manual-pdf-skip.md` — header/footer, footnote, table, rotation, watermark, and superscript skip rules from ticket 42.
 
-## Next ticket: PDF skip blocks
+## Next ticket: PDF verse
 
-Ticket 42 `.agents/issues/listentomyhomework/issues/42-pdf-skip-blocks.md` drops
-repeated headers, footers, page numbers, footnote blocks, superscript
-references, table cell text, figure labels, rotated text, and watermark-sized
-text before narration.
+Ticket 43 `.agents/issues/listentomyhomework/issues/43-pdf-verse.md` detects
+verse by short lines with a consistent left margin and stanza gaps, preserves
+line breaks, and avoids regressing prose with occasional short lines.
 
-Tickets 43 then detects verse before the PDF reader slice in 44. Ticket 64 is
-the visual target for the reader layout.
+Ticket 44 then builds the PDF reader slice. Ticket 64 is the visual target for
+the reader layout.
 
 ## Decisions recorded in code and tickets
 
@@ -145,6 +147,11 @@ the visual target for the reader layout.
 - PDF speech text is rebuilt from `PdfParagraph.lines`, never from the already-joined paragraph text. Wrapped lines join with one space; a word hyphen joins lowercase continuations without the hyphen, while `Anglo-` + `Saxon` keeps it.
 - Page-break stitching merges only the first paragraph of a page into the previous page's last paragraph, only when the previous text has no terminal `.!?…` and both paragraphs use the same font size within 15%.
 - Unreadable-layer detection requires at least 8 damaged characters and a 20% damaged share, or 2 common mojibake markers and a 10% share. A page with text but no mapped characters is also unreadable; an empty page is not.
+- Skip-block detection uses the top and bottom 12% as margin zones. Repeated margin text needs to appear on at least half the pages (minimum two); page-number shapes are skipped even on one page.
+- The document body font is the font size carrying the most non-whitespace characters. Lines at 85% of body or less are labels; 90% or less in the bottom 35% is a footnote. Superscript characters are removed inside a line when they are at most 85% of the line font and raised by 12%.
+- Table rows are three or more short fragments on one baseline, two or more short fragments on one column and baseline, or any line with two internal gaps above `1.8 * font`.
+- Rotated text is skipped when the median glyph angle exceeds 15 degrees. Watermark-sized text is 2.5 times body or larger; large text at 1.5 times body repeated on half the pages is also skipped.
+- The `pdf_skip` result stays parallel to the input page list so `pdf_text` keeps page indices for stitching and errors.
 
 ## Watch out
 
@@ -155,9 +162,11 @@ the visual target for the reader layout.
 - Default tests must stay offline and use temporary app-data directories.
 - PDF fixture tests need `scripts/install-pdfium.sh` or `LISTENTOMYHOMEWORK_PDFIUM`; without a library they skip. Do not commit the 7.7 MB `libpdfium.so` or download it at test time.
 - Keep PDF parsing behind `pdf::PdfEngine`. The reader and TTS layers must not import `pdfium-render`; `pdf_layout` consumes `PdfChar` geometry only.
-- `pdf_layout` is page-local and heuristic. Keep normalisation, dehyphenation, and page-break stitching in `pdf_text`; tickets 42–43 own skip blocks and verse detection.
+- `pdf_layout` is page-local and heuristic. Keep normalisation, dehyphenation, and page-break stitching in `pdf_text`; keep header/footer, footnote, table, rotation, and watermark filtering in `pdf_skip`. Ticket 43 owns verse detection.
 - Keep `PdfLine.chars` with the reconstructed line. PDF click, selection, and highlight mapping need the original character boxes.
 - `pdf_text::document` skips empty pages without an error and returns one `UnreadableTextLayer { page_index }` error for the first damaged page. Ticket 44 owns associating stitched paragraphs with page renders.
+- `pdf_skip` runs before paragraph reconstruction, so skipped lines never become paragraphs. It strips superscript characters from retained lines, so `PdfLine.chars` and `text` stay consistent when a marker is removed.
+- The skip heuristics are deliberately blunt: small body text may be removed if it is below 85% of the dominant font, and wide justified gaps can look like table cells. Revisit with real fixtures before widening the thresholds.
 - A spanning line below the top of the columns is appended after every column. Mid-page full-width blocks are not interleaved by vertical position; revisit only if a real fixture needs it.
 - PDFium bindings are process-wide and initialized once by the first `Pdfium::new`; later library paths do not replace them. Pass one pinned library per process, and do not unload it while a document lives.
 - `PdfPageStructureTree` in `pdfium-render` 0.9.6 has no public element accessors. Keep structure extraction behind `pdf.rs` and do not leak raw PDFium handles into `pdf_layout` or the reader.
