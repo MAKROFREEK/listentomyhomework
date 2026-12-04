@@ -2,13 +2,10 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::app_data::{AppData, content_hash};
+use crate::app_data::{AppData, content_hash, write_atomic};
 use crate::library::Format;
 use crate::paragraph;
-
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 pub trait Document {
     fn paragraphs(&self) -> &[String];
@@ -97,20 +94,7 @@ fn parsed_cache_path(app_data: &AppData, content_hash: &str) -> PathBuf {
 }
 
 fn write_parsed_cache(path: &Path, text: &str) -> Result<(), DocumentError> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|source| io_error(parent, source))?;
-    }
-
-    let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    let temporary = path.with_extension(format!("{}.{sequence}.tmp", std::process::id()));
-    fs::write(&temporary, text).map_err(|source| io_error(&temporary, source))?;
-
-    if let Err(source) = fs::rename(&temporary, path) {
-        let _ = fs::remove_file(&temporary);
-        return Err(io_error(path, source));
-    }
-
-    Ok(())
+    write_atomic(path, text.as_bytes()).map_err(|source| io_error(path, source))
 }
 
 fn io_error(path: &Path, source: io::Error) -> DocumentError {

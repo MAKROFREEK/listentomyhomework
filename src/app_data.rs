@@ -1,10 +1,13 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use directories::ProjectDirs;
 use sha2::{Digest, Sha256};
+
+static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 pub const APP_DIR_NAME: &str = "listentomyhomework";
 pub const DATA_DIR_ENV: &str = "LISTENTOMYHOMEWORK_DATA_DIR";
@@ -35,8 +38,9 @@ impl AppData {
     pub fn resolve_with(override_path: Option<OsString>) -> Option<Self> {
         match override_path {
             Some(path) => Some(Self::from_root(path)),
-            None => ProjectDirs::from("", "", APP_DIR_NAME)
-                .map(|dirs| Self::from_root(dirs.data_dir())),
+            None => {
+                ProjectDirs::from("", "", APP_DIR_NAME).map(|dirs| Self::from_root(dirs.data_dir()))
+            }
         }
     }
 
@@ -58,6 +62,23 @@ pub fn content_hash(bytes: &[u8]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+    let temporary = path.with_extension(format!("{}.{sequence}.tmp", std::process::id()));
+    fs::write(&temporary, bytes)?;
+
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
