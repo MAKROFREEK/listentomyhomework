@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-03
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 25, `.agents/issues/listentomyhomework/issues/25-english-g2p.md`
+**Next focus:** ticket 05, `.agents/issues/listentomyhomework/issues/05-segmentation-port.md` (research; unblocks ticket 26)
 
 ## State
 
-Ticket 24 landed in `eddbdfb`; tickets 16–24 and research ticket 06 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
+Ticket 25 landed in `a448edc`; tickets 02 and 16–25 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -18,22 +18,23 @@ Ticket 24 landed in `eddbdfb`; tickets 16–24 and research ticket 06 are resolv
 - `audio_output::AudioOutput` runs cpal output on a dedicated thread.
 - `model_assets::ModelStore` downloads 9 pinned Kokoro assets into `AppData.models`, resumes `.part` files with HTTP Range, verifies SHA-256, and writes `assets.sha256`.
 - `kokoro::KokoroModel` verifies assets, loads the ONNX graph on CPU, and returns an f32 waveform plus i64 duration frames. `load_voice_row` reads one voice style row.
+- `g2p::G2p` converts text to Kokoro phonemes and ids; `g2p::EnglishG2p` wraps `misaki-rs` with a letter-name fallback for unknown words.
 
 TTS generation and audio playback are not wired into `ReaderApp` yet.
 
 ## Read first
 
 1. `.agents/issues/listentomyhomework/spec.md` — contract, seams, testing decisions.
-2. `.agents/issues/listentomyhomework/issues/25-english-g2p.md` — acceptance criteria.
+2. `.agents/issues/listentomyhomework/issues/05-segmentation-port.md` — acceptance criteria.
 3. `.agents/docs/desires.md` — G2P, segmentation, model delivery, and audio pipeline sections.
 4. `.agents/glossary.md` — use `TTS block`, `Cache key`, `Segmentation version`, and `Document` exactly.
 5. `.agents/docs/manual-kokoro-smoke.md` — real-model smoke check.
 
-## Next ticket: English G2P seam
+## Next ticket: segmentation research
 
-Ticket 25 adds a language-extensible G2P trait and an English implementation: phoneme tokens, punctuation and quoted dialogue, citation handling, unknown-word fallback, and stable fixture output. Keep the seam independent from ONNX so tokenization tests stay offline. The Kokoro vocabulary lives in the upstream `config.json`; do not guess ids without a fixture check.
+Ticket 05 maps the OpenReader paragraph-reading rules to port: sentence splitting, quoted dialogue merge, citation and bracket skipping, pause rules, and the duration-to-word alignment method. It is research, and it unblocks ticket 26.
 
-Ticket 26 is blocked by 05, 20, and 25. Ticket 05 is still open research. Tickets 27+ follow the TTS worker.
+Ticket 26 is then the next implementation ticket: tickets 20 and 25 are done, so only ticket 05 blocks it. Tickets 27+ follow the TTS worker. Ticket 64 is the visual target for the reader layout and follows the playback tickets.
 
 ## Decisions recorded in code and tickets
 
@@ -46,6 +47,9 @@ Ticket 26 is blocked by 05, 20, and 25. Ticket 05 is still open research. Ticket
 - Kokoro assets come from `richardr1126/Kokoro-82M-OpenReader` `main`, pinned by URL, byte size, and SHA-256 in `src/model_assets.rs`. `ureq` is the HTTP client.
 - ONNX Runtime comes through `ort` 2.0.0-rc.15 (`api-31`, CPU, f32). One process-wide `ort` environment exists; reuse it instead of calling `ort::init()` again.
 - The real-model synthesis test is ignored by default and uses `LISTENTOMYHOMEWORK_DATA_DIR`.
+- English G2P uses `misaki-rs` 0.11.0 pinned with `=`, espeak disabled. The Kokoro vocabulary is embedded in `src/g2p.rs` and checked against `tests/fixtures/kokoro_vocab.json`.
+- Square-bracket citations are stripped before G2P; unknown words are spelled by letter name; phoneme characters outside the Kokoro vocabulary are dropped.
+- `tests/fixtures/g2p.json` freezes phoneme output. Rerun it deliberately after any `misaki-rs` upgrade.
 
 ## Watch out
 
@@ -64,8 +68,8 @@ Ticket 26 is blocked by 05, 20, and 25. Ticket 05 is still open research. Ticket
 ## Suggested skills
 
 - `tdd` — ticket 25 G2P fixtures and fallback behaviour.
+- `research` — ticket 05 segmentation rules.
 - `code-review` — Standards and Spec review before resolving each ticket.
-- `research` — only if ticket 05 is picked up before the TTS chain.
 - `domain-modeling` — only if G2P terminology settles into new glossary terms.
 
 ## Verification
