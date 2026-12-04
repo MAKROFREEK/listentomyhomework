@@ -139,9 +139,9 @@ position before the first chapter moves to the first chapter.
 - Titles are whitespace-collapsed, trimmed, and never empty after fallback.
 - Chapter detection never changes the paragraph stream that playback already
   uses. For EPUB and PDF it only reads existing paragraph mappings. For
-  Markdown and TXT, the loader change that creates heading paragraphs must
-  rebuild the parsed cache format version so old caches cannot mix old and new
-  paragraph counts.
+  Markdown and TXT, heading paragraphs are produced after the raw parsed cache
+  is read, so the existing parsed cache stays valid. Bump a cache format only
+  if the cached text itself stops being raw source text.
 - The overlay is a keyboard-driven panel, not a new window, matching the
   Recents/menu direction in ticket 64.
 

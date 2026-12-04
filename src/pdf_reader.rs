@@ -2,8 +2,9 @@ use std::fmt;
 use std::path::Path;
 
 use crate::app_data::AppData;
+use crate::chapters::{Chapter, ChapterTarget};
 use crate::document::Document;
-use crate::pdf::{PdfEngine, PdfError, PdfPage, PdfPageImage, PdfiumEngine};
+use crate::pdf::{PdfEngine, PdfError, PdfOutlineEntry, PdfPage, PdfPageImage, PdfiumEngine};
 use crate::pdf_layout::{PdfCharSource, PdfLine, PdfParagraph};
 use crate::pdf_skip;
 use crate::pdf_text::{self, PdfTextError};
@@ -21,7 +22,9 @@ pub enum ReaderPageState {
     /// Page metadata is known, but its text layer has not been extracted yet.
     Pending,
     Text,
-    Scanned { image: Option<PdfPageImage> },
+    Scanned {
+        image: Option<PdfPageImage>,
+    },
 }
 
 /// One page of a PDF reader document. Paragraphs are grouped by the page that
@@ -72,6 +75,7 @@ pub struct PdfReaderDocument {
     texts: Vec<String>,
     paragraphs: Vec<PdfParagraph>,
     pages: Vec<ReaderPage>,
+    chapters: Vec<Chapter>,
     /// Engine retained for pages that have not been extracted yet.
     engine: Option<Box<dyn PdfEngine>>,
     skip_stats: pdf_skip::SkipStats,
@@ -131,11 +135,13 @@ impl PdfReaderDocument {
     /// Opens a PDF through any engine, extracting only the warm-up pages.
     pub fn from_lazy_engine(engine: Box<dyn PdfEngine>) -> Result<Self, PdfReaderError> {
         let page_count = engine.page_count();
+        let chapters = pdf_chapters(&engine.outline(), page_count);
         if page_count == 0 {
             return Ok(Self {
                 texts: Vec::new(),
                 paragraphs: Vec::new(),
                 pages: Vec::new(),
+                chapters,
                 engine: Some(engine),
                 skip_stats: pdf_skip::SkipStats::default(),
                 extracted_through: 0,
@@ -157,6 +163,7 @@ impl PdfReaderDocument {
             texts: Vec::new(),
             paragraphs: Vec::new(),
             pages,
+            chapters,
             engine: Some(engine),
             skip_stats: pdf_skip::SkipStats::default(),
             extracted_through: 0,
@@ -227,6 +234,7 @@ impl PdfReaderDocument {
             pages.push(page);
         }
         let mut document = Self::from_pages(&pages)?;
+        document.chapters = pdf_chapters(&engine.outline(), page_count);
 
         for reader_page in &mut document.pages {
             let Some(source) = pages.get(reader_page.index) else {
@@ -285,6 +293,7 @@ impl PdfReaderDocument {
             texts,
             paragraphs,
             pages: reader_pages,
+            chapters: Vec::new(),
             engine: None,
             skip_stats: pdf_skip::SkipStats::default(),
             extracted_through: pages.len(),
@@ -338,6 +347,28 @@ impl PdfReaderDocument {
     /// Maps a point in PDF page coordinates to a visual paragraph and the word
     /// under it. Quotes and ligatures keep their position because the mapping
     /// runs through the normalized speech text and its source boxes.
+    /// First paragraph on `page_index` or the next page with text. Pages are
+    /// extracted on demand, so a chapter jump loads only what it needs.
+    pub fn first_paragraph_on_or_after_page(
+        &mut self,
+        page_index: usize,
+    ) -> Result<Option<usize>, PdfReaderError> {
+        if self.pages.is_empty() {
+            return Ok(None);
+        }
+        self.ensure_through(page_index.min(self.pages.len() - 1))?;
+
+        Ok(self
+            .pages
+            .iter()
+            .skip(page_index)
+            .find_map(|page| page.paragraphs.first().map(|paragraph| paragraph.paragraph)))
+    }
+
+    pub fn chapters(&self) -> &[Chapter] {
+        &self.chapters
+    }
+
     pub fn target_at(&self, page_index: usize, x: f32, y: f32) -> Option<(usize, Option<usize>)> {
         let page = self.pages.get(page_index)?;
 
@@ -379,6 +410,10 @@ impl Document for PdfReaderDocument {
         &self.texts
     }
 
+    fn chapters(&self) -> &[Chapter] {
+        &self.chapters
+    }
+
     fn pdf_view(&self) -> Option<&PdfReaderDocument> {
         Some(self)
     }
@@ -386,6 +421,20 @@ impl Document for PdfReaderDocument {
     fn pdf_view_mut(&mut self) -> Option<&mut PdfReaderDocument> {
         Some(self)
     }
+}
+
+/// Converts engine outline rows into chapter targets. Out-of-range pages are
+/// dropped so a damaged outline cannot create an unreachable row.
+fn pdf_chapters(outline: &[PdfOutlineEntry], page_count: usize) -> Vec<Chapter> {
+    outline
+        .iter()
+        .filter(|entry| entry.page_index < page_count)
+        .map(|entry| Chapter {
+            title: entry.title.clone(),
+            depth: entry.depth,
+            target: ChapterTarget::PdfPage(entry.page_index),
+        })
+        .collect()
 }
 
 /// Pixel width used for a scanned page image.
@@ -544,6 +593,86 @@ mod tests {
                 rgba: vec![255, 0, 0, 255, 0, 255, 0, 255],
             })
         }
+    }
+
+    struct OutlineEngine {
+        pages: Vec<PdfPage>,
+        outline: Vec<PdfOutlineEntry>,
+    }
+
+    impl PdfEngine for OutlineEngine {
+        fn page_count(&self) -> usize {
+            self.pages.len()
+        }
+
+        fn page(&self, index: usize) -> Result<PdfPage, PdfError> {
+            Ok(self.pages[index].clone())
+        }
+
+        fn render_page(&self, _index: usize, _target_width: u32) -> Result<PdfPageImage, PdfError> {
+            Ok(PdfPageImage {
+                width: 1,
+                height: 1,
+                rgba: vec![255, 255, 255, 255],
+            })
+        }
+
+        fn outline(&self) -> Vec<PdfOutlineEntry> {
+            self.outline.clone()
+        }
+    }
+
+    #[test]
+    fn outline_bookmarks_become_page_chapters_and_jump_lazily() {
+        let engine = OutlineEngine {
+            pages: vec![
+                page(&["Opening page."]),
+                page(&["Middle page."]),
+                page(&["Closing page."]),
+            ],
+            outline: vec![
+                PdfOutlineEntry {
+                    title: "Opening".to_owned(),
+                    depth: 0,
+                    page_index: 0,
+                },
+                PdfOutlineEntry {
+                    title: "Closing".to_owned(),
+                    depth: 0,
+                    page_index: 2,
+                },
+                PdfOutlineEntry {
+                    title: "Off the end".to_owned(),
+                    depth: 0,
+                    page_index: 9,
+                },
+            ],
+        };
+
+        let mut document = PdfReaderDocument::from_lazy_engine(Box::new(engine)).unwrap();
+
+        assert_eq!(
+            document.chapters(),
+            [
+                Chapter {
+                    title: "Opening".to_owned(),
+                    depth: 0,
+                    target: ChapterTarget::PdfPage(0),
+                },
+                Chapter {
+                    title: "Closing".to_owned(),
+                    depth: 0,
+                    target: ChapterTarget::PdfPage(2),
+                },
+            ]
+        );
+        assert!(document.pages()[2].is_pending());
+
+        assert_eq!(
+            document.first_paragraph_on_or_after_page(2).unwrap(),
+            Some(2)
+        );
+        assert!(document.pages()[2].is_text());
     }
 
     #[test]

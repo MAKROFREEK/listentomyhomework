@@ -4,13 +4,18 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::app_data::{AppData, content_hash, write_atomic};
+use crate::chapters::{self, Chapter};
 use crate::epub_reader::{EpubReaderDocument, EpubReaderError};
 use crate::library::Format;
-use crate::paragraph;
 use crate::pdf_reader::{self, PdfReaderDocument, PdfReaderError};
 
 pub trait Document {
     fn paragraphs(&self) -> &[String];
+
+    /// Chapter targets in reading order. Empty when the format has none.
+    fn chapters(&self) -> &[Chapter] {
+        &[]
+    }
 
     /// Returns the PDF reading view when this document is a PDF.
     fn pdf_view(&self) -> Option<&PdfReaderDocument> {
@@ -81,11 +86,16 @@ impl std::error::Error for DocumentError {
 
 struct LoadedDocument {
     paragraphs: Vec<String>,
+    chapters: Vec<Chapter>,
 }
 
 impl Document for LoadedDocument {
     fn paragraphs(&self) -> &[String] {
         &self.paragraphs
+    }
+
+    fn chapters(&self) -> &[Chapter] {
+        &self.chapters
     }
 }
 
@@ -116,8 +126,14 @@ pub fn load(path: &Path, app_data: &AppData) -> Result<Box<dyn Document>, Docume
 
     let text = read_or_create_parsed_cache(path, bytes, &hash, app_data)?;
 
+    let (paragraphs, chapters) = match Format::from_path(path) {
+        Some(Format::Markdown) => chapters::markdown(&text),
+        _ => chapters::plain_text(&text),
+    };
+
     Ok(Box::new(LoadedDocument {
-        paragraphs: paragraph::segment(&text),
+        paragraphs,
+        chapters,
     }))
 }
 
@@ -276,6 +292,25 @@ mod tests {
             ["Chapter One", "Hello from a single chapter."]
         );
         assert!(document.epub_view().is_some());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn markdown_headings_load_as_chapters() {
+        let root = temp_root("markdown-chapters");
+        let app_data = AppData::from_root(&root);
+        let source = write_source(&root, "book.md", "# One\nBody.\n\n## Two ##\nMore.");
+
+        let document = load(&source, &app_data).unwrap();
+
+        assert_eq!(
+            document.paragraphs(),
+            ["# One", "Body.", "## Two ##", "More."]
+        );
+        assert_eq!(document.chapters().len(), 2);
+        assert_eq!(document.chapters()[0].title, "One");
+        assert_eq!(document.chapters()[1].depth, 1);
 
         fs::remove_dir_all(root).unwrap();
     }

@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use listentomyhomework::app_data::AppData;
-use listentomyhomework::pdf::{PDFIUM_LIBRARY_ENV, PdfEngine, PdfError, PdfiumEngine};
+use listentomyhomework::pdf::{
+    PDFIUM_LIBRARY_ENV, PdfEngine, PdfError, PdfOutlineEntry, PdfiumEngine,
+};
 use listentomyhomework::pdf_layout;
 
 fn fixture() -> PathBuf {
@@ -101,6 +103,34 @@ fn page_index_out_of_bounds_is_a_typed_error() {
             page_count: 2
         }
     ));
+}
+
+#[test]
+fn nested_pdf_outline_entries_report_titles_depths_and_pages() {
+    let Some(engine) = open_pdf("outline.pdf") else {
+        return;
+    };
+
+    assert_eq!(
+        engine.outline(),
+        [
+            PdfOutlineEntry {
+                title: "Opening".to_owned(),
+                depth: 0,
+                page_index: 0,
+            },
+            PdfOutlineEntry {
+                title: "Section One".to_owned(),
+                depth: 1,
+                page_index: 1,
+            },
+            PdfOutlineEntry {
+                title: "Closing".to_owned(),
+                depth: 0,
+                page_index: 2,
+            },
+        ]
+    );
 }
 
 #[test]

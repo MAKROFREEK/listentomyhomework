@@ -6,9 +6,32 @@ Type: task
 
 **Blocked by:** 04 (chapter detection per format), 49 (EPUB read-aloud slice)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] `[` and `]` move to the previous and next chapter.
 - [ ] The TOC overlay lists chapters and jumps on selection.
 - [ ] The menu exposes the same chapter navigation.
 - [ ] Behaviour is defined for documents without chapters.
+
+## Comments
+
+Implementation is in place. `chapters::Chapter` / `ChapterTarget` carry a title,
+TOC depth, and either a paragraph target or a lazy PDF page target. `Document`
+exposes `chapters()`.
+
+- EPUB flattens the parsed TOC and falls back to linear spine chapters.
+- PDF reads nested bookmarks through `PdfEngine::outline`; the page target is
+  resolved with `ensure_through` only when the user jumps.
+- Markdown detects ATX and setext headings before paragraph grouping.
+- TXT detects conservative `Chapter`/`Part`/`Book`/`Volume`/`Section` labels.
+- `[`/`]`, Menu Previous/Next chapter, and the Contents overlay share one
+  navigation path. Documents without chapters show `No chapters in this
+  document.`
+
+Automated coverage pins EPUB nested TOC order and fallback titles, PDF outline
+extraction against `tests/fixtures/pdf/outline.pdf`, lazy PDF chapter jumps,
+Markdown and TXT detection, navigation edges, and duplicate-target collapse.
+
+Manual script: `.agents/docs/manual-chapters.md`. It is waiting for the user's
+run. Ticket 49's manual script is also still pending, so ticket 50 is not marked
+resolved yet.

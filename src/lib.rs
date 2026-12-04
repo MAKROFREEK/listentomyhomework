@@ -2,6 +2,7 @@ pub mod app;
 pub mod app_data;
 pub mod audio_cache;
 pub mod audio_output;
+pub mod chapters;
 pub mod document;
 pub mod epub;
 pub mod epub_blocks;

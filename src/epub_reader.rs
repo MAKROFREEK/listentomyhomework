@@ -3,6 +3,7 @@
 use std::fmt;
 use std::path::Path;
 
+use crate::chapters::{self, Chapter};
 use crate::document::Document;
 use crate::epub::{EpubDocument, EpubError};
 use crate::epub_blocks::{BlockKind, parse_chapter};
@@ -24,6 +25,7 @@ pub struct EpubReaderDocument {
     blocks: Vec<EpubBlock>,
     paragraphs: Vec<String>,
     chapter_paragraph_starts: Vec<usize>,
+    chapters: Vec<Chapter>,
 }
 
 #[derive(Debug)]
@@ -101,6 +103,7 @@ impl EpubReaderDocument {
         }
 
         Ok(Self {
+            chapters: chapters::epub_chapters(&epub, &chapter_paragraph_starts, paragraphs.len()),
             epub,
             blocks,
             paragraphs,
@@ -134,6 +137,10 @@ impl Document for EpubReaderDocument {
         &self.paragraphs
     }
 
+    fn chapters(&self) -> &[Chapter] {
+        &self.chapters
+    }
+
     fn epub_view(&self) -> Option<&EpubReaderDocument> {
         Some(self)
     }
@@ -141,9 +148,9 @@ impl Document for EpubReaderDocument {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
+    use crate::chapters::ChapterTarget;
+    use std::path::PathBuf;
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -281,6 +288,46 @@ mod tests {
 
             assert_eq!(speech_words, display_words, "paragraph {paragraph}");
         }
+    }
+
+    #[test]
+    fn chapters_flatten_the_nested_toc_to_speech_paragraphs() {
+        let document = EpubReaderDocument::open(&fixture("multi.epub")).unwrap();
+
+        assert_eq!(
+            document.chapters(),
+            [
+                Chapter {
+                    title: "Chapter One".to_owned(),
+                    depth: 0,
+                    target: ChapterTarget::Paragraph(0),
+                },
+                Chapter {
+                    title: "Chapter Two".to_owned(),
+                    depth: 0,
+                    target: ChapterTarget::Paragraph(2),
+                },
+                Chapter {
+                    title: "Chapter Three".to_owned(),
+                    depth: 1,
+                    target: ChapterTarget::Paragraph(4),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn an_epub_without_a_toc_falls_back_to_spine_chapters() {
+        let mut epub = EpubDocument::open(&fixture("multi.epub")).unwrap();
+        epub.toc.clear();
+        for chapter in &mut epub.chapters {
+            chapter.title = None;
+        }
+        let document = EpubReaderDocument::from_document(epub).unwrap();
+
+        assert_eq!(document.chapters().len(), 3);
+        assert_eq!(document.chapters()[0].title, "chapter1");
+        assert_eq!(document.chapters()[2].target, ChapterTarget::Paragraph(4));
     }
 
     #[test]

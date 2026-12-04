@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use pdfium_render::prelude::{
-    FPDF_DOCUMENT, FPDF_PAGE, FPDF_STRUCTELEMENT, PdfDocument, PdfRenderConfig, Pdfium,
-    PdfiumError, PdfiumLibraryBindings, PdfiumLibraryBindingsAccessor,
+    FPDF_DOCUMENT, FPDF_PAGE, FPDF_STRUCTELEMENT, PdfBookmark, PdfDocument, PdfRenderConfig,
+    Pdfium, PdfiumError, PdfiumLibraryBindings, PdfiumLibraryBindingsAccessor,
 };
 
 use crate::app_data::AppData;
@@ -72,6 +72,14 @@ pub struct PdfPageImage {
     pub rgba: Vec<u8>,
 }
 
+/// One document-outline row with its destination page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PdfOutlineEntry {
+    pub title: String,
+    pub depth: usize,
+    pub page_index: usize,
+}
+
 /// Seam over a PDF extraction backend. Reading order and paragraph
 /// reconstruction belong to the caller, not the engine.
 pub trait PdfEngine {
@@ -81,6 +89,12 @@ pub trait PdfEngine {
     /// Renders one page to RGBA8 at the requested pixel width. Scanned pages
     /// use this instead of a text layer.
     fn render_page(&self, index: usize, target_width: u32) -> Result<PdfPageImage, PdfError>;
+
+    /// Document outline in depth-first reading order. Empty when the PDF has
+    /// no usable outline.
+    fn outline(&self) -> Vec<PdfOutlineEntry> {
+        Vec::new()
+    }
 }
 
 #[derive(Debug)]
@@ -458,6 +472,62 @@ impl PdfEngine for PdfiumEngine {
             rgba: bitmap.as_rgba_bytes(),
         })
     }
+
+    fn outline(&self) -> Vec<PdfOutlineEntry> {
+        let mut entries = Vec::new();
+        let mut top = self.document.bookmarks().root();
+        let mut visited = 0;
+
+        while let Some(bookmark) = top {
+            if visited >= 10_000 {
+                break;
+            }
+            visited += 1;
+            collect_outline(&bookmark, 0, &mut entries);
+            top = bookmark.next_sibling();
+        }
+
+        entries
+    }
+}
+
+fn collect_outline(bookmark: &PdfBookmark<'_>, depth: usize, entries: &mut Vec<PdfOutlineEntry>) {
+    if depth > 64 {
+        return;
+    }
+
+    let title = bookmark
+        .title()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !title.is_empty()
+        && let Some(page_index) = bookmark_page(bookmark)
+    {
+        entries.push(PdfOutlineEntry {
+            title,
+            depth,
+            page_index,
+        });
+    }
+
+    for child in bookmark.iter_direct_children() {
+        collect_outline(&child, depth + 1, entries);
+    }
+}
+
+fn bookmark_page(bookmark: &PdfBookmark<'_>) -> Option<usize> {
+    if let Some(destination) = bookmark.destination()
+        && let Ok(page) = destination.page_index()
+    {
+        return Some(page as usize);
+    }
+
+    let action = bookmark.action()?;
+    let local = action.as_local_destination_action()?;
+    let destination = local.destination().ok()?;
+    destination.page_index().ok().map(|page| page as usize)
 }
 
 /// Paths tried in order when no explicit PDFium library is supplied.

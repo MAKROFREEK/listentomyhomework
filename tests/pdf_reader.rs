@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use listentomyhomework::app_data::AppData;
+use listentomyhomework::chapters::{Chapter, ChapterTarget};
 use listentomyhomework::document::Document;
 use listentomyhomework::pdf::{PDFIUM_LIBRARY_ENV, PdfError};
 use listentomyhomework::pdf_reader::{PdfReaderDocument, PdfReaderError};
@@ -63,6 +64,41 @@ fn columns_keep_their_reading_order() {
         paragraphs.last().is_some_and(|text| text.contains("Right")),
         "{paragraphs:?}"
     );
+}
+
+#[test]
+fn an_outline_pdf_exposes_page_chapters_and_jumps_lazily() {
+    let Some(mut document) = open_pdf("outline.pdf") else {
+        return;
+    };
+
+    assert_eq!(
+        document.chapters(),
+        [
+            Chapter {
+                title: "Opening".to_owned(),
+                depth: 0,
+                target: ChapterTarget::PdfPage(0),
+            },
+            Chapter {
+                title: "Section One".to_owned(),
+                depth: 1,
+                target: ChapterTarget::PdfPage(1),
+            },
+            Chapter {
+                title: "Closing".to_owned(),
+                depth: 0,
+                target: ChapterTarget::PdfPage(2),
+            },
+        ]
+    );
+    assert!(document.pages()[2].is_pending());
+
+    assert_eq!(
+        document.first_paragraph_on_or_after_page(2).unwrap(),
+        Some(2)
+    );
+    assert!(document.pages()[2].is_text());
 }
 
 #[test]

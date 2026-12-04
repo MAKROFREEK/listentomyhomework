@@ -8,6 +8,7 @@ use eframe::egui;
 use crate::app_data::{AppData, content_hash};
 use crate::audio_cache::AudioCache;
 use crate::audio_output::AudioOutput;
+use crate::chapters::{Chapter, ChapterTarget};
 use crate::document::{self, Document};
 use crate::epub_blocks::{BlockKind, InlineSpan};
 use crate::epub_reader::EpubBlock;
@@ -41,6 +42,12 @@ enum ScrollRequest {
     Bottom,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ChapterPosition {
+    Paragraph(usize),
+    PdfPage(usize),
+}
+
 struct OpenDocument {
     record: DocumentRecord,
     content: Option<Box<dyn Document>>,
@@ -59,6 +66,8 @@ struct TransportInput {
 struct ReadingInput {
     next: bool,
     previous: bool,
+    previous_chapter: bool,
+    next_chapter: bool,
     word_forward: bool,
     word_back: bool,
     word_end: bool,
@@ -77,6 +86,7 @@ pub struct ReaderApp {
     show_about: bool,
     show_recents: bool,
     show_models: bool,
+    show_chapters: bool,
     volume: f32,
     speed_percent: u16,
     voice: String,
@@ -91,6 +101,7 @@ pub struct ReaderApp {
     reading: ReadingState,
     player: Option<PlaybackPlayer>,
     scroll_offset: f32,
+    scroll_to_cursor: bool,
     recents: Vec<DocumentRecord>,
     error: Option<String>,
     startup: Option<Instant>,
@@ -113,6 +124,7 @@ impl Default for ReaderApp {
             show_about: false,
             show_recents: false,
             show_models: false,
+            show_chapters: false,
             volume: 1.0,
             speed_percent: 100,
             voice: DEFAULT_VOICE_BLEND.to_owned(),
@@ -127,6 +139,7 @@ impl Default for ReaderApp {
             reading: ReadingState::default(),
             player: None,
             scroll_offset: 0.0,
+            scroll_to_cursor: false,
             recents: Vec::new(),
             error: None,
             startup: None,
@@ -237,6 +250,8 @@ impl ReaderApp {
                     .map_or(0, |document| document.paragraphs().len());
                 self.reading.open(count);
                 self.scroll_offset = 0.0;
+                self.scroll_to_cursor = false;
+                self.show_chapters = false;
                 self.paragraph_heights.clear();
                 self.layout_font_size = 0.0;
                 self.layout_width = 0.0;
@@ -291,6 +306,74 @@ impl ReaderApp {
             .paragraphs()
             .get(cursor)
             .map(|paragraph| paragraph.as_str())
+    }
+
+    fn chapters(&self) -> &[Chapter] {
+        self.current
+            .as_ref()
+            .and_then(|open| open.content.as_deref())
+            .map_or(&[], Document::chapters)
+    }
+
+    fn current_chapter_position(&self, document: &dyn Document) -> Option<ChapterPosition> {
+        let paragraph = self
+            .player
+            .as_ref()
+            .and_then(PlaybackPlayer::highlight)
+            .map(|position| position.paragraph)
+            .or_else(|| self.reading.browse_cursor())?;
+
+        document
+            .pdf_view()
+            .map_or(Some(ChapterPosition::Paragraph(paragraph)), |pdf| {
+                pdf.page_of_paragraph(paragraph)
+                    .map(ChapterPosition::PdfPage)
+            })
+    }
+
+    fn move_to_adjacent_chapter(&mut self, delta: isize) {
+        let Some(document) = self
+            .current
+            .as_ref()
+            .and_then(|open| open.content.as_deref())
+        else {
+            return;
+        };
+        let targets = chapter_positions(document.chapters());
+        let Some(target) =
+            adjacent_chapter(&targets, self.current_chapter_position(document), delta)
+        else {
+            return;
+        };
+        self.jump_to_chapter(target);
+    }
+
+    fn jump_to_chapter(&mut self, target: ChapterPosition) {
+        let paragraph = match target {
+            ChapterPosition::Paragraph(paragraph) => Some(paragraph),
+            ChapterPosition::PdfPage(page) => {
+                let result = self
+                    .current
+                    .as_mut()
+                    .and_then(|open| open.content.as_mut())
+                    .and_then(|document| document.pdf_view_mut())
+                    .map_or(Ok(None), |pdf| pdf.first_paragraph_on_or_after_page(page));
+                match result {
+                    Ok(paragraph) => paragraph,
+                    Err(error) => {
+                        self.error = Some(error.to_string());
+                        return;
+                    }
+                }
+            }
+        };
+        let Some(paragraph) = paragraph else {
+            return;
+        };
+
+        self.reading.set_cursor(paragraph, None);
+        self.scroll_to_cursor = true;
+        self.show_chapters = false;
     }
 
     fn ensure_player(&mut self) -> Option<&mut PlaybackPlayer> {
@@ -397,6 +480,40 @@ impl ReaderApp {
         self.voice = voice.clone();
         if let Some(player) = self.player.as_mut() {
             player.change_voice(&voice);
+        }
+    }
+
+    fn chapter_overlay(&mut self, ctx: &egui::Context) {
+        let chapters = self.chapters().to_vec();
+        let mut open = self.show_chapters;
+        let mut selected = None;
+
+        egui::Window::new("Contents")
+            .open(&mut open)
+            .resizable(false)
+            .default_width(420.0)
+            .show(ctx, |ui| {
+                if chapters.is_empty() {
+                    ui.label("No chapters in this document.");
+                    return;
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(480.0)
+                    .show(ui, |ui| {
+                        for (index, chapter) in chapters.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.add_space(chapter.depth as f32 * 16.0);
+                                if ui.selectable_label(false, &chapter.title).clicked() {
+                                    selected = Some(index);
+                                }
+                            });
+                        }
+                    });
+            });
+
+        self.show_chapters = open;
+        if let Some(chapter) = selected.and_then(|index| chapters.get(index)) {
+            self.jump_to_chapter(chapter_position(chapter.target));
         }
     }
 
@@ -509,6 +626,7 @@ impl ReaderApp {
             || self.handle_reading_input(ui, count),
             |offset| Some(ScrollRequest::Offset(offset)),
         );
+        let scroll_to_cursor = std::mem::take(&mut self.scroll_to_cursor);
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
         let snap_to_spoken = ui
             .ctx()
@@ -697,6 +815,17 @@ impl ReaderApp {
                 );
                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
             }
+
+            if scroll_to_cursor
+                && let Some(cursor) = browse_cursor
+                && let Some(&top) = offsets.get(cursor)
+            {
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(left, origin + top + READING_PADDING),
+                    egui::vec2(layout_width, heights[cursor].max(row_height)),
+                );
+                ui.scroll_to_rect(rect, Some(egui::Align::Center));
+            }
         });
 
         for (index, height) in measured {
@@ -720,6 +849,7 @@ impl ReaderApp {
             || self.handle_reading_input(ui, count),
             |offset| Some(ScrollRequest::Offset(offset)),
         );
+        let scroll_to_cursor = std::mem::take(&mut self.scroll_to_cursor);
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
         let snap_to_spoken = ui
             .ctx()
@@ -859,6 +989,20 @@ impl ReaderApp {
                 );
                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
             }
+
+            if scroll_to_cursor
+                && let Some(cursor) = browse_cursor
+                && let Some(block) = blocks
+                    .iter()
+                    .position(|block| block.paragraph == Some(cursor))
+                && let Some(&top) = offsets.get(block)
+            {
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(left, origin + top + READING_PADDING),
+                    egui::vec2(layout_width, heights[block].max(row_height)),
+                );
+                ui.scroll_to_rect(rect, Some(egui::Align::Center));
+            }
         });
 
         for (index, height) in measured {
@@ -882,6 +1026,7 @@ impl ReaderApp {
             || self.handle_reading_input(ui, count),
             |offset| Some(ScrollRequest::Offset(offset)),
         );
+        let scroll_to_cursor = std::mem::take(&mut self.scroll_to_cursor);
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
         let snap_to_spoken = ui
             .ctx()
@@ -1128,6 +1273,21 @@ impl ReaderApp {
                 );
                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
             }
+
+            if scroll_to_cursor
+                && let Some(cursor) = browse_cursor
+                && let Some(page_index) = pdf.page_of_paragraph(cursor)
+                && let Some(&top) = offsets.get(page_index)
+            {
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(
+                        ui.max_rect().left() + page_left,
+                        origin + top + READING_PADDING,
+                    ),
+                    egui::vec2(page_width, page_heights[page_index]),
+                );
+                ui.scroll_to_rect(rect, Some(egui::Align::Center));
+            }
         });
 
         self.pdf_textures = textures;
@@ -1151,6 +1311,12 @@ impl ReaderApp {
         }
         if input.previous {
             self.reading.move_browse_cursor(-1, count);
+        }
+        if input.previous_chapter {
+            self.move_to_adjacent_chapter(-1);
+        }
+        if input.next_chapter {
+            self.move_to_adjacent_chapter(1);
         }
 
         let word_count = self
@@ -1226,6 +1392,8 @@ impl ReadingInput {
             Self {
                 next: input.key_pressed(egui::Key::J) && plain,
                 previous: input.key_pressed(egui::Key::K) && plain,
+                previous_chapter: input.key_pressed(egui::Key::OpenBracket) && plain,
+                next_chapter: input.key_pressed(egui::Key::CloseBracket) && plain,
                 word_forward: input.key_pressed(egui::Key::W) && plain,
                 word_back: input.key_pressed(egui::Key::B) && plain,
                 word_end: input.key_pressed(egui::Key::E) && plain,
@@ -1830,6 +1998,46 @@ fn playback_schedule(document: &dyn Document) -> Vec<PlaybackBlock> {
     schedule
 }
 
+fn chapter_positions(chapters: &[Chapter]) -> Vec<ChapterPosition> {
+    let mut positions = chapters
+        .iter()
+        .map(|chapter| chapter_position(chapter.target))
+        .collect::<Vec<_>>();
+    positions.sort_unstable();
+    positions.dedup();
+    positions
+}
+
+fn chapter_position(target: ChapterTarget) -> ChapterPosition {
+    match target {
+        ChapterTarget::Paragraph(paragraph) => ChapterPosition::Paragraph(paragraph),
+        ChapterTarget::PdfPage(page) => ChapterPosition::PdfPage(page),
+    }
+}
+
+fn adjacent_chapter(
+    targets: &[ChapterPosition],
+    current: Option<ChapterPosition>,
+    delta: isize,
+) -> Option<ChapterPosition> {
+    let first = targets.first()?;
+
+    match (delta, current) {
+        (..0, Some(current)) => targets
+            .iter()
+            .rev()
+            .find(|target| **target < current)
+            .copied()
+            .or_else(|| (current < *first).then_some(*first)),
+        (..0, None) | (0.., None) => Some(*first),
+        (0.., Some(current)) => targets
+            .iter()
+            .find(|target| **target > current)
+            .copied()
+            .or_else(|| (current < *first).then_some(*first)),
+    }
+}
+
 fn load_document(library: &Library, path: &Path, now: i64) -> Result<DocumentRecord, String> {
     let path = std::fs::canonicalize(path)
         .map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
@@ -1952,6 +2160,27 @@ impl eframe::App for ReaderApp {
                         self.show_recents = true;
                         ui.close();
                     }
+                    ui.separator();
+                    let has_chapters = !self.chapters().is_empty();
+                    if ui
+                        .add_enabled(has_chapters, egui::Button::new("Previous chapter"))
+                        .clicked()
+                    {
+                        self.move_to_adjacent_chapter(-1);
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(has_chapters, egui::Button::new("Next chapter"))
+                        .clicked()
+                    {
+                        self.move_to_adjacent_chapter(1);
+                        ui.close();
+                    }
+                    if ui.button("Contents").clicked() {
+                        self.show_chapters = true;
+                        ui.close();
+                    }
+                    ui.separator();
                     if ui.button("Settings").clicked() {
                         self.show_models = true;
                         ui.close();
@@ -2057,6 +2286,10 @@ impl eframe::App for ReaderApp {
             if close {
                 self.show_recents = false;
             }
+        }
+
+        if self.show_chapters {
+            self.chapter_overlay(&ctx);
         }
 
         self.model_window(&ctx);
@@ -2178,12 +2411,12 @@ impl ReaderApp {
                     }
 
                     if !running {
-                        let label =
-                            if job.is_some() && job.as_ref().is_some_and(|job| job.finished) {
-                                "Download again"
-                            } else {
-                                "Download"
-                            };
+                        let label = if job.is_some() && job.as_ref().is_some_and(|job| job.finished)
+                        {
+                            "Download again"
+                        } else {
+                            "Download"
+                        };
                         if ui.button(label).clicked() {
                             start = true;
                         }
@@ -2222,9 +2455,7 @@ impl ReaderApp {
                 }
             });
 
-        if save_threads
-            && let Some(library) = &self.library
-        {
+        if save_threads && let Some(library) = &self.library {
             match library.set_inference_threads(threads) {
                 Ok(()) => self.inference_threads = Some(threads),
                 Err(error) => {
@@ -2322,7 +2553,10 @@ mod tests {
 
     #[test]
     fn paragraph_heights_scale_with_the_font_and_are_estimated_once() {
-        let paragraphs = vec!["A short paragraph.".to_owned(), "Another paragraph.".to_owned()];
+        let paragraphs = vec![
+            "A short paragraph.".to_owned(),
+            "Another paragraph.".to_owned(),
+        ];
         let mut heights = Vec::new();
         let mut font_size = 0.0;
         let mut width = 0.0;
@@ -2386,6 +2620,67 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_chapter_moves_to_the_nearest_target_without_wrapping() {
+        let targets = [
+            ChapterPosition::Paragraph(0),
+            ChapterPosition::Paragraph(2),
+            ChapterPosition::Paragraph(5),
+        ];
+
+        assert_eq!(
+            adjacent_chapter(&targets, Some(ChapterPosition::Paragraph(0)), 1),
+            Some(ChapterPosition::Paragraph(2))
+        );
+        assert_eq!(
+            adjacent_chapter(&targets, Some(ChapterPosition::Paragraph(3)), -1),
+            Some(ChapterPosition::Paragraph(2))
+        );
+        assert_eq!(
+            adjacent_chapter(&targets, Some(ChapterPosition::Paragraph(1)), 1),
+            Some(ChapterPosition::Paragraph(2))
+        );
+        assert_eq!(
+            adjacent_chapter(&targets, Some(ChapterPosition::Paragraph(0)), -1),
+            None
+        );
+        assert_eq!(
+            adjacent_chapter(&targets, Some(ChapterPosition::Paragraph(5)), 1),
+            None
+        );
+        assert_eq!(
+            adjacent_chapter(&targets, None, 1),
+            Some(ChapterPosition::Paragraph(0))
+        );
+        assert_eq!(adjacent_chapter(&[], None, 1), None);
+    }
+
+    #[test]
+    fn chapter_positions_sort_and_drop_duplicate_targets() {
+        let chapters = [
+            Chapter {
+                title: "Later".to_owned(),
+                depth: 0,
+                target: ChapterTarget::Paragraph(4),
+            },
+            Chapter {
+                title: "Earlier".to_owned(),
+                depth: 0,
+                target: ChapterTarget::Paragraph(1),
+            },
+            Chapter {
+                title: "Duplicate".to_owned(),
+                depth: 1,
+                target: ChapterTarget::Paragraph(1),
+            },
+        ];
+
+        assert_eq!(
+            chapter_positions(&chapters),
+            [ChapterPosition::Paragraph(1), ChapterPosition::Paragraph(4)]
+        );
+    }
+
+    #[test]
     fn epub_blocks_paint_at_every_zoom_extreme() {
         let document = crate::epub_reader::EpubReaderDocument::open(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/epub/rich.epub"),
@@ -2396,10 +2691,8 @@ mod tests {
             ui.set_width(640.0);
             for font_size in [8.0, 16.0, 40.0] {
                 for block in document.blocks() {
-                    let rect = egui::Rect::from_min_size(
-                        egui::pos2(0.0, 0.0),
-                        egui::vec2(640.0, 20.0),
-                    );
+                    let rect =
+                        egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(640.0, 20.0));
                     let painted = paint_epub_block(
                         ui,
                         block,
