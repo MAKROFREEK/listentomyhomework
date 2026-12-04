@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::pdf::PdfPage;
-use crate::pdf_layout::{self, PdfParagraph};
+use crate::pdf_layout::{self, PdfCharSource, PdfParagraph};
 use crate::pdf_skip;
 
 /// The minimum number of damaged characters before a page counts as an
@@ -39,7 +39,12 @@ impl std::error::Error for PdfTextError {}
 /// instead of producing mojibake narration.
 pub fn document(pages: &[PdfPage]) -> Result<Vec<PdfParagraph>, PdfTextError> {
     let mut paragraphs: Vec<PdfParagraph> = Vec::new();
-    let filtered = pdf_skip::document(pages);
+    let mut filtered = pdf_skip::document(pages);
+    for (page_index, page_lines) in filtered.iter_mut().enumerate() {
+        for line in page_lines {
+            line.page_index = page_index;
+        }
+    }
 
     for ((page_index, page), page_lines) in pages.iter().enumerate().zip(filtered) {
         if is_unreadable(page) {
@@ -73,12 +78,13 @@ pub fn document(pages: &[PdfPage]) -> Result<Vec<PdfParagraph>, PdfTextError> {
 /// Normalises one reconstructed paragraph for speech.
 pub fn normalize(paragraph: &PdfParagraph) -> PdfParagraph {
     let mut text = String::new();
+    let mut char_sources = Vec::new();
     for line in &paragraph.lines {
-        let line = normalize_fragment(&line.text);
+        let (line, line_sources) = normalize_line(line);
         if paragraph.verse {
-            append_verse_line(&mut text, &line);
+            append_verse_line(&mut text, &mut char_sources, &line, &line_sources);
         } else {
-            append_line(&mut text, &line);
+            append_line(&mut text, &mut char_sources, &line, &line_sources);
         }
     }
 
@@ -87,18 +93,92 @@ pub fn normalize(paragraph: &PdfParagraph) -> PdfParagraph {
         lines: paragraph.lines.clone(),
         column: paragraph.column,
         verse: paragraph.verse,
+        char_sources,
     }
 }
 
-fn append_verse_line(text: &mut String, line: &str) {
-    let line = line.trim();
+fn normalize_line(line: &pdf_layout::PdfLine) -> (String, Vec<Option<PdfCharSource>>) {
+    let mut text = String::new();
+    let mut sources = Vec::new();
+
+    for (position, character) in line.text.chars().enumerate() {
+        let source = line
+            .text_sources
+            .get(position)
+            .copied()
+            .flatten()
+            .and_then(|index| line.chars.get(index))
+            .map(|character| PdfCharSource {
+                page_index: line.page_index,
+                bounds: character.bounds,
+            });
+        push_normalized(&mut text, &mut sources, character, source);
+    }
+
+    (text, sources)
+}
+
+fn push_normalized(
+    text: &mut String,
+    sources: &mut Vec<Option<PdfCharSource>>,
+    character: char,
+    source: Option<PdfCharSource>,
+) {
+    match character {
+        'ﬀ' => push_text(text, sources, "ff", source),
+        'ﬁ' => push_text(text, sources, "fi", source),
+        'ﬂ' => push_text(text, sources, "fl", source),
+        'ﬃ' => push_text(text, sources, "ffi", source),
+        'ﬄ' => push_text(text, sources, "ffl", source),
+        'ﬅ' | 'ﬆ' => push_text(text, sources, "st", source),
+        '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' | '\u{2032}' => {
+            push_character(text, sources, '\'', source);
+        }
+        '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{201F}' | '\u{2033}' => {
+            push_character(text, sources, '"', source);
+        }
+        '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}' | '\u{2015}'
+        | '\u{2212}' => push_character(text, sources, '-', source),
+        '\u{00AD}' => {}
+        _ => push_character(text, sources, character, source),
+    }
+}
+
+fn push_text(
+    text: &mut String,
+    sources: &mut Vec<Option<PdfCharSource>>,
+    value: &str,
+    source: Option<PdfCharSource>,
+) {
+    text.push_str(value);
+    sources.extend(std::iter::repeat_n(source, value.chars().count()));
+}
+
+fn push_character(
+    text: &mut String,
+    sources: &mut Vec<Option<PdfCharSource>>,
+    character: char,
+    source: Option<PdfCharSource>,
+) {
+    text.push(character);
+    sources.push(source);
+}
+
+fn append_verse_line(
+    text: &mut String,
+    sources: &mut Vec<Option<PdfCharSource>>,
+    line: &str,
+    line_sources: &[Option<PdfCharSource>],
+) {
     if line.is_empty() {
         return;
     }
     if !text.is_empty() {
         text.push('\n');
+        sources.push(None);
     }
     text.push_str(line);
+    sources.extend_from_slice(line_sources);
 }
 
 /// Returns true when a page's extracted text is too damaged to narrate.
@@ -156,54 +236,36 @@ fn mojibake_markers(text: &str) -> usize {
         .sum()
 }
 
-fn normalize_fragment(text: &str) -> String {
-    let mut normalized = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            'ﬀ' => normalized.push_str("ff"),
-            'ﬁ' => normalized.push_str("fi"),
-            'ﬂ' => normalized.push_str("fl"),
-            'ﬃ' => normalized.push_str("ffi"),
-            'ﬄ' => normalized.push_str("ffl"),
-            'ﬅ' | 'ﬆ' => normalized.push_str("st"),
-            '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' | '\u{2032}' => {
-                normalized.push('\'');
-            }
-            '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{201F}' | '\u{2033}' => {
-                normalized.push('"');
-            }
-            '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}' | '\u{2015}'
-            | '\u{2212}' => {
-                normalized.push('-');
-            }
-            '\u{00AD}' => {}
-            _ => normalized.push(character),
-        }
-    }
-    normalized
-}
-
-fn append_line(text: &mut String, line: &str) {
-    let line = line.trim();
+fn append_line(
+    text: &mut String,
+    sources: &mut Vec<Option<PdfCharSource>>,
+    line: &str,
+    line_sources: &[Option<PdfCharSource>],
+) {
     if line.is_empty() {
         return;
     }
 
     if text.is_empty() {
         text.push_str(line);
+        sources.extend_from_slice(line_sources);
         return;
     }
 
     if ends_with_word_hyphen(text) {
         if starts_lowercase(line) {
             text.pop();
+            sources.pop();
         }
         text.push_str(line);
+        sources.extend_from_slice(line_sources);
         return;
     }
 
     text.push(' ');
+    sources.push(None);
     text.push_str(line);
+    sources.extend_from_slice(line_sources);
 }
 
 fn ends_with_word_hyphen(text: &str) -> bool {
@@ -254,7 +316,12 @@ fn continues_across_page(previous: &PdfParagraph, next: &PdfParagraph) -> bool {
 }
 
 fn merge(previous: &mut PdfParagraph, next: PdfParagraph) {
-    append_line(&mut previous.text, &next.text);
+    append_line(
+        &mut previous.text,
+        &mut previous.char_sources,
+        &next.text,
+        &next.char_sources,
+    );
     previous.lines.extend(next.lines);
 }
 

@@ -10,6 +10,20 @@ pub struct PdfLine {
     pub column: usize,
     pub spans_columns: bool,
     pub chars: Vec<PdfChar>,
+    /// Page index for the line. `pdf_layout` is page-local, so this starts at
+    /// zero and the document assembler assigns the real page.
+    pub page_index: usize,
+    /// One entry per character in `text`: the index into `chars`. Inserted
+    /// spaces have no source character.
+    pub text_sources: Vec<Option<usize>>,
+}
+
+/// The source position of one spoken character. Bounds are in PDF points on
+/// the page named by `page_index`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PdfCharSource {
+    pub page_index: usize,
+    pub bounds: PdfBox,
 }
 
 /// A reconstructed visual paragraph. Lines stay attached for verse and
@@ -21,6 +35,10 @@ pub struct PdfParagraph {
     pub column: usize,
     /// True when the lines form verse, so line breaks carry meaning.
     pub verse: bool,
+    /// One entry per character in `text`: the PDF character box that produced
+    /// it. Inserted spaces, hyphens removed by de-hyphenation, and verse
+    /// newlines have no box.
+    pub char_sources: Vec<Option<PdfCharSource>>,
 }
 
 /// Reconstructs lines in geometric reading order: spanning lines first when
@@ -253,18 +271,38 @@ fn starts_new_paragraph(previous: &PdfLine, line: &PdfLine, body_left: &[f32]) -
 
 fn make_paragraph(lines: Vec<PdfLine>) -> PdfParagraph {
     let column = lines.first().map(|line| line.column).unwrap_or(0);
-    let text = lines
-        .iter()
-        .map(|line| line.text.as_str())
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let mut text = String::new();
+    let mut char_sources = Vec::new();
+
+    for line in &lines {
+        if line.text.is_empty() {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+            char_sources.push(None);
+        }
+        for (position, character) in line.text.chars().enumerate() {
+            text.push(character);
+            char_sources.push(
+                line.text_sources
+                    .get(position)
+                    .copied()
+                    .flatten()
+                    .map(|source| PdfCharSource {
+                        page_index: line.page_index,
+                        bounds: line.chars[source].bounds,
+                    }),
+            );
+        }
+    }
 
     PdfParagraph {
         text,
         lines,
         column,
         verse: false,
+        char_sources,
     }
 }
 
@@ -374,7 +412,7 @@ fn cluster_lines(chars: &[PdfChar], ranks: Option<&[Option<usize>]>) -> Vec<(usi
                 .iter()
                 .map(|(_, item)| item.clone())
                 .collect::<Vec<_>>();
-            let text = line_text(&characters);
+            let (text, text_sources) = line_text_and_sources(&characters);
             if text.is_empty() {
                 return None;
             }
@@ -409,6 +447,8 @@ fn cluster_lines(chars: &[PdfChar], ranks: Option<&[Option<usize>]>) -> Vec<(usi
                     column: 0,
                     spans_columns: false,
                     chars: characters,
+                    page_index: 0,
+                    text_sources,
                 },
             ))
         })
@@ -425,11 +465,14 @@ fn horizontal_gap(character: &PdfChar, left: f32, right: f32) -> f32 {
     }
 }
 
-pub(crate) fn line_text(chars: &[PdfChar]) -> String {
+/// Builds the line text and, for every emitted character, the index of the
+/// source character in `chars`. Inserted spaces map to no source.
+pub(crate) fn line_text_and_sources(chars: &[PdfChar]) -> (String, Vec<Option<usize>>) {
     let mut text = String::new();
+    let mut sources = Vec::new();
     let mut previous: Option<&PdfChar> = None;
 
-    for character in chars {
+    for (index, character) in chars.iter().enumerate() {
         if let Some(previous) = previous {
             let gap = character.bounds.left - previous.bounds.right;
             let threshold = 0.18 * character.font_size.max(previous.font_size).max(1.0);
@@ -439,13 +482,26 @@ pub(crate) fn line_text(chars: &[PdfChar]) -> String {
                 && !text.ends_with(' ')
             {
                 text.push(' ');
+                sources.push(None);
             }
         }
         text.push(character.text);
+        sources.push(Some(index));
         previous = Some(character);
     }
 
-    text.trim().to_owned()
+    let leading = text.chars().count() - text.trim_start().chars().count();
+    let trimmed = text.trim().chars().count();
+    if leading > 0 || trimmed < text.chars().count() {
+        text = text.chars().skip(leading).take(trimmed).collect::<String>();
+        sources = sources
+            .into_iter()
+            .skip(leading)
+            .take(trimmed)
+            .collect::<Vec<_>>();
+    }
+
+    (text, sources)
 }
 
 fn union_bounds(bounds: impl Iterator<Item = PdfBox>) -> PdfBox {

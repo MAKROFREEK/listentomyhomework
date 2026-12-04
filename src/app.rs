@@ -10,6 +10,9 @@ use crate::audio_output::AudioOutput;
 use crate::document::{self, Document};
 use crate::library::{DocumentRecord, Format, Library};
 use crate::model_assets::{DownloadJob, MODEL_LICENSE, MODEL_LICENSE_URL, ModelStore, total_size};
+use crate::pdf::PdfBox;
+use crate::pdf_layout::PdfCharSource;
+use crate::pdf_reader::{PdfReaderDocument, ReaderPage};
 use crate::perf::{PerfAction, PerfRun};
 use crate::playback_session::{PlaybackBlock, PlaybackPlayer, StartTarget};
 use crate::reading::{ReadingState, word_ranges};
@@ -24,6 +27,7 @@ const SPEED_MIN_PERCENT: u16 = 50;
 const SPEED_MAX_PERCENT: u16 = 200;
 const PERF_SCROLL_STEP: f32 = 32.0;
 const PARAGRAPH_GAP: f32 = 8.0;
+const PDF_PAGE_GAP: f32 = 24.0;
 const READING_PADDING: f32 = 16.0;
 const PARAGRAPH_MARGIN: f32 = 6.0;
 
@@ -232,7 +236,7 @@ impl ReaderApp {
     }
 
     fn load_reading_document(&mut self, record: &DocumentRecord) -> Option<Box<dyn Document>> {
-        if !matches!(record.format, Format::Txt | Format::Markdown) {
+        if !matches!(record.format, Format::Txt | Format::Markdown | Format::Pdf) {
             return None;
         }
 
@@ -449,6 +453,17 @@ impl ReaderApp {
     }
 
     fn reading_view(&mut self, ui: &mut egui::Ui) {
+        if self
+            .current
+            .as_ref()
+            .and_then(|open| open.content.as_ref())
+            .and_then(|document| document.pdf_view())
+            .is_some()
+        {
+            self.pdf_reading_view(ui);
+            return;
+        }
+
         let count = self.paragraph_count();
         let scroll_request = self.perf_scroll.take().map_or_else(
             || self.handle_reading_input(ui, count),
@@ -659,6 +674,194 @@ impl ReaderApp {
         }
     }
 
+    fn pdf_reading_view(&mut self, ui: &mut egui::Ui) {
+        let count = self.paragraph_count();
+        let scroll_request = self.perf_scroll.take().map_or_else(
+            || self.handle_reading_input(ui, count),
+            |offset| Some(ScrollRequest::Offset(offset)),
+        );
+        let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
+        let snap_to_spoken = ui
+            .ctx()
+            .input(|input| input.key_pressed(egui::Key::Z) && plain_key(input));
+        let Some(pdf) = self
+            .current
+            .as_ref()
+            .and_then(|open| open.content.as_ref())
+            .and_then(|document| document.pdf_view())
+        else {
+            return;
+        };
+
+        let browse_cursor = self.reading.browse_cursor();
+        let word_cursor = self.reading.word_cursor();
+        let zoom = self.reading.zoom();
+        let layout_width = (ui.available_width() - READING_PADDING * 2.0).max(1.0);
+        let page_width = (layout_width * zoom).max(1.0);
+        let pages = pdf.pages();
+        let page_heights = pages
+            .iter()
+            .map(|page| {
+                if page.width > 0.0 {
+                    page_width * page.height / page.width
+                } else {
+                    page_width
+                }
+            })
+            .collect::<Vec<_>>();
+        let offsets = page_offsets(&page_heights);
+        let total_height = match (offsets.last(), page_heights.last()) {
+            (Some(top), Some(height)) => top + height + READING_PADDING * 2.0,
+            _ => READING_PADDING * 2.0,
+        };
+        let content_width = (page_width + READING_PADDING * 2.0).max(ui.available_width());
+        let page_left = ((content_width - page_width) / 2.0).max(0.0);
+        let accent = ui.visuals().selection.stroke.color;
+
+        let mut scroll = egui::ScrollArea::both()
+            .id_salt("reading_view")
+            .auto_shrink([false, false]);
+        if let Some(request) = &scroll_request {
+            let offset = match request {
+                ScrollRequest::Offset(offset) => *offset,
+                ScrollRequest::Bottom => total_height,
+            };
+            scroll = scroll.vertical_scroll_offset(offset);
+        }
+
+        let mut click_action = None;
+        let mut spoken_rect = None;
+        let output = scroll.show_viewport(ui, |ui, viewport| {
+            ui.set_width(content_width);
+            ui.set_height(total_height);
+            let origin = ui.max_rect().top();
+            let view_min = viewport.min.y - 200.0;
+            let view_max = viewport.max.y + 200.0;
+            let first = first_visible_paragraph(&offsets, &page_heights, view_min);
+            let last = last_visible_paragraph(&offsets, view_max, pages.len());
+
+            for page in &pages[first..last] {
+                let top = origin + offsets[page.index] + READING_PADDING;
+                let page_rect = egui::Rect::from_min_size(
+                    egui::pos2(ui.max_rect().left() + page_left, top),
+                    egui::vec2(page_width, page_heights[page.index]),
+                );
+                let scale = if page.width > 0.0 {
+                    page_width / page.width
+                } else {
+                    1.0
+                };
+                ui.painter()
+                    .rect_filled(page_rect, 2.0, egui::Color32::WHITE);
+
+                for page_paragraph in &page.paragraphs {
+                    let paragraph = page_paragraph.paragraph;
+                    let selected = browse_cursor == Some(paragraph);
+                    let playback = highlight
+                        .as_ref()
+                        .filter(|highlight| highlight.paragraph == paragraph);
+
+                    if playback.is_some() {
+                        paint_paragraph_highlight(
+                            ui.painter(),
+                            page,
+                            page_rect,
+                            scale,
+                            &page_paragraph.lines,
+                        );
+                    }
+
+                    let text = pdf.paragraphs().get(paragraph).map(String::as_str);
+                    let words = text.map(word_ranges).unwrap_or_default();
+                    let word_range = selected
+                        .then_some(word_cursor)
+                        .flatten()
+                        .and_then(|word| words.get(word).cloned());
+                    let playback_range = playback.map(|highlight| highlight.source.clone());
+
+                    for range in [word_range.clone(), playback_range].into_iter().flatten() {
+                        paint_word_highlight(
+                            ui.painter(),
+                            page,
+                            page_rect,
+                            scale,
+                            pdf.paragraph_sources(paragraph),
+                            range,
+                        );
+                    }
+
+                    for line in &page_paragraph.lines {
+                        let font_size = (line.font_size * scale).max(1.0);
+                        let galley = ui.painter().layout(
+                            line.text.clone(),
+                            egui::FontId::proportional(font_size),
+                            egui::Color32::BLACK,
+                            f32::INFINITY,
+                        );
+                        let baseline = page_rect.top() + (page.height - line.baseline) * scale;
+                        let position = egui::pos2(
+                            page_rect.left() + line.bounds.left * scale,
+                            baseline - font_size,
+                        );
+                        ui.painter().galley(position, galley, egui::Color32::BLACK);
+                    }
+
+                    if selected {
+                        paint_paragraph_cursor(
+                            ui.painter(),
+                            page,
+                            page_rect,
+                            scale,
+                            &page_paragraph.lines,
+                            accent,
+                        );
+                    }
+
+                    if playback.is_some() && snap_to_spoken {
+                        spoken_rect = Some(page_rect);
+                    }
+                }
+
+                let response = ui.interact(
+                    page_rect,
+                    ui.scope_id().with(("pdf_page", page.index)),
+                    egui::Sense::click(),
+                );
+                if response.clicked()
+                    && let Some(position) = response.interact_pointer_pos()
+                {
+                    click_action = pdf_click_target(pdf, page, page_rect, scale, position);
+                }
+            }
+
+            if snap_to_spoken
+                && spoken_rect.is_none()
+                && let Some(highlight) = &highlight
+                && let Some(page_index) = pdf.page_of_paragraph(highlight.paragraph)
+                && let Some(&top) = offsets.get(page_index)
+            {
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(
+                        ui.max_rect().left() + page_left,
+                        origin + top + READING_PADDING,
+                    ),
+                    egui::vec2(page_width, page_heights[page_index]),
+                );
+                ui.scroll_to_rect(rect, Some(egui::Align::Center));
+            }
+        });
+
+        self.scroll_offset = output.state.unclamped_offset().y;
+
+        if snap_to_spoken && let Some(rect) = spoken_rect {
+            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+        }
+
+        if let Some((paragraph, word)) = click_action {
+            self.play_from(paragraph, word);
+        }
+    }
+
     fn handle_reading_input(&mut self, ui: &egui::Ui, count: usize) -> Option<ScrollRequest> {
         let input = ReadingInput::read(ui.ctx());
         let page_height = ui.available_height();
@@ -811,6 +1014,102 @@ fn paragraph_offsets(heights: &[f32]) -> Vec<f32> {
         top += height + PARAGRAPH_GAP;
     }
     offsets
+}
+
+fn page_offsets(heights: &[f32]) -> Vec<f32> {
+    let mut offsets = Vec::with_capacity(heights.len());
+    let mut top = 0.0;
+    for height in heights {
+        offsets.push(top);
+        top += height + PDF_PAGE_GAP;
+    }
+    offsets
+}
+
+fn pdf_rect(page: &ReaderPage, page_rect: egui::Rect, scale: f32, bounds: PdfBox) -> egui::Rect {
+    egui::Rect::from_min_max(
+        egui::pos2(
+            page_rect.left() + bounds.left * scale,
+            page_rect.top() + (page.height - bounds.top) * scale,
+        ),
+        egui::pos2(
+            page_rect.left() + bounds.right * scale,
+            page_rect.top() + (page.height - bounds.bottom) * scale,
+        ),
+    )
+}
+
+fn paint_paragraph_highlight(
+    painter: &egui::Painter,
+    page: &ReaderPage,
+    page_rect: egui::Rect,
+    scale: f32,
+    lines: &[crate::pdf_layout::PdfLine],
+) {
+    for line in lines {
+        painter.rect_filled(
+            pdf_rect(page, page_rect, scale, line.bounds).expand(2.0),
+            3.0,
+            paragraph_highlight(),
+        );
+    }
+}
+
+fn paint_word_highlight(
+    painter: &egui::Painter,
+    page: &ReaderPage,
+    page_rect: egui::Rect,
+    scale: f32,
+    sources: Option<&[Option<PdfCharSource>]>,
+    range: Range<usize>,
+) {
+    let Some(sources) = sources.and_then(|sources| sources.get(range)) else {
+        return;
+    };
+
+    for source in sources.iter().flatten() {
+        if source.page_index == page.index {
+            painter.rect_filled(
+                pdf_rect(page, page_rect, scale, source.bounds).expand(1.0),
+                2.0,
+                word_highlight(),
+            );
+        }
+    }
+}
+
+fn paint_paragraph_cursor(
+    painter: &egui::Painter,
+    page: &ReaderPage,
+    page_rect: egui::Rect,
+    scale: f32,
+    lines: &[crate::pdf_layout::PdfLine],
+    accent: egui::Color32,
+) {
+    for line in lines {
+        painter.rect_stroke(
+            pdf_rect(page, page_rect, scale, line.bounds).expand(2.0),
+            1.0,
+            egui::Stroke::new(1.5, accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+fn pdf_click_target(
+    pdf: &PdfReaderDocument,
+    page: &ReaderPage,
+    page_rect: egui::Rect,
+    scale: f32,
+    position: egui::Pos2,
+) -> Option<(usize, Option<usize>)> {
+    if scale <= 0.0 {
+        return None;
+    }
+
+    let x = (position.x - page_rect.left()) / scale;
+    let y = page.height - (position.y - page_rect.top()) / scale;
+    pdf.target_at(page.index, x, y)
 }
 
 fn first_visible_paragraph(offsets: &[f32], heights: &[f32], view_min: f32) -> usize {
@@ -1398,6 +1697,13 @@ mod tests {
         let offsets = paragraph_offsets(&[100.0, 50.0, 20.0]);
 
         assert_eq!(offsets, vec![0.0, 108.0, 166.0]);
+    }
+
+    #[test]
+    fn page_offsets_include_the_gap_between_pages() {
+        let offsets = page_offsets(&[100.0, 50.0]);
+
+        assert_eq!(offsets, vec![0.0, 124.0]);
     }
 
     #[test]

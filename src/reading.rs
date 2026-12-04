@@ -40,6 +40,10 @@ impl ReadingState {
         BASE_FONT_SIZE * self.zoom
     }
 
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
     pub fn is_dark(&self) -> bool {
         self.dark
     }

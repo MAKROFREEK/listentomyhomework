@@ -32,6 +32,10 @@ impl PdfBox {
     pub fn height(&self) -> f32 {
         self.top - self.bottom
     }
+
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.left && x <= self.right && y >= self.bottom && y <= self.top
+    }
 }
 
 /// One extracted character and the geometry needed to reconstruct reading
@@ -455,6 +459,8 @@ mod tests {
 
         assert_eq!(bounds.width(), 4.0);
         assert_eq!(bounds.height(), 12.0);
+        assert!(bounds.contains(12.0, 26.0));
+        assert!(!bounds.contains(9.9, 26.0));
     }
 
     #[test]

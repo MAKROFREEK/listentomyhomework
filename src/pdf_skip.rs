@@ -92,8 +92,10 @@ fn strip_superscripts(lines: Vec<PdfLine>) -> Vec<PdfLine> {
                 return None;
             }
 
-            line.text = pdf_layout::line_text(&chars);
+            let (text, text_sources) = pdf_layout::line_text_and_sources(&chars);
+            line.text = text;
             line.chars = chars;
+            line.text_sources = text_sources;
             (!line.text.is_empty()).then_some(line)
         })
         .collect()

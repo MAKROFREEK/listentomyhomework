@@ -6,9 +6,15 @@ use std::path::{Path, PathBuf};
 use crate::app_data::{AppData, content_hash, write_atomic};
 use crate::library::Format;
 use crate::paragraph;
+use crate::pdf_reader::{self, PdfReaderDocument, PdfReaderError};
 
 pub trait Document {
     fn paragraphs(&self) -> &[String];
+
+    /// Returns the PDF reading view when this document is a PDF.
+    fn pdf_view(&self) -> Option<&PdfReaderDocument> {
+        None
+    }
 }
 
 #[derive(Debug)]
@@ -16,6 +22,10 @@ pub enum DocumentError {
     UnsupportedFormat(PathBuf),
     Io { path: PathBuf, source: io::Error },
     InvalidUtf8(PathBuf),
+    Pdf {
+        path: PathBuf,
+        source: PdfReaderError,
+    },
 }
 
 impl fmt::Display for DocumentError {
@@ -30,6 +40,9 @@ impl fmt::Display for DocumentError {
             Self::InvalidUtf8(path) => {
                 write!(formatter, "Document is not UTF-8: {}", path.display())
             }
+            Self::Pdf { path, source } => {
+                write!(formatter, "Cannot read PDF {}: {source}", path.display())
+            }
         }
     }
 }
@@ -38,6 +51,7 @@ impl std::error::Error for DocumentError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io { source, .. } => Some(source),
+            Self::Pdf { source, .. } => Some(source),
             _ => None,
         }
     }
@@ -56,6 +70,14 @@ impl Document for LoadedDocument {
 pub fn load(path: &Path, app_data: &AppData) -> Result<Box<dyn Document>, DocumentError> {
     match Format::from_path(path) {
         Some(Format::Txt | Format::Markdown) => {}
+        Some(Format::Pdf) => {
+            return pdf_reader::PdfReaderDocument::open(path, app_data)
+                .map(|document| Box::new(document) as Box<dyn Document>)
+                .map_err(|source| DocumentError::Pdf {
+                    path: path.to_owned(),
+                    source,
+                });
+        }
         _ => return Err(DocumentError::UnsupportedFormat(path.to_owned())),
     }
 
@@ -228,7 +250,7 @@ mod tests {
     fn unsupported_formats_return_a_typed_error() {
         let root = temp_root("unsupported");
         let app_data = AppData::from_root(&root);
-        let source = write_source(&root, "book.pdf", "not really a PDF");
+        let source = write_source(&root, "book.docx", "not a document");
 
         let error = load(&source, &app_data).err().unwrap();
 
