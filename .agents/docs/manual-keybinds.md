@@ -82,4 +82,5 @@ Open **Menu > Keybindings**.
 - A conflicting key is rejected before saving, and the old binding stays.
 - Reset one and Reset all both persist.
 - The help overlay reflects the active bindings, not a hard-coded list.
+- Action labels, binding buttons, and Reset buttons line up in columns.
 - Closing the keybind window while capturing does not leave keys blocked.

@@ -35,4 +35,5 @@ fixed-width binding buttons and a dedicated Reset column, so action labels,
 bindings, and reset buttons line up. Follow-up cursor-follow and `0`/`$`
 requests are recorded in ticket 66.
 
-Resolved in the commit that follows this comment.
+Resolved in `a646529` (keybind editor in `bc39773`, alignment follow-up in
+`a646529`).
