@@ -60,5 +60,23 @@ fn a_real_block_is_synthesized_cached_and_replayed() {
     assert!(blended.audio.starts_with(b"fLaC"));
     assert!(blended.timing.len() >= 8, "timing: {:?}", blended.timing);
 
+    let long = "qzxwv ".repeat(100);
+    let long_block = worker
+        .request(TtsRequest::new(
+            "tts-worker-smoke-long",
+            &long,
+            "af_heart",
+            100,
+        ))
+        .wait()
+        .unwrap();
+
+    assert!(long_block.audio.starts_with(b"fLaC"));
+    assert!(
+        long_block.timing.len() >= 50,
+        "long block timing: {}",
+        long_block.timing.len()
+    );
+
     let _ = std::fs::remove_dir_all(&cache_root);
 }

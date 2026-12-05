@@ -354,6 +354,20 @@ impl SpeechSynthesizer for KokoroSynthesizer {
         voice: &str,
         speed: f32,
     ) -> Result<SynthesizedTtsBlock, TtsError> {
+        self.synthesize_span(text, voice, speed)
+    }
+}
+
+impl KokoroSynthesizer {
+    /// Synthesizes one span. A span whose phoneme tokens exceed the voice row
+    /// table is split at a word boundary and stitched back together, so a
+    /// long TTS block cannot fail on the 510-row voice pack.
+    fn synthesize_span(
+        &mut self,
+        text: &str,
+        voice: &str,
+        speed: f32,
+    ) -> Result<SynthesizedTtsBlock, TtsError> {
         let tokenized = self
             .g2p
             .tokenize(text)
@@ -365,10 +379,13 @@ impl SpeechSynthesizer for KokoroSynthesizer {
             ));
         }
         if tokens.len() >= VOICE_ROWS {
-            return Err(TtsError::Synthesis(format!(
-                "{} tokens exceeds the {VOICE_ROWS}-row voice pack",
-                tokens.len()
-            )));
+            let Some(split) = split_synthesis_text(text) else {
+                return Err(TtsError::Synthesis(format!(
+                    "{} tokens exceeds the {VOICE_ROWS}-row voice pack",
+                    tokens.len()
+                )));
+            };
+            return self.synthesize_split_regions(text, split, voice, speed);
         }
 
         let style = voice_style(&self.voices, voice, tokens.len())?;
@@ -384,6 +401,54 @@ impl SpeechSynthesizer for KokoroSynthesizer {
             timing,
         })
     }
+
+    fn synthesize_split_regions(
+        &mut self,
+        text: &str,
+        split: usize,
+        voice: &str,
+        speed: f32,
+    ) -> Result<SynthesizedTtsBlock, TtsError> {
+        let byte = text
+            .char_indices()
+            .nth(split)
+            .map_or(text.len(), |(byte, _)| byte);
+        let (left, right) = text.split_at(byte);
+        let left_offset = left.chars().count();
+
+        let mut left_result = self.synthesize_span(left, voice, speed)?;
+        let mut right_result = self.synthesize_span(right, voice, speed)?;
+
+        let sample_offset = left_result.waveform.len();
+        left_result.waveform.append(&mut right_result.waveform);
+        for word in &mut right_result.timing {
+            word.start_sample += sample_offset;
+            word.end_sample += sample_offset;
+            word.source = (word.source.start + left_offset)..(word.source.end + left_offset);
+        }
+        left_result.timing.append(&mut right_result.timing);
+
+        Ok(left_result)
+    }
+}
+
+/// Chooses a word start near the middle of the span. A single long word falls
+/// back to a character split so the caller always makes progress.
+fn split_synthesis_text(text: &str) -> Option<usize> {
+    let count = text.chars().count();
+    if count < 2 {
+        return None;
+    }
+    let half = count / 2;
+    let words = crate::reading::word_ranges(text);
+
+    words
+        .iter()
+        .skip(1)
+        .map(|range| range.start)
+        .filter(|start| *start > 0 && *start < count)
+        .min_by_key(|start| start.abs_diff(half))
+        .or(Some(half))
 }
 
 fn voice_path(voices: &Path, voice: &str) -> PathBuf {
@@ -537,6 +602,22 @@ mod tests {
 
     fn request(text: &str) -> TtsRequest {
         TtsRequest::new("content", text, "af_heart", 100)
+    }
+
+    #[test]
+    fn split_synthesis_text_prefers_a_middle_word_boundary() {
+        let text = "one two three four";
+        let split = split_synthesis_text(text).unwrap();
+        let byte = text.char_indices().nth(split).unwrap().0;
+
+        assert_eq!(&text[..byte], "one two ");
+        assert_eq!(split, 8);
+    }
+
+    #[test]
+    fn split_synthesis_text_makes_progress_on_a_single_word() {
+        assert_eq!(split_synthesis_text("abcdefghij"), Some(5));
+        assert_eq!(split_synthesis_text("a"), None);
     }
 
     #[test]

@@ -24,3 +24,11 @@ Unit tests pin one aligned display block per speech paragraph, identical word
 ranges for display and speech text, and a playback schedule that covers every
 EPUB paragraph in the multi-chapter fixture. The manual script is
 `.agents/docs/manual-epub-reader.md`; it is waiting for the user's run.
+
+Follow-up from the user's crash report while pressing Space on that Markdown
+file: synthesis of one long TTS block failed with `536 tokens exceeds the
+510-row voice pack`. `KokoroSynthesizer` now splits an over-limit span at a
+word boundary, synthesizes both halves, and stitches waveform plus timing with
+the correct sample and source offsets. The real-model smoke now covers a long
+block. The other known first-Play hazard remains: a debug build loads the model
+synchronously and can lose the window; use a release build for playback checks.
