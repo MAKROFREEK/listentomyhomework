@@ -8,7 +8,7 @@ license = "GPL-3.0-or-later"
 claxon = "0.4.3"
 cpal = "0.18.2"
 directories = "6.0.0"
-eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+eframe = { version = "0.38.0", default-features = false, features = ["clipboard", "wgpu", "default_fonts", "x11", "wayland"] }
 epub = "2.1.6"
 flacenc = { version = "0.5.1", default-features = false }
 misaki-rs = { version = "=0.11.0", default-features = false }
