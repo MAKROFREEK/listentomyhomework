@@ -8,6 +8,7 @@ pub mod epub;
 pub mod epub_blocks;
 pub mod epub_reader;
 pub mod g2p;
+pub mod keymap;
 pub mod kokoro;
 pub mod library;
 pub mod model_assets;

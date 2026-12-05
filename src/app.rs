@@ -12,6 +12,7 @@ use crate::chapters::{Chapter, ChapterTarget};
 use crate::document::{self, Document};
 use crate::epub_blocks::{BlockKind, InlineSpan};
 use crate::epub_reader::EpubBlock;
+use crate::keymap::{Action, Binding, Capture, Keymap, capture_binding};
 use crate::library::{DocumentRecord, Format, Library};
 use crate::model_assets::{DownloadJob, MODEL_LICENSE, MODEL_LICENSE_URL, ModelStore, total_size};
 use crate::pdf::PdfBox;
@@ -87,6 +88,12 @@ pub struct ReaderApp {
     show_recents: bool,
     show_models: bool,
     show_chapters: bool,
+    show_keybinds: bool,
+    show_help: bool,
+    capturing: Option<Action>,
+    keybind_error: Option<String>,
+    keys_blocked: bool,
+    keymap: Keymap,
     volume: f32,
     speed_percent: u16,
     voice: String,
@@ -125,6 +132,12 @@ impl Default for ReaderApp {
             show_recents: false,
             show_models: false,
             show_chapters: false,
+            show_keybinds: false,
+            show_help: false,
+            capturing: None,
+            keybind_error: None,
+            keys_blocked: false,
+            keymap: Keymap::default(),
             volume: 1.0,
             speed_percent: 100,
             voice: DEFAULT_VOICE_BLEND.to_owned(),
@@ -209,9 +222,43 @@ impl ReaderApp {
                     }
                 }
                 self.library = Some(library);
+                if let Some(library) = self.library.as_ref() {
+                    match library.keybinds() {
+                        Ok(entries) => self.keymap = Keymap::from_entries(entries),
+                        Err(error) => {
+                            self.error = Some(format!("Cannot read keybindings: {error}"));
+                        }
+                    }
+                }
                 self.refresh_recents();
             }
             Err(error) => self.error = Some(format!("Cannot open the library: {error}")),
+        }
+    }
+
+    fn save_keymap(&mut self) {
+        let Some(library) = self.library.as_ref() else {
+            return;
+        };
+        if let Err(error) = library.set_keybinds(&self.keymap.entries()) {
+            self.error = Some(format!("Cannot save keybindings: {error}"));
+        }
+    }
+
+    fn apply_captured_binding(&mut self, action: Action, binding: Binding) {
+        match self.keymap.bind(action, binding) {
+            Ok(()) => {
+                self.keybind_error = None;
+                self.capturing = None;
+                self.save_keymap();
+            }
+            Err(conflict) => {
+                self.keybind_error = Some(format!(
+                    "{} is already bound to {}.",
+                    binding.label(),
+                    conflict.label()
+                ));
+            }
         }
     }
 
@@ -517,6 +564,92 @@ impl ReaderApp {
         }
     }
 
+    fn keybind_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_keybinds;
+        let mut capture = None;
+        let mut reset = None;
+        let mut reset_all = false;
+
+        egui::Window::new("Keybindings")
+            .open(&mut open)
+            .resizable(false)
+            .default_width(560.0)
+            .show(ctx, |ui| {
+                ui.label("Click a binding, then press the new key. Escape cancels.");
+                if let Some(error) = &self.keybind_error {
+                    ui.colored_label(egui::Color32::RED, error);
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(420.0)
+                    .show(ui, |ui| {
+                        for action in Action::ALL {
+                            ui.horizontal(|ui| {
+                                ui.set_min_width(240.0);
+                                ui.label(action.label());
+                                let label = if self.capturing == Some(*action) {
+                                    "Press a key...".to_owned()
+                                } else {
+                                    self.keymap.binding(*action).label()
+                                };
+                                if ui.button(label).clicked() {
+                                    capture = Some(*action);
+                                }
+                                if ui.small_button("Reset").clicked() {
+                                    reset = Some(*action);
+                                }
+                            });
+                        }
+                    });
+                if ui.button("Reset all").clicked() {
+                    reset_all = true;
+                }
+            });
+
+        self.show_keybinds = open;
+        if !self.show_keybinds {
+            self.capturing = None;
+            self.keybind_error = None;
+        }
+        if let Some(action) = capture {
+            self.capturing = Some(action);
+            self.keybind_error = None;
+        }
+        if let Some(action) = reset {
+            self.keymap.reset(action);
+            self.keybind_error = None;
+            self.save_keymap();
+        }
+        if reset_all {
+            self.keymap.reset_all();
+            self.capturing = None;
+            self.keybind_error = None;
+            self.save_keymap();
+        }
+    }
+
+    fn help_overlay(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_help;
+
+        egui::Window::new("Keyboard shortcuts")
+            .open(&mut open)
+            .resizable(false)
+            .default_width(420.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(520.0)
+                    .show(ui, |ui| {
+                        for action in Action::ALL {
+                            ui.horizontal(|ui| {
+                                ui.monospace(self.keymap.binding(*action).label());
+                                ui.label(action.label());
+                            });
+                        }
+                    });
+            });
+
+        self.show_help = open;
+    }
+
     fn voice_menu(&mut self, ui: &mut egui::Ui) {
         let active = self.voice.clone();
         ui.menu_button(format!("Voice: {}", voice_button_label(&active)), |ui| {
@@ -628,9 +761,9 @@ impl ReaderApp {
         );
         let scroll_to_cursor = std::mem::take(&mut self.scroll_to_cursor);
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
-        let snap_to_spoken = ui
-            .ctx()
-            .input(|input| input.key_pressed(egui::Key::Z) && plain_key(input));
+        let snap_to_spoken = !self.keys_blocked
+            && self.capturing.is_none()
+            && self.keymap.action_pressed(ui.ctx(), Action::Snap);
         let Some(document) = self.current.as_ref().and_then(|open| open.content.as_ref()) else {
             return;
         };
@@ -851,9 +984,9 @@ impl ReaderApp {
         );
         let scroll_to_cursor = std::mem::take(&mut self.scroll_to_cursor);
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
-        let snap_to_spoken = ui
-            .ctx()
-            .input(|input| input.key_pressed(egui::Key::Z) && plain_key(input));
+        let snap_to_spoken = !self.keys_blocked
+            && self.capturing.is_none()
+            && self.keymap.action_pressed(ui.ctx(), Action::Snap);
         let Some(epub) = self
             .current
             .as_ref()
@@ -1028,9 +1161,9 @@ impl ReaderApp {
         );
         let scroll_to_cursor = std::mem::take(&mut self.scroll_to_cursor);
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
-        let snap_to_spoken = ui
-            .ctx()
-            .input(|input| input.key_pressed(egui::Key::Z) && plain_key(input));
+        let snap_to_spoken = !self.keys_blocked
+            && self.capturing.is_none()
+            && self.keymap.action_pressed(ui.ctx(), Action::Snap);
         let zoom = self.reading.zoom();
         let layout_width = (ui.available_width() - READING_PADDING * 2.0).max(1.0);
         let page_width = (layout_width * zoom).max(1.0);
@@ -1303,7 +1436,10 @@ impl ReaderApp {
     }
 
     fn handle_reading_input(&mut self, ui: &egui::Ui, count: usize) -> Option<ScrollRequest> {
-        let input = ReadingInput::read(ui.ctx());
+        if self.capturing.is_some() || self.keys_blocked {
+            return None;
+        }
+        let input = ReadingInput::read(ui.ctx(), &self.keymap, true);
         let page_height = ui.available_height();
 
         if input.next {
@@ -1365,53 +1501,47 @@ impl ReaderApp {
 }
 
 impl TransportInput {
-    fn read(context: &egui::Context) -> Self {
-        context.input(|input| {
-            let plain = plain_key(input);
+    fn read(context: &egui::Context, keymap: &Keymap, enabled: bool) -> Self {
+        let pressed = |action| enabled && keymap.action_pressed(context, action);
 
-            Self {
-                play_pause: input.key_pressed(egui::Key::Space) && plain,
-                restart: input.key_pressed(egui::Key::Enter) && plain,
-                seek_back: input.key_pressed(egui::Key::H) && plain,
-                seek_forward: input.key_pressed(egui::Key::L) && plain,
-                clear_cursor: input.key_pressed(egui::Key::Escape),
-                slower: input.key_pressed(egui::Key::Comma) && plain && !input.modifiers.shift,
-                faster: input.key_pressed(egui::Key::Period) && plain && !input.modifiers.shift,
-            }
-        })
+        Self {
+            play_pause: pressed(Action::PlayPause),
+            restart: pressed(Action::Restart),
+            seek_back: pressed(Action::SeekBack),
+            seek_forward: pressed(Action::SeekForward),
+            clear_cursor: pressed(Action::ClearCursor),
+            slower: pressed(Action::Slower),
+            faster: pressed(Action::Faster),
+        }
     }
 }
 
 impl ReadingInput {
-    fn read(context: &egui::Context) -> Self {
-        context.input(|input| {
-            let plain = plain_key(input);
-            let plus = input.key_pressed(egui::Key::Plus)
-                || (input.key_pressed(egui::Key::Equals) && input.modifiers.shift);
+    fn read(context: &egui::Context, keymap: &Keymap, enabled: bool) -> Self {
+        let pressed = |action| enabled && keymap.action_pressed(context, action);
 
-            Self {
-                next: input.key_pressed(egui::Key::J) && plain,
-                previous: input.key_pressed(egui::Key::K) && plain,
-                previous_chapter: input.key_pressed(egui::Key::OpenBracket) && plain,
-                next_chapter: input.key_pressed(egui::Key::CloseBracket) && plain,
-                word_forward: input.key_pressed(egui::Key::W) && plain,
-                word_back: input.key_pressed(egui::Key::B) && plain,
-                word_end: input.key_pressed(egui::Key::E) && plain,
-                first: input.key_pressed(egui::Key::G) && plain && !input.modifiers.shift,
-                last: input.key_pressed(egui::Key::G) && input.modifiers.shift,
-                half_down: input.modifiers.command && input.key_pressed(egui::Key::D),
-                half_up: input.modifiers.command && input.key_pressed(egui::Key::U),
-                zoom_in: plus && plain,
-                zoom_out: input.key_pressed(egui::Key::Minus) && plain,
-                reset_zoom: input.key_pressed(egui::Key::Num0) && plain,
-                zoom_delta: input.zoom_delta(),
-            }
-        })
+        Self {
+            next: pressed(Action::NextParagraph),
+            previous: pressed(Action::PreviousParagraph),
+            previous_chapter: pressed(Action::PreviousChapter),
+            next_chapter: pressed(Action::NextChapter),
+            word_forward: pressed(Action::NextWord),
+            word_back: pressed(Action::PreviousWord),
+            word_end: pressed(Action::WordEnd),
+            first: pressed(Action::FirstParagraph),
+            last: pressed(Action::LastParagraph),
+            half_down: pressed(Action::HalfPageDown),
+            half_up: pressed(Action::HalfPageUp),
+            zoom_in: pressed(Action::ZoomIn),
+            zoom_out: pressed(Action::ZoomOut),
+            reset_zoom: pressed(Action::ResetZoom),
+            zoom_delta: if enabled {
+                context.input(|input| input.zoom_delta())
+            } else {
+                1.0
+            },
+        }
     }
-}
-
-fn plain_key(input: &egui::InputState) -> bool {
-    !input.modifiers.command && !input.modifiers.ctrl
 }
 
 fn sync_paragraph_heights(
@@ -2071,6 +2201,22 @@ impl eframe::App for ReaderApp {
         let frame_started = Instant::now();
         let ctx = ui.ctx().clone();
 
+        self.keys_blocked = false;
+        let was_capturing = self.capturing.is_some();
+        if let Some(action) = self.capturing {
+            match capture_binding(&ctx) {
+                Capture::Binding(binding) => self.apply_captured_binding(action, binding),
+                Capture::Cancelled => {
+                    self.capturing = None;
+                    self.keybind_error = None;
+                }
+                Capture::Pending => {}
+            }
+        }
+        if was_capturing {
+            self.keys_blocked = true;
+        }
+
         let perf_action = self.perf.as_mut().map(PerfRun::begin_frame);
         match perf_action {
             Some(PerfAction::Scroll) => {
@@ -2103,7 +2249,8 @@ impl eframe::App for ReaderApp {
             _ => {}
         }
 
-        let transport = TransportInput::read(&ctx);
+        let input_enabled = self.capturing.is_none() && !self.keys_blocked;
+        let transport = TransportInput::read(&ctx, &self.keymap, input_enabled);
         if transport.clear_cursor {
             self.reading.clear_cursor();
         }
@@ -2130,17 +2277,23 @@ impl eframe::App for ReaderApp {
             self.toggle_playback();
         }
 
-        if ctx.input(|input| input.key_pressed(egui::Key::Q)) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-
-        if ctx.input(|input| input.key_pressed(egui::Key::F)) {
-            self.fullscreen = !self.fullscreen;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
-        }
-
-        if ctx.input(|input| input.key_pressed(egui::Key::T) && plain_key(input)) {
-            self.reading.toggle_theme();
+        if input_enabled {
+            if self.keymap.action_pressed(&ctx, Action::Quit) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            if self.keymap.action_pressed(&ctx, Action::Open) {
+                self.open_dialog();
+            }
+            if self.keymap.action_pressed(&ctx, Action::Help) {
+                self.show_help = !self.show_help;
+            }
+            if self.keymap.action_pressed(&ctx, Action::Fullscreen) {
+                self.fullscreen = !self.fullscreen;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+            }
+            if self.keymap.action_pressed(&ctx, Action::Theme) {
+                self.reading.toggle_theme();
+            }
         }
 
         ctx.set_visuals(if self.reading.is_dark() {
@@ -2178,6 +2331,14 @@ impl eframe::App for ReaderApp {
                     }
                     if ui.button("Contents").clicked() {
                         self.show_chapters = true;
+                        ui.close();
+                    }
+                    if ui.button("Keybindings").clicked() {
+                        self.show_keybinds = true;
+                        ui.close();
+                    }
+                    if ui.button("Help").clicked() {
+                        self.show_help = true;
                         ui.close();
                     }
                     ui.separator();
@@ -2290,6 +2451,12 @@ impl eframe::App for ReaderApp {
 
         if self.show_chapters {
             self.chapter_overlay(&ctx);
+        }
+        if self.show_keybinds {
+            self.keybind_window(&ctx);
+        }
+        if self.show_help {
+            self.help_overlay(&ctx);
         }
 
         self.model_window(&ctx);

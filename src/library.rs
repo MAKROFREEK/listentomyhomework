@@ -191,11 +191,9 @@ impl Library {
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
         use rusqlite::OptionalExtension;
         self.conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = ?1",
-                [key],
-                |row| row.get(0),
-            )
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+                row.get(0)
+            })
             .optional()
     }
 
@@ -219,6 +217,26 @@ impl Library {
 
     pub fn set_inference_threads(&self, threads: usize) -> Result<()> {
         self.set_setting(INFERENCE_THREADS_KEY, &threads.to_string())
+    }
+
+    pub fn keybinds(&self) -> Result<Vec<(String, String)>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT action, binding FROM keybinds ORDER BY action")?;
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    }
+
+    pub fn set_keybinds(&self, entries: &[(String, String)]) -> Result<()> {
+        self.conn.execute("DELETE FROM keybinds", [])?;
+        let mut statement = self
+            .conn
+            .prepare("INSERT INTO keybinds (action, binding) VALUES (?1, ?2)")?;
+        for (action, binding) in entries {
+            statement.execute(params![action, binding])?;
+        }
+        Ok(())
     }
 }
 
@@ -247,10 +265,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "ltmh-db-{label}-{}-{unique}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("ltmh-db-{label}-{}-{unique}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("library.db");
         (dir, path)
@@ -325,14 +341,43 @@ mod tests {
     }
 
     #[test]
+    fn keybinds_round_trip_and_replace_old_rows() {
+        let (dir, path) = temp_db("keybinds");
+        let library = Library::open(&path).unwrap();
+
+        assert!(library.keybinds().unwrap().is_empty());
+        library
+            .set_keybinds(&[
+                ("play_pause".to_owned(), "Ctrl+P".to_owned()),
+                ("theme".to_owned(), "Y".to_owned()),
+            ])
+            .unwrap();
+        assert_eq!(
+            library.keybinds().unwrap(),
+            [
+                ("play_pause".to_owned(), "Ctrl+P".to_owned()),
+                ("theme".to_owned(), "Y".to_owned()),
+            ]
+        );
+        library
+            .set_keybinds(&[("quit".to_owned(), "Ctrl+Q".to_owned())])
+            .unwrap();
+        assert_eq!(
+            library.keybinds().unwrap(),
+            [("quit".to_owned(), "Ctrl+Q".to_owned())]
+        );
+
+        drop(library);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn inference_threads_ignore_missing_and_malformed_values() {
         let (dir, path) = temp_db("threads");
         let library = Library::open(&path).unwrap();
 
         assert_eq!(library.inference_threads().unwrap(), None);
-        library
-            .set_setting(INFERENCE_THREADS_KEY, "many")
-            .unwrap();
+        library.set_setting(INFERENCE_THREADS_KEY, "many").unwrap();
         assert_eq!(library.inference_threads().unwrap(), None);
         library.set_inference_threads(6).unwrap();
         assert_eq!(library.inference_threads().unwrap(), Some(6));
@@ -358,9 +403,11 @@ mod tests {
         let library = Library::open(&path).unwrap();
         let value: String = library
             .connection()
-            .query_row("SELECT value FROM settings WHERE key = 'theme'", [], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'theme'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
 
         assert_eq!(library.schema_version().unwrap(), 1);
@@ -408,7 +455,10 @@ mod tests {
             Some(Format::Markdown)
         );
         assert_eq!(Format::from_path(Path::new("book.pdf")), Some(Format::Pdf));
-        assert_eq!(Format::from_path(Path::new("book.epub")), Some(Format::Epub));
+        assert_eq!(
+            Format::from_path(Path::new("book.epub")),
+            Some(Format::Epub)
+        );
         assert_eq!(Format::from_path(Path::new("book.doc")), None);
     }
 
@@ -464,10 +514,7 @@ mod tests {
             .open_document(Path::new("/tmp/alpha.txt"), "a2", Format::Txt, "alpha", 30)
             .unwrap();
 
-        assert_eq!(
-            paths(&library.recents().unwrap()),
-            [alpha.path, beta.path]
-        );
+        assert_eq!(paths(&library.recents().unwrap()), [alpha.path, beta.path]);
 
         drop(library);
         fs::remove_dir_all(dir).unwrap();
