@@ -443,6 +443,45 @@ mod tests {
     }
 
     #[test]
+    fn bare_n_and_shift_n_reach_the_search_actions() {
+        let keymap = Keymap::default();
+        let ctx = egui::Context::default();
+
+        ctx.begin_pass(egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::N,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        });
+        assert!(keymap.action_pressed(&ctx, Action::NextMatch));
+        assert!(!keymap.action_pressed(&ctx, Action::PreviousMatch));
+        let mut output = ctx.end_pass();
+        output.textures_delta.clear();
+
+        ctx.begin_pass(egui::RawInput {
+            events: vec![
+                egui::Event::ModifiersChanged(egui::Modifiers::SHIFT),
+                egui::Event::Key {
+                    key: Key::N,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::SHIFT,
+                },
+            ],
+            ..Default::default()
+        });
+        assert!(keymap.action_pressed(&ctx, Action::PreviousMatch));
+        assert!(!keymap.action_pressed(&ctx, Action::NextMatch));
+        let mut output = ctx.end_pass();
+        output.textures_delta.clear();
+    }
+
+    #[test]
     fn binding_encoding_round_trips() {
         for action in Action::ALL {
             let binding = action.default_binding();

@@ -149,6 +149,7 @@ pub struct ReaderApp {
     selection: Option<TextSelection>,
     search: SearchState,
     search_focus: bool,
+    search_text_focused: bool,
     relink: Option<DocumentRecord>,
     relink_error: Option<String>,
     error: Option<String>,
@@ -205,6 +206,7 @@ impl Default for ReaderApp {
             selection: None,
             search: SearchState::default(),
             search_focus: false,
+            search_text_focused: false,
             relink: None,
             relink_error: None,
             error: None,
@@ -625,6 +627,7 @@ impl ReaderApp {
         self.search.open();
         self.search.refresh(&paragraphs);
         self.search_focus = true;
+        self.search_text_focused = false;
         self.selection = None;
     }
 
@@ -653,6 +656,7 @@ impl ReaderApp {
                             .hint_text("Search this document")
                             .desired_width(280.0),
                     );
+                    self.search_text_focused = response.has_focus();
                     if self.search_focus {
                         response.request_focus();
                         self.search_focus = false;
@@ -694,6 +698,9 @@ impl ReaderApp {
                         jump = self.search.active_index();
                     }
                 });
+                if self.search_text_focused {
+                    ui.small("Press Enter to jump; n / N work after leaving the query field.");
+                }
             });
 
         self.search_focus = false;
@@ -702,6 +709,7 @@ impl ReaderApp {
         }
         if !open {
             self.search.close();
+            self.search_text_focused = false;
         }
         if let Some(index) = jump {
             self.jump_to_search_match(index);
@@ -869,6 +877,26 @@ impl ReaderApp {
         }
     }
 
+    /// True when the copy action fired this frame.
+    ///
+    /// egui-winit turns the default `Ctrl+C` into `Event::Copy` instead of a
+    /// `Key::C` press, so the keymap alone never sees it. Keep a remapped copy
+    /// action working through the keymap, and only claim the clipboard event
+    /// when no text widget owns focus.
+    fn copy_shortcut_pressed(&self, ctx: &egui::Context) -> bool {
+        if self.keymap.action_pressed(ctx, Action::Copy) {
+            return true;
+        }
+        self.keymap.binding(Action::Copy) == Binding::ctrl(egui::Key::C)
+            && ctx.memory(|memory| memory.focused().is_none())
+            && ctx.input(|input| {
+                input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::Copy))
+            })
+    }
+
     fn selection_text(&self) -> Option<String> {
         let selection = self.selection.as_ref()?;
         let open = self.current.as_ref()?;
@@ -935,6 +963,7 @@ impl ReaderApp {
                 self.relink_error = None;
                 self.selection = None;
                 self.search.clear();
+                self.search_text_focused = false;
                 self.show_bookmarks = false;
                 let content = self.load_reading_document(&record);
                 let count = content
@@ -1518,6 +1547,14 @@ impl ReaderApp {
                                     return;
                                 };
 
+                                if !store.present() {
+                                    ui.colored_label(
+                                        egui::Color32::RED,
+                                        "Download the Kokoro model and voices before playing.",
+                                    );
+                                    ui.separator();
+                                }
+
                                 let ready = store.present() && !running;
                                 ui.label(format!("Model path: {}", store.root().display()));
                                 if ready {
@@ -2016,6 +2053,7 @@ impl ReaderApp {
                                 if hit.drag_started()
                                     && let Some(position) = hit.interact_pointer_pos()
                                 {
+                                    surrender_text_focus(ui);
                                     selection = Some(TextSelection::new(TextPosition::new(
                                         index,
                                         char_at(&galley, position, text_rect.min),
@@ -2286,6 +2324,7 @@ impl ReaderApp {
                     && let Some(position) = hit.interact_pointer_pos()
                     && let Some((galley, text_pos)) = &painted.text
                 {
+                    surrender_text_focus(ui);
                     selection = Some(TextSelection::new(TextPosition::new(
                         paragraph,
                         char_at(galley, position, *text_pos),
@@ -2657,6 +2696,7 @@ impl ReaderApp {
                     && let Some((paragraph, character)) =
                         pdf_char_target(pdf, page, page_rect, scale, position)
                 {
+                    surrender_text_focus(ui);
                     selection = Some(TextSelection::new(TextPosition::new(paragraph, character)));
                 } else if response.dragged()
                     && let Some(position) = response.interact_pointer_pos()
@@ -3509,6 +3549,13 @@ fn pdf_char_target(
     pdf.char_at(page.index, x, y)
 }
 
+/// Drops keyboard focus so a closed Settings field cannot swallow `Ctrl+C`.
+fn surrender_text_focus(ui: &mut egui::Ui) {
+    if let Some(id) = ui.memory(|memory| memory.focused()) {
+        ui.memory_mut(|memory| memory.surrender_focus(id));
+    }
+}
+
 fn char_at(galley: &egui::Galley, position: egui::Pos2, origin: egui::Pos2) -> usize {
     galley.cursor_from_pos(position - origin).index.0
 }
@@ -3806,6 +3853,7 @@ impl eframe::App for ReaderApp {
         if transport.clear_cursor {
             if self.search.is_open() {
                 self.search.close();
+                self.search_text_focused = false;
             } else {
                 self.reading.clear_cursor();
             }
@@ -3864,26 +3912,31 @@ impl eframe::App for ReaderApp {
                     self.open_search();
                 }
             }
-            if self.keymap.action_pressed(&ctx, Action::NextMatch) && !self.search.is_open() {
+            if self.keymap.action_pressed(&ctx, Action::ToggleBookmark) {
+                self.toggle_bookmark();
+            }
+            if self.copy_shortcut_pressed(&ctx) {
+                let copied = self.selection_text().filter(|text| !text.is_empty());
+                if let Some(text) = copied {
+                    ctx.copy_text(text);
+                    self.notice = Some("Copied selection.".to_owned());
+                }
+            }
+        }
+
+        // Match navigation stays available while the Search window is open,
+        // unless its query field owns the keyboard.
+        if self.capturing.is_none() && (!self.search.is_open() || !self.search_text_focused) {
+            if self.keymap.action_pressed(&ctx, Action::NextMatch) {
                 self.search.next();
                 if let Some(index) = self.search.active_index() {
                     self.jump_to_search_match(index);
                 }
             }
-            if self.keymap.action_pressed(&ctx, Action::PreviousMatch) && !self.search.is_open() {
+            if self.keymap.action_pressed(&ctx, Action::PreviousMatch) {
                 self.search.previous();
                 if let Some(index) = self.search.active_index() {
                     self.jump_to_search_match(index);
-                }
-            }
-            if self.keymap.action_pressed(&ctx, Action::ToggleBookmark) {
-                self.toggle_bookmark();
-            }
-            if self.keymap.action_pressed(&ctx, Action::Copy) {
-                let copied = self.selection_text().filter(|text| !text.is_empty());
-                if let Some(text) = copied {
-                    ctx.copy_text(text);
-                    self.notice = Some("Copied selection.".to_owned());
                 }
             }
         }
@@ -4223,6 +4276,39 @@ fn megabytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ctrl_c_clipboard_event_counts_as_copy() {
+        let ctx = egui::Context::default();
+        let app = ReaderApp::default();
+        ctx.begin_pass(egui::RawInput {
+            events: vec![egui::Event::Copy],
+            ..Default::default()
+        });
+
+        assert!(app.copy_shortcut_pressed(&ctx));
+
+        let mut output = ctx.end_pass();
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_remapped_copy_action_ignores_the_default_clipboard_event() {
+        let ctx = egui::Context::default();
+        let mut app = ReaderApp::default();
+        app.keymap
+            .bind(Action::Copy, Binding::plain(egui::Key::C))
+            .unwrap();
+        ctx.begin_pass(egui::RawInput {
+            events: vec![egui::Event::Copy],
+            ..Default::default()
+        });
+
+        assert!(!app.copy_shortcut_pressed(&ctx));
+
+        let mut output = ctx.end_pass();
+        output.textures_delta.clear();
+    }
 
     #[test]
     fn speed_steps_clamp_to_the_supported_range() {
