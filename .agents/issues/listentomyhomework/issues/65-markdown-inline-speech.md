@@ -7,7 +7,7 @@ does not read or spell the syntax.
 
 **Blocked by:** 16 (Document seam with TXT and Markdown loading)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Bold, italic, inline code, links, and headings render without their
   Markdown delimiters.
@@ -122,3 +122,17 @@ explicit source map rather than relying on equal character counts.
 Created from the user's manual check of `.agents/docs/manual-epub-reader.md`.
 The TTS crash fix in `a51db33` made playback stable; this ticket covers the
 remaining markup-in-speech and raw-markup display problem.
+
+The parser half landed with ticket 67 in `5f44c78`. `chapters::markdown` now uses
+`pulldown-cmark` (tables, strikethrough, footnotes, task lists) and emits plain
+visible paragraphs plus heading chapters. Emphasis, inline code, links, images,
+HTML, escapes, intraword underscores, unclosed delimiters, and hard breaks are
+covered by unit tests and the `tests/fixtures/chapters/rich.md` golden output.
+Display text and speech text are the same clean string, so word ranges,
+highlights, and click-to-play stay aligned. Chapter detection uses the parsed
+heading text.
+
+Still open: the reading view paints the clean text with the default body font,
+so bold spans are not visually weighted and list items have no bullet/indent
+chrome. egui's bundled fonts have no bold face; that needs a bundled font or a
+shared styled block model.

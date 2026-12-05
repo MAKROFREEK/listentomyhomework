@@ -1,8 +1,8 @@
 # Manual: keybind editor and help overlay
 
 Ticket 54 captures and persists keybindings, rejects conflicts, resets one or
-all actions, and lists the active bindings in the help overlay. No model or
-audio device is needed.
+all actions, and lists the active bindings in the Settings help tab. No model
+or audio device is needed.
 
 ## Setup
 
@@ -44,15 +44,15 @@ Open **Menu > Keybindings**.
 4. Close and reopen the app.
    - The reset values persist.
 
-## Help overlay
+## Help tab
 
 1. Press `?`.
-   - A Keyboard shortcuts overlay opens.
+   - Settings opens on the **Help** tab.
 2. Confirm each row shows the current binding:
    - **Toggle theme** shows the saved binding, not the old default.
    - Chapter navigation shows `[` and `]`.
    - Play or pause shows `Space`.
-3. Close the overlay with `?` or the window close button.
+3. Close the window with `?` or the window close button.
 
 ## Defaults to record
 
@@ -82,6 +82,6 @@ Open **Menu > Keybindings**.
 - A captured key changes the action immediately and survives a restart.
 - A conflicting key is rejected before saving, and the old binding stays.
 - Reset one and Reset all both persist.
-- The help overlay reflects the active bindings, not a hard-coded list.
+- The help tab reflects the active bindings, not a hard-coded list.
 - Action labels, binding buttons, and Reset buttons line up in columns.
-- Closing the keybind window while capturing does not leave keys blocked.
+- Closing Settings while capturing does not leave keys blocked.

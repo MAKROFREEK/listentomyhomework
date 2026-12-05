@@ -6,6 +6,8 @@
 
 use std::path::Path;
 
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+
 use crate::epub::EpubDocument;
 
 /// One jump target in reading order.
@@ -27,58 +29,92 @@ pub struct Chapter {
 }
 
 /// Splits Markdown into visual paragraphs and heading chapters.
+///
+/// CommonMark inline markup is parsed away here: the reading view and TTS both
+/// see the visible text only. Inline images are skipped, while code blocks stay
+/// visible and speakable.
 pub fn markdown(text: &str) -> (Vec<String>, Vec<Chapter>) {
-    let raw_lines = text.lines().collect::<Vec<_>>();
-    let lines = raw_lines.iter().map(|line| line.trim()).collect::<Vec<_>>();
     let mut paragraphs = Vec::new();
     let mut chapters = Vec::new();
     let mut current = String::new();
-    let mut in_fence = false;
-    let mut index = 0;
+    let mut skip_image = 0usize;
 
-    while index < lines.len() {
-        let line = lines[index];
-
-        if is_fence(line) {
-            in_fence = !in_fence;
-            push_line(&mut current, line);
-            index += 1;
-            continue;
-        }
-
-        if !in_fence {
-            if let Some((level, title)) = atx_heading(raw_lines[index]) {
-                flush(&mut current, &mut paragraphs);
-                paragraphs.push(line.to_owned());
-                push_chapter(&mut chapters, title, depth(level), paragraphs.len() - 1);
-                index += 1;
-                continue;
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_TASKLISTS;
+    for event in Parser::new_ext(text, options) {
+        match event {
+            Event::Start(tag) => match tag {
+                Tag::Heading { .. } => {
+                    flush(&mut current, &mut paragraphs);
+                }
+                Tag::Paragraph
+                | Tag::Item
+                | Tag::DefinitionListTitle
+                | Tag::DefinitionListDefinition => {
+                    flush(&mut current, &mut paragraphs);
+                }
+                Tag::BlockQuote(_)
+                | Tag::FootnoteDefinition(_)
+                | Tag::TableRow
+                | Tag::TableHead => {
+                    flush(&mut current, &mut paragraphs);
+                }
+                Tag::CodeBlock(_) => {
+                    flush(&mut current, &mut paragraphs);
+                }
+                Tag::Image { .. } => skip_image += 1,
+                _ => {}
+            },
+            Event::End(tag) => match tag {
+                TagEnd::Heading(level) => {
+                    if let Some(title) = flush(&mut current, &mut paragraphs) {
+                        push_chapter(
+                            &mut chapters,
+                            title,
+                            heading_depth(level),
+                            paragraphs.len() - 1,
+                        );
+                    }
+                }
+                TagEnd::Paragraph
+                | TagEnd::Item
+                | TagEnd::DefinitionListTitle
+                | TagEnd::DefinitionListDefinition
+                | TagEnd::BlockQuote(_)
+                | TagEnd::FootnoteDefinition
+                | TagEnd::Table
+                | TagEnd::TableHead
+                | TagEnd::TableRow => {
+                    flush(&mut current, &mut paragraphs);
+                }
+                TagEnd::CodeBlock => {
+                    flush_code(&mut current, &mut paragraphs);
+                }
+                TagEnd::Image => skip_image = skip_image.saturating_sub(1),
+                TagEnd::TableCell => push_space(&mut current),
+                _ => {}
+            },
+            Event::Text(value) | Event::Code(value) => {
+                if skip_image == 0 {
+                    current.push_str(&value);
+                }
             }
-
-            if !line.is_empty()
-                && index + 1 < lines.len()
-                && setext_level(lines[index + 1]).is_some()
-            {
-                let level = setext_level(lines[index + 1]).unwrap_or(1);
-                flush(&mut current, &mut paragraphs);
-                paragraphs.push(line.to_owned());
-                push_chapter(
-                    &mut chapters,
-                    line.to_owned(),
-                    depth(level),
-                    paragraphs.len() - 1,
-                );
-                index += 2;
-                continue;
+            Event::SoftBreak | Event::HardBreak => {
+                if skip_image == 0 {
+                    push_space(&mut current);
+                }
             }
+            Event::Rule => {
+                flush(&mut current, &mut paragraphs);
+            }
+            Event::Html(_)
+            | Event::InlineHtml(_)
+            | Event::FootnoteReference(_)
+            | Event::TaskListMarker(_) => {}
+            _ => {}
         }
-
-        if line.is_empty() {
-            flush(&mut current, &mut paragraphs);
-        } else {
-            push_line(&mut current, line);
-        }
-        index += 1;
     }
 
     flush(&mut current, &mut paragraphs);
@@ -196,13 +232,39 @@ fn push_chapter(chapters: &mut Vec<Chapter>, title: String, depth: usize, paragr
     });
 }
 
-fn depth(level: u8) -> usize {
-    usize::from(level.saturating_sub(1))
+fn heading_depth(level: HeadingLevel) -> usize {
+    match level {
+        HeadingLevel::H1 => 0,
+        HeadingLevel::H2 => 1,
+        HeadingLevel::H3 => 2,
+        HeadingLevel::H4 => 3,
+        HeadingLevel::H5 => 4,
+        HeadingLevel::H6 => 5,
+    }
 }
 
-fn flush(current: &mut String, paragraphs: &mut Vec<String>) {
-    if !current.is_empty() {
-        paragraphs.push(std::mem::take(current));
+fn flush(current: &mut String, paragraphs: &mut Vec<String>) -> Option<String> {
+    let text = current.split_whitespace().collect::<Vec<_>>().join(" ");
+    current.clear();
+    if text.is_empty() {
+        None
+    } else {
+        paragraphs.push(text.clone());
+        Some(text)
+    }
+}
+
+fn flush_code(current: &mut String, paragraphs: &mut Vec<String>) {
+    let text = current.trim().to_owned();
+    current.clear();
+    if !text.is_empty() {
+        paragraphs.push(text);
+    }
+}
+
+fn push_space(current: &mut String) {
+    if !current.is_empty() && !current.ends_with(char::is_whitespace) {
+        current.push(' ');
     }
 }
 
@@ -211,45 +273,6 @@ fn push_line(current: &mut String, line: &str) {
         current.push(' ');
     }
     current.push_str(line);
-}
-
-fn is_fence(line: &str) -> bool {
-    line.starts_with("```") || line.starts_with("~~~")
-}
-
-fn atx_heading(line: &str) -> Option<(u8, String)> {
-    let indent = line
-        .chars()
-        .take_while(|character| *character == ' ')
-        .count();
-    if indent > 3 {
-        return None;
-    }
-    let line = &line[indent..];
-    let hashes = line
-        .chars()
-        .take_while(|character| *character == '#')
-        .count();
-    if !(1..=6).contains(&hashes) {
-        return None;
-    }
-    let rest = &line[hashes..];
-    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-        return None;
-    }
-    let title = rest.trim().trim_end_matches('#').trim();
-    (!title.is_empty()).then(|| (hashes as u8, title.to_owned()))
-}
-
-fn setext_level(line: &str) -> Option<u8> {
-    let line = line.trim();
-    if !line.is_empty() && line.chars().all(|character| character == '=') {
-        Some(1)
-    } else if !line.is_empty() && line.chars().all(|character| character == '-') {
-        Some(2)
-    } else {
-        None
-    }
 }
 
 fn plain_text_heading(line: &str) -> bool {
@@ -328,7 +351,7 @@ mod tests {
     fn markdown_atx_heads_split_from_body_text() {
         let (paragraphs, chapters) = markdown("# One\ntext\n\n## Part Two ##\nmore");
 
-        assert_eq!(paragraphs, ["# One", "text", "## Part Two ##", "more"]);
+        assert_eq!(paragraphs, ["One", "text", "Part Two", "more"]);
         assert_eq!(titles(&chapters), [("One", 0), ("Part Two", 1)]);
         assert_eq!(chapters[0].target, ChapterTarget::Paragraph(0));
         assert_eq!(chapters[1].target, ChapterTarget::Paragraph(2));
@@ -346,7 +369,7 @@ mod tests {
     fn markdown_fences_suppress_heading_detection() {
         let (paragraphs, chapters) = markdown("```\n# Not a heading\n```\n# Heading");
 
-        assert_eq!(paragraphs, ["``` # Not a heading ```", "# Heading"]);
+        assert_eq!(paragraphs, ["# Not a heading", "Heading"]);
         assert_eq!(titles(&chapters), [("Heading", 0)]);
     }
 
@@ -363,6 +386,50 @@ mod tests {
 
         assert_eq!(paragraphs, ["Just body text. Still body."]);
         assert!(chapters.is_empty());
+    }
+
+    #[test]
+    fn markdown_inline_markup_is_removed_from_display_and_speech_text() {
+        let (paragraphs, _) = markdown(
+            "**example highlight**\n\n\
+             ***both*** and **bold with *italic* inside**, snake_case_name,\n\
+             \\*literal asterisks\\*, `**not bold**`, and **unfinished\n\n\
+             [label](https://example.com) ![alt](image.png)\n\n\
+             `**code**`",
+        );
+
+        assert_eq!(
+            paragraphs,
+            [
+                "example highlight",
+                "both and bold with italic inside, snake_case_name, *literal asterisks*, **not bold**, and **unfinished",
+                "label",
+                "**code**",
+            ]
+        );
+    }
+
+    #[test]
+    fn markdown_rich_fixture_matches_the_golden_output() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chapters");
+        let markdown_text = std::fs::read_to_string(root.join("rich.md")).unwrap();
+        let expected = std::fs::read_to_string(root.join("rich.snap")).unwrap();
+
+        let (paragraphs, chapters) = markdown(&markdown_text);
+        let mut actual = String::from("PARAGRAPHS\n");
+        for (index, paragraph) in paragraphs.iter().enumerate() {
+            actual.push_str(&format!("{index}|{paragraph}\n"));
+        }
+        actual.push_str("CHAPTERS\n");
+        for chapter in &chapters {
+            let target = match chapter.target {
+                ChapterTarget::Paragraph(paragraph) => paragraph,
+                ChapterTarget::PdfPage(_) => unreachable!(),
+            };
+            actual.push_str(&format!("{}|{}|{target}\n", chapter.title, chapter.depth));
+        }
+
+        assert_eq!(actual, expected);
     }
 
     #[test]

@@ -13,6 +13,7 @@
 | `misaki-rs` | 0.11.0 | MIT |
 | `ort` | 2.0.0-rc.15 | MIT OR Apache-2.0 |
 | `pdfium-render` | 0.9.6 | MIT OR Apache-2.0 |
+| `pulldown-cmark` | 0.13.6 | MIT |
 | `rusqlite` | 0.43.0 | MIT |
 | `serde` | 1.0.229 | MIT OR Apache-2.0 |
 | `serde_json` | 1.0.154 | MIT OR Apache-2.0 |

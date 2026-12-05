@@ -58,6 +58,13 @@ enum LicenseView {
     Pdfium,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SettingsTab {
+    Keybinds,
+    Help,
+    Model,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ChapterPosition {
     Paragraph(usize),
@@ -104,11 +111,9 @@ pub struct ReaderApp {
     show_about: bool,
     show_licenses: bool,
     license_view: LicenseView,
-    show_recents: bool,
-    show_models: bool,
+    show_settings: bool,
+    settings_tab: SettingsTab,
     show_chapters: bool,
-    show_keybinds: bool,
-    show_help: bool,
     capturing: Option<Action>,
     keybind_error: Option<String>,
     keys_blocked: bool,
@@ -151,11 +156,9 @@ impl Default for ReaderApp {
             show_about: false,
             show_licenses: false,
             license_view: LicenseView::Application,
-            show_recents: false,
-            show_models: false,
+            show_settings: false,
+            settings_tab: SettingsTab::Model,
             show_chapters: false,
-            show_keybinds: false,
-            show_help: false,
             capturing: None,
             keybind_error: None,
             keys_blocked: false,
@@ -229,7 +232,10 @@ impl ReaderApp {
 
         let database = data.root.join("library.db");
         let model = ModelStore::from_app_data(&data);
-        self.show_models = !model.present();
+        if !model.present() {
+            self.show_settings = true;
+            self.settings_tab = SettingsTab::Model;
+        }
         self.model = Some(model);
         self.data = Some(data);
 
@@ -366,15 +372,6 @@ impl ReaderApp {
             .map_or(0, |document| document.paragraphs().len())
     }
 
-    fn current_paragraph(&self) -> Option<&str> {
-        let document = self.current.as_ref()?.content.as_ref()?;
-        let cursor = self.reading.browse_cursor()?;
-        document
-            .paragraphs()
-            .get(cursor)
-            .map(|paragraph| paragraph.as_str())
-    }
-
     fn chapters(&self) -> &[Chapter] {
         self.current
             .as_ref()
@@ -457,7 +454,8 @@ impl ReaderApp {
             return None;
         };
         if !model.present() {
-            self.show_models = true;
+            self.show_settings = true;
+            self.settings_tab = SettingsTab::Model;
             self.error = Some("Download the Kokoro model and voices before playing.".to_owned());
             return None;
         }
@@ -550,6 +548,23 @@ impl ReaderApp {
         }
     }
 
+    fn open_settings(&mut self, tab: SettingsTab) {
+        self.show_settings = true;
+        self.settings_tab = tab;
+        self.show_chapters = false;
+        if tab != SettingsTab::Keybinds {
+            self.capturing = None;
+            self.keybind_error = None;
+        }
+    }
+
+    fn open_contents(&mut self) {
+        self.show_chapters = true;
+        self.show_settings = false;
+        self.capturing = None;
+        self.keybind_error = None;
+    }
+
     fn chapter_overlay(&mut self, ctx: &egui::Context) {
         let chapters = self.chapters().to_vec();
         let mut open = self.show_chapters;
@@ -584,56 +599,230 @@ impl ReaderApp {
         }
     }
 
-    fn keybind_window(&mut self, ctx: &egui::Context) {
-        let mut open = self.show_keybinds;
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        if !self.show_settings {
+            return;
+        }
+
+        let mut open = true;
+        let mut close = false;
+        let mut tab = self.settings_tab;
         let mut capture = None;
         let mut reset = None;
         let mut reset_all = false;
+        let mut start_download = false;
+        let mut save_threads = false;
 
-        egui::Window::new("Keybindings")
+        let store = self.model.clone();
+        let job = self.download.as_ref().map(|download| download.state());
+        let running = self
+            .download
+            .as_ref()
+            .is_some_and(|download| download.running());
+        let default_threads = crate::kokoro::default_intra_threads();
+        let mut threads = self.inference_threads.unwrap_or(default_threads);
+        let active_threads = self.active_threads;
+
+        egui::Window::new("Settings")
             .open(&mut open)
+            .collapsible(false)
             .resizable(false)
-            .default_width(560.0)
+            .default_width(760.0)
             .show(ctx, |ui| {
-                ui.label("Click a binding, then press the new key. Escape cancels.");
-                if let Some(error) = &self.keybind_error {
-                    ui.colored_label(egui::Color32::RED, error);
-                }
-                egui::ScrollArea::vertical()
-                    .max_height(420.0)
-                    .show(ui, |ui| {
-                        egui::Grid::new("keybind_rows")
-                            .num_columns(3)
-                            .spacing([16.0, 5.0])
-                            .striped(true)
-                            .show(ui, |ui| {
-                                for action in Action::ALL {
-                                    ui.label(action.label());
-                                    let label = if self.capturing == Some(*action) {
-                                        "Press a key...".to_owned()
-                                    } else {
-                                        self.keymap.binding(*action).label()
-                                    };
-                                    if ui
-                                        .add_sized([160.0, 22.0], egui::Button::new(label))
-                                        .clicked()
-                                    {
-                                        capture = Some(*action);
-                                    }
-                                    if ui.small_button("Reset").clicked() {
-                                        reset = Some(*action);
-                                    }
-                                    ui.end_row();
-                                }
-                            });
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_min_width(120.0);
+                        for (candidate, label) in [
+                            (SettingsTab::Keybinds, "Keybinds"),
+                            (SettingsTab::Help, "Help"),
+                            (SettingsTab::Model, "Model"),
+                        ] {
+                            if ui.selectable_label(tab == candidate, label).clicked() {
+                                tab = candidate;
+                            }
+                        }
                     });
-                if ui.button("Reset all").clicked() {
-                    reset_all = true;
-                }
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.set_min_width(560.0);
+                        match tab {
+                            SettingsTab::Keybinds => {
+                                ui.label(
+                                    "Click a binding, then press the new key. Escape cancels.",
+                                );
+                                if let Some(error) = &self.keybind_error {
+                                    ui.colored_label(egui::Color32::RED, error);
+                                }
+                                egui::ScrollArea::vertical()
+                                    .max_height(420.0)
+                                    .show(ui, |ui| {
+                                        egui::Grid::new("keybind_rows")
+                                            .num_columns(3)
+                                            .spacing([16.0, 5.0])
+                                            .striped(true)
+                                            .show(ui, |ui| {
+                                                for action in Action::ALL {
+                                                    ui.label(action.label());
+                                                    let label = if self.capturing == Some(*action) {
+                                                        "Press a key...".to_owned()
+                                                    } else {
+                                                        self.keymap.binding(*action).label()
+                                                    };
+                                                    if ui
+                                                        .add_sized(
+                                                            [160.0, 22.0],
+                                                            egui::Button::new(label),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        capture = Some(*action);
+                                                    }
+                                                    if ui.small_button("Reset").clicked() {
+                                                        reset = Some(*action);
+                                                    }
+                                                    ui.end_row();
+                                                }
+                                            });
+                                    });
+                                if ui.button("Reset all").clicked() {
+                                    reset_all = true;
+                                }
+                            }
+                            SettingsTab::Help => {
+                                egui::ScrollArea::vertical()
+                                    .max_height(520.0)
+                                    .show(ui, |ui| {
+                                        for action in Action::ALL {
+                                            ui.horizontal(|ui| {
+                                                ui.monospace(self.keymap.binding(*action).label());
+                                                ui.label(action.label());
+                                            });
+                                        }
+                                    });
+                            }
+                            SettingsTab::Model => {
+                                let Some(store) = &store else {
+                                    ui.label("The app data directory is unavailable.");
+                                    return;
+                                };
+
+                                let ready = store.present() && !running;
+                                if ready {
+                                    ui.label("Kokoro model and voice assets are ready.");
+                                    ui.label(format!("License: {MODEL_LICENSE}"));
+                                    ui.hyperlink_to("License and provenance", MODEL_LICENSE_URL);
+                                } else {
+                                    ui.label(
+                                        "Kokoro-82M ONNX (duration export) and the eight default \
+                                         voice packs.",
+                                    );
+                                    ui.hyperlink_to(
+                                        format!("License: {MODEL_LICENSE}"),
+                                        MODEL_LICENSE_URL,
+                                    );
+                                    ui.label(format!(
+                                        "Download size: {} (model {}, voices {})",
+                                        megabytes(total_size()),
+                                        megabytes(crate::model_assets::MODEL.size),
+                                        megabytes(total_size() - crate::model_assets::MODEL.size),
+                                    ));
+                                    ui.label("Nothing downloads until you choose Download.");
+
+                                    if let Some(job) = &job {
+                                        let progress = &job.progress;
+                                        let fraction = if progress.overall_total == 0 {
+                                            0.0
+                                        } else {
+                                            progress.overall_bytes as f32
+                                                / progress.overall_total as f32
+                                        };
+                                        ui.add(
+                                            egui::ProgressBar::new(fraction)
+                                                .show_percentage()
+                                                .text(format!(
+                                                    "{} of {}",
+                                                    megabytes(progress.overall_bytes),
+                                                    megabytes(if progress.overall_total == 0 {
+                                                        total_size()
+                                                    } else {
+                                                        progress.overall_total
+                                                    })
+                                                )),
+                                        );
+
+                                        if job.running {
+                                            ui.label(format!("Downloading {}", progress.asset));
+                                        }
+                                        if let Some(error) = &job.error {
+                                            ui.colored_label(egui::Color32::RED, error);
+                                        } else if job.finished {
+                                            ui.label(
+                                                "Downloaded files verified against their pinned \
+                                                 SHA-256.",
+                                            );
+                                        }
+                                    }
+
+                                    if !running {
+                                        let label = if job.as_ref().is_some_and(|job| job.finished)
+                                        {
+                                            "Download again"
+                                        } else {
+                                            "Download"
+                                        };
+                                        if ui.button(label).clicked() {
+                                            start_download = true;
+                                        }
+                                    }
+                                }
+
+                                ui.separator();
+                                ui.heading("Performance");
+                                let response = ui.add(
+                                    egui::Slider::new(
+                                        &mut threads,
+                                        1..=crate::kokoro::MAX_INTRA_THREADS,
+                                    )
+                                    .text("Inference threads"),
+                                );
+                                if response.changed() {
+                                    save_threads = true;
+                                }
+                                ui.label(format!(
+                                    "Default is {default_threads}: physical cores minus one, \
+                                     capped at eight."
+                                ));
+                                if let Some(active) = active_threads {
+                                    ui.label(format!("Active in this session: {active}"));
+                                }
+                                if ui
+                                    .button("Use default thread count")
+                                    .on_hover_text("Applies the next time the model loads.")
+                                    .clicked()
+                                {
+                                    threads = default_threads;
+                                    save_threads = true;
+                                }
+                                if active_threads.is_some() {
+                                    ui.label(
+                                        "A thread change applies the next time the model loads.",
+                                    );
+                                }
+
+                                if ready && ui.button("Close").clicked() {
+                                    close = true;
+                                }
+                            }
+                        }
+                    });
+                });
             });
 
-        self.show_keybinds = open;
-        if !self.show_keybinds {
+        let tab_changed = tab != self.settings_tab;
+        self.settings_tab = tab;
+        self.show_settings = open && !close;
+
+        if !self.show_settings || (tab_changed && tab != SettingsTab::Keybinds) {
             self.capturing = None;
             self.keybind_error = None;
         }
@@ -652,75 +841,78 @@ impl ReaderApp {
             self.keybind_error = None;
             self.save_keymap();
         }
-    }
 
-    fn help_overlay(&mut self, ctx: &egui::Context) {
-        let mut open = self.show_help;
+        if save_threads && let Some(library) = &self.library {
+            match library.set_inference_threads(threads) {
+                Ok(()) => self.inference_threads = Some(threads),
+                Err(error) => {
+                    self.error = Some(format!("Cannot save settings: {error}"));
+                }
+            }
+        }
 
-        egui::Window::new("Keyboard shortcuts")
-            .open(&mut open)
-            .resizable(false)
-            .default_width(420.0)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(520.0)
-                    .show(ui, |ui| {
-                        for action in Action::ALL {
-                            ui.horizontal(|ui| {
-                                ui.monospace(self.keymap.binding(*action).label());
-                                ui.label(action.label());
-                            });
-                        }
-                    });
-            });
+        if start_download && let Some(store) = &self.model {
+            self.download = Some(DownloadJob::start(store.clone()));
+        }
 
-        self.show_help = open;
+        if running {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
     }
 
     fn voice_menu(&mut self, ui: &mut egui::Ui) {
         let active = self.voice.clone();
-        ui.menu_button(format!("Voice: {}", voice_button_label(&active)), |ui| {
-            ui.label(format!("Active: {}", voice_label(&active)));
-            ui.separator();
+        let response = ui.button(format!("Voice: {}", voice_button_label(&active)));
+        egui::Popup::menu(&response)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.label(format!("Active: {}", voice_label(&active)));
+                ui.separator();
 
-            if ui
-                .selectable_label(
-                    active == DEFAULT_VOICE_BLEND,
-                    "Default blend (eight voices)",
-                )
-                .clicked()
-            {
-                self.set_voice(DEFAULT_VOICE_BLEND);
-                ui.close();
-            }
-
-            for voice in AVAILABLE_VOICES {
-                if ui.selectable_label(active == voice, voice).clicked() {
-                    self.set_voice(voice);
+                if ui
+                    .selectable_label(
+                        active == DEFAULT_VOICE_BLEND,
+                        "Default blend (eight voices)",
+                    )
+                    .clicked()
+                {
+                    self.set_voice(DEFAULT_VOICE_BLEND);
                     ui.close();
                 }
-            }
 
-            ui.separator();
-            ui.label("Custom blend");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.voice_blend_input)
-                    .hint_text("af_heart(0.5)+am_onyx(0.5)"),
-            );
-            if ui.button("Apply blend").clicked() {
-                let candidate = self.voice_blend_input.trim().to_owned();
-                match VoiceMix::parse(&candidate) {
-                    Ok(_) => {
-                        self.set_voice(candidate);
-                        self.voice_blend_input.clear();
+                for voice in AVAILABLE_VOICES {
+                    if ui.selectable_label(active == voice, voice).clicked() {
+                        self.set_voice(voice);
                         ui.close();
                     }
-                    Err(error) => {
-                        self.error = Some(format!("Invalid voice blend: {error}"));
+                }
+
+                ui.separator();
+                ui.label("Custom blend");
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.voice_blend_input)
+                        .hint_text("af_heart(0.5)+am_onyx(0.5)"),
+                );
+                if response.clicked() {
+                    response.request_focus();
+                }
+                let apply = ui.button("Apply blend").clicked()
+                    || (response.lost_focus()
+                        && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+                if apply {
+                    let candidate = self.voice_blend_input.trim().to_owned();
+                    match VoiceMix::parse(&candidate) {
+                        Ok(_) => {
+                            self.set_voice(candidate);
+                            self.voice_blend_input.clear();
+                            ui.close();
+                        }
+                        Err(error) => {
+                            self.error = Some(format!("Invalid voice blend: {error}"));
+                        }
                     }
                 }
-            }
-        });
+            });
     }
 
     /// Click-to-play target: move the browse cursor to the clicked paragraph or
@@ -1530,13 +1722,36 @@ impl ReaderApp {
         }
     }
 
+    /// Moves the word cursor through the whole document. Crossing a paragraph
+    /// boundary lands on the first or last word of the adjacent paragraph that
+    /// has speech text. The true document edges stay put.
+    fn step_word_across_paragraphs(&mut self, delta: isize) -> bool {
+        let Some(document) = self.current.as_ref().and_then(|open| open.content.as_ref()) else {
+            return false;
+        };
+        let counts = document
+            .paragraphs()
+            .iter()
+            .map(|paragraph| word_ranges(paragraph).len())
+            .collect::<Vec<_>>();
+        let Some(paragraph) = self.reading.browse_cursor() else {
+            return false;
+        };
+        let Some((paragraph, word)) =
+            step_word(&counts, paragraph, self.reading.word_cursor(), delta)
+        else {
+            return false;
+        };
+        self.reading.set_cursor(paragraph, Some(word));
+        true
+    }
+
     fn handle_reading_input(&mut self, ui: &egui::Ui, count: usize) -> Option<ScrollRequest> {
         if self.capturing.is_some() || self.keys_blocked {
             return None;
         }
         let input = ReadingInput::read(ui.ctx(), &self.keymap, true);
         let page_height = ui.available_height();
-
         if input.next {
             let before = self.reading.browse_cursor();
             self.reading.move_browse_cursor(1, count);
@@ -1558,30 +1773,14 @@ impl ReaderApp {
             self.move_to_adjacent_chapter(1);
         }
 
-        let word_count = self
-            .current_paragraph()
-            .map_or(0, |paragraph| word_ranges(paragraph).len());
-
-        if input.word_forward {
-            let before = self.reading.word_cursor();
-            self.reading.move_word_forward(word_count);
-            if self.reading.word_cursor() != before {
-                self.follow_direction = 1;
-            }
+        if input.word_forward && self.step_word_across_paragraphs(1) {
+            self.follow_direction = 1;
         }
-        if input.word_back {
-            let before = self.reading.word_cursor();
-            self.reading.move_word_back(word_count);
-            if self.reading.word_cursor() != before {
-                self.follow_direction = -1;
-            }
+        if input.word_back && self.step_word_across_paragraphs(-1) {
+            self.follow_direction = -1;
         }
-        if input.word_end {
-            let before = self.reading.word_cursor();
-            self.reading.move_word_end(word_count);
-            if self.reading.word_cursor() != before {
-                self.follow_direction = 0;
-            }
+        if input.word_end && self.step_word_across_paragraphs(1) {
+            self.follow_direction = 0;
         }
         if input.line_start {
             self.line_edge = Some(LineEdge::Start);
@@ -2360,6 +2559,48 @@ fn adjacent_paragraph(current: usize, delta: isize, count: usize) -> Option<usiz
     (next < count).then_some(next)
 }
 
+/// Steps one word through the whole paragraph stream. `None` starts at the
+/// first or last word of the current paragraph. Empty paragraphs are skipped
+/// when the cursor crosses a boundary.
+fn step_word(
+    word_counts: &[usize],
+    paragraph: usize,
+    word: Option<usize>,
+    delta: isize,
+) -> Option<(usize, usize)> {
+    if delta == 0 || word_counts.is_empty() {
+        return None;
+    }
+    let mut paragraph = paragraph.min(word_counts.len() - 1);
+    let mut word = word;
+
+    loop {
+        let count = word_counts[paragraph];
+        if count > 0 {
+            match word {
+                None => return Some((paragraph, if delta < 0 { count - 1 } else { 0 })),
+                Some(index) if delta > 0 && index + 1 < count => {
+                    return Some((paragraph, index + 1));
+                }
+                Some(index) if delta < 0 && index > 0 => {
+                    return Some((paragraph, index - 1));
+                }
+                _ => {}
+            }
+        }
+
+        paragraph = if delta < 0 {
+            paragraph.checked_sub(1)?
+        } else {
+            paragraph + 1
+        };
+        if paragraph >= word_counts.len() {
+            return None;
+        }
+        word = None;
+    }
+}
+
 fn voice_button_label(voice: &str) -> &str {
     if voice == DEFAULT_VOICE_BLEND {
         "Default blend"
@@ -2547,7 +2788,13 @@ impl eframe::App for ReaderApp {
                 self.open_dialog();
             }
             if self.keymap.action_pressed(&ctx, Action::Help) {
-                self.show_help = !self.show_help;
+                if self.show_settings && self.settings_tab == SettingsTab::Help {
+                    self.show_settings = false;
+                    self.capturing = None;
+                    self.keybind_error = None;
+                } else {
+                    self.open_settings(SettingsTab::Help);
+                }
             }
             if self.keymap.action_pressed(&ctx, Action::Fullscreen) {
                 self.fullscreen = !self.fullscreen;
@@ -2571,10 +2818,20 @@ impl eframe::App for ReaderApp {
                         self.open_dialog();
                         ui.close();
                     }
-                    if ui.button("Recents").clicked() {
-                        self.show_recents = true;
-                        ui.close();
-                    }
+                    ui.menu_button("Recents", |ui| {
+                        if self.recents.is_empty() {
+                            ui.label("No recent documents.");
+                        }
+                        for document in self.recents.clone() {
+                            if ui
+                                .button(format!("{} — {}", document.title, document.path))
+                                .clicked()
+                            {
+                                self.open_path(PathBuf::from(document.path));
+                                ui.close();
+                            }
+                        }
+                    });
                     ui.separator();
                     let has_chapters = !self.chapters().is_empty();
                     if ui
@@ -2592,20 +2849,20 @@ impl eframe::App for ReaderApp {
                         ui.close();
                     }
                     if ui.button("Contents").clicked() {
-                        self.show_chapters = true;
+                        self.open_contents();
                         ui.close();
                     }
                     if ui.button("Keybindings").clicked() {
-                        self.show_keybinds = true;
+                        self.open_settings(SettingsTab::Keybinds);
                         ui.close();
                     }
                     if ui.button("Help").clicked() {
-                        self.show_help = true;
+                        self.open_settings(SettingsTab::Help);
                         ui.close();
                     }
                     ui.separator();
                     if ui.button("Settings").clicked() {
-                        self.show_models = true;
+                        self.open_settings(SettingsTab::Model);
                         ui.close();
                     }
                     if ui.button("About").clicked() {
@@ -2727,44 +2984,12 @@ impl eframe::App for ReaderApp {
             self.license_window(&ctx);
         }
 
-        if self.show_recents {
-            let mut close = false;
-
-            egui::Window::new("Recents").show(&ctx, |ui| {
-                if self.recents.is_empty() {
-                    ui.label("No recent documents.");
-                }
-
-                for document in self.recents.clone() {
-                    if ui
-                        .button(format!("{} — {}", document.title, document.path))
-                        .clicked()
-                    {
-                        self.open_path(PathBuf::from(document.path));
-                    }
-                }
-
-                if ui.button("Close").clicked() {
-                    close = true;
-                }
-            });
-
-            if close {
-                self.show_recents = false;
-            }
-        }
-
         if self.show_chapters {
             self.chapter_overlay(&ctx);
         }
-        if self.show_keybinds {
-            self.keybind_window(&ctx);
+        if self.show_settings {
+            self.settings_window(&ctx);
         }
-        if self.show_help {
-            self.help_overlay(&ctx);
-        }
-
-        self.model_window(&ctx);
 
         if self.player.as_ref().is_some_and(PlaybackPlayer::is_busy) {
             ctx.request_repaint_after(PLAYBACK_REPAINT);
@@ -2834,153 +3059,6 @@ impl ReaderApp {
 
         self.license_view = view;
         self.show_licenses = open;
-    }
-}
-
-impl ReaderApp {
-    fn model_window(&mut self, ctx: &egui::Context) {
-        if !self.show_models {
-            return;
-        }
-
-        let mut open = true;
-        let mut start = false;
-        let mut close = false;
-        let store = self.model.clone();
-        let job = self.download.as_ref().map(|download| download.state());
-        let running = self
-            .download
-            .as_ref()
-            .is_some_and(|download| download.running());
-        let default_threads = crate::kokoro::default_intra_threads();
-        let mut threads = self.inference_threads.unwrap_or(default_threads);
-        let mut save_threads = false;
-        let active_threads = self.active_threads;
-
-        egui::Window::new("Kokoro model and voices")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.set_min_width(440.0);
-
-                let Some(store) = &store else {
-                    ui.label("The app data directory is unavailable.");
-                    return;
-                };
-
-                let ready = store.present() && !running;
-                if ready {
-                    ui.label("Kokoro model and voice assets are ready.");
-                    ui.label(format!("License: {MODEL_LICENSE}"));
-                    ui.hyperlink_to("License and provenance", MODEL_LICENSE_URL);
-                } else {
-                    ui.label(
-                        "Kokoro-82M ONNX (duration export) and the eight default voice packs.",
-                    );
-                    ui.hyperlink_to(format!("License: {MODEL_LICENSE}"), MODEL_LICENSE_URL);
-                    ui.label(format!(
-                        "Download size: {} (model {}, voices {})",
-                        megabytes(total_size()),
-                        megabytes(crate::model_assets::MODEL.size),
-                        megabytes(total_size() - crate::model_assets::MODEL.size),
-                    ));
-                    ui.label("Nothing downloads until you choose Download.");
-
-                    if let Some(job) = &job {
-                        let progress = &job.progress;
-                        let fraction = if progress.overall_total == 0 {
-                            0.0
-                        } else {
-                            progress.overall_bytes as f32 / progress.overall_total as f32
-                        };
-                        ui.add(
-                            egui::ProgressBar::new(fraction)
-                                .show_percentage()
-                                .text(format!(
-                                    "{} of {}",
-                                    megabytes(progress.overall_bytes),
-                                    megabytes(if progress.overall_total == 0 {
-                                        total_size()
-                                    } else {
-                                        progress.overall_total
-                                    })
-                                )),
-                        );
-
-                        if job.running {
-                            ui.label(format!("Downloading {}", progress.asset));
-                        }
-                        if let Some(error) = &job.error {
-                            ui.colored_label(egui::Color32::RED, error);
-                        } else if job.finished {
-                            ui.label("Downloaded files verified against their pinned SHA-256.");
-                        }
-                    }
-
-                    if !running {
-                        let label = if job.is_some() && job.as_ref().is_some_and(|job| job.finished)
-                        {
-                            "Download again"
-                        } else {
-                            "Download"
-                        };
-                        if ui.button(label).clicked() {
-                            start = true;
-                        }
-                    }
-                }
-
-                ui.separator();
-                ui.heading("Performance");
-                let response = ui.add(
-                    egui::Slider::new(&mut threads, 1..=crate::kokoro::MAX_INTRA_THREADS)
-                        .text("Inference threads"),
-                );
-                if response.changed() {
-                    save_threads = true;
-                }
-                ui.label(format!(
-                    "Default is {default_threads}: physical cores minus one, capped at eight."
-                ));
-                if let Some(active) = active_threads {
-                    ui.label(format!("Active in this session: {active}"));
-                }
-                if ui
-                    .button("Use default thread count")
-                    .on_hover_text("Applies the next time the model loads.")
-                    .clicked()
-                {
-                    threads = default_threads;
-                    save_threads = true;
-                }
-                if active_threads.is_some() {
-                    ui.label("A thread change applies the next time the model loads.");
-                }
-
-                if ready && ui.button("Close").clicked() {
-                    close = true;
-                }
-            });
-
-        if save_threads && let Some(library) = &self.library {
-            match library.set_inference_threads(threads) {
-                Ok(()) => self.inference_threads = Some(threads),
-                Err(error) => {
-                    self.error = Some(format!("Cannot save settings: {error}"));
-                }
-            }
-        }
-
-        if start && let Some(store) = &self.model {
-            self.download = Some(DownloadJob::start(store.clone()));
-        }
-
-        if running {
-            ctx.request_repaint_after(Duration::from_millis(100));
-        }
-
-        self.show_models = open && !close;
     }
 }
 
@@ -3073,6 +3151,34 @@ mod tests {
         assert_eq!(adjacent_paragraph(2, 1, 3), None);
         assert_eq!(adjacent_paragraph(0, 1, 0), None);
         assert_eq!(adjacent_paragraph(9, -1, 3), Some(1));
+    }
+
+    #[test]
+    fn word_steps_continue_into_adjacent_paragraphs() {
+        let counts = [3, 0, 2];
+
+        assert_eq!(step_word(&counts, 0, Some(2), 1), Some((2, 0)));
+        assert_eq!(step_word(&counts, 2, Some(0), -1), Some((0, 2)));
+        assert_eq!(step_word(&counts, 0, Some(1), 1), Some((0, 2)));
+        assert_eq!(step_word(&counts, 2, Some(1), -1), Some((2, 0)));
+    }
+
+    #[test]
+    fn word_steps_stop_at_the_document_edges() {
+        let counts = [3, 0, 2];
+
+        assert_eq!(step_word(&counts, 0, Some(0), -1), None);
+        assert_eq!(step_word(&counts, 2, Some(1), 1), None);
+        assert_eq!(step_word(&[0], 0, None, 1), None);
+        assert_eq!(step_word(&[], 0, None, 1), None);
+    }
+
+    #[test]
+    fn word_steps_start_at_the_first_or_last_word_of_the_paragraph() {
+        let counts = [3, 2];
+
+        assert_eq!(step_word(&counts, 0, None, 1), Some((0, 0)));
+        assert_eq!(step_word(&counts, 1, None, -1), Some((1, 1)));
     }
 
     #[test]

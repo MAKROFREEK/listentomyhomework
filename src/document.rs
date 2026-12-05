@@ -304,10 +304,7 @@ mod tests {
 
         let document = load(&source, &app_data).unwrap();
 
-        assert_eq!(
-            document.paragraphs(),
-            ["# One", "Body.", "## Two ##", "More."]
-        );
+        assert_eq!(document.paragraphs(), ["One", "Body.", "Two", "More."]);
         assert_eq!(document.chapters().len(), 2);
         assert_eq!(document.chapters()[0].title, "One");
         assert_eq!(document.chapters()[1].depth, 1);

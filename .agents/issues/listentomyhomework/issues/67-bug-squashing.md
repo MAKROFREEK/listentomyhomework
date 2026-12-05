@@ -7,7 +7,7 @@ Markdown speech bugs before cross-platform work starts.
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Word-by-word movement continues into the next or previous sentence.
 - [ ] Recents opens as a dropdown, not a separate window.
@@ -98,3 +98,21 @@ Acceptance:
 ## Comments
 
 Reported by the user on 2026-12-04. Keep this ahead of tickets 62 and 63.
+
+Implementation is in place in `5f44c78`. Word movement now steps through the
+whole paragraph stream, skips empty paragraphs, and stays put only at the true
+document edges.
+Recents is a nested menu instead of an `egui::Window`. Keybindings and Help are
+left-side tabs in the single Settings window; Contents and Settings close each
+other, and closing Settings clears capture. The voice menu uses an
+outside-click popup so the custom-blend field keeps focus and accepts typing on
+the first click.
+
+The Markdown item uses the ticket 65 parser work: `pulldown-cmark` now removes
+inline markup before both the reading view and TTS see the text, so speech and
+word highlights share the visible words. Ticket 65's optional visual heading
+weight and list chrome remain separate.
+
+Automated checks pass: `cargo test`, `cargo clippy --all-targets -- -D
+warnings`, and `cargo build`. The manual script is
+`.agents/docs/manual-bug-squashing.md`; it is waiting for the user's run.

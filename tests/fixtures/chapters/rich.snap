@@ -1,0 +1,19 @@
+PARAGRAPHS
+0|Title
+1|Intro with bold, italic, code, and a link.
+2|Paragraph highlight: a light blue paragraph highlight covers the spoken paragraph's text column.
+3|both and bold with italic inside, snake_case_name, *literal asterisks*, **not bold**, and **unfinished
+4|First item
+5|Second item
+6|Nested item
+7|Quoted text
+8|let x = 1; // **not bold**
+9|Name Value
+10|one two
+11|Setext Heading
+12|ref link and https://example.com.
+13|Final
+CHAPTERS
+Title|0|0
+Setext Heading|1|11
+Final|1|13

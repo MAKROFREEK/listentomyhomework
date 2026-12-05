@@ -2,11 +2,12 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 67
-`.agents/issues/listentomyhomework/issues/67-bug-squashing.md`. The user wants
-these bugs resolved before cross-platform work; ticket 63 waits on it. The
-recents-open crash did not reproduce on the 2026-12-04 retest; see that section
-below. Tickets 49, 50, and 66 are waiting only on the user's manual runs.
+**Next focus:** the user's manual run of ticket 67
+`.agents/issues/listentomyhomework/issues/67-bug-squashing.md` using
+`.agents/docs/manual-bug-squashing.md`. Its implementation is in place; ticket
+63 still waits on the user's confirmation. The parser part of ticket 65 landed
+with it; ticket 65's visual heading/list styling remains open. Tickets 49, 50,
+and 66 are waiting only on the user's manual runs.
 
 ## Human testing and remote access
 
@@ -24,7 +25,13 @@ manual or interactive check as passed unless the user reports the result.
 
 ## State
 
-Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 02, 03, 05, 07–09, 16–48, 54, and 57 are resolved. Ticket 49 and 50 are implemented and claimed but their manual checks are still pending. Ticket 66 is implemented and claimed but its manual check is still pending. Ticket 67 is a new open bug-squashing ticket covering word flow, recents, window overlap, voice-blend focus, and Markdown speech. Ticket 65 is a new open Markdown inline-rendering ticket. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
+Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 02, 03, 05, 07–09, 16–48, 54, and 57 are resolved. Ticket 49 and 50 are implemented and claimed but their manual checks are still pending. Ticket 66 is implemented and claimed but its manual check is still pending. Ticket 67 is implemented and claimed in `5f44c78`: word flow crosses paragraphs, Recents is
+a nested menu, Settings owns Keybinds and Help tabs, the voice popup keeps
+blend-field focus, and Markdown inline markup is parsed away before display and
+speech. Its manual check is pending. Ticket 65's parser half landed in `5f44c78`;
+only visual heading weight and list chrome remain. Ticket 65 is claimed. `cargo
+test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo
+build --release` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -98,6 +105,11 @@ Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 4
 - Menu > Keybindings captures a key, rejects conflicts, and resets one or all actions. Menu > Help and `Shift+?` show active bindings. Capture blocks normal shortcuts and Escape cancels.
 - Browse movement now follows the outline: the viewport stays still while the outline is visible, then advances about one viewport page and places it near the top (down) or bottom (up).
 - `0` and `$` move the word cursor to the first/last word of the current visual row. Reset zoom moved to `Ctrl+0`; old saved bare-`0` reset bindings migrate.
+- `w`/`b` step through the whole paragraph stream: crossing a paragraph boundary lands on the first/last word of the adjacent paragraph with speech text, skips empty paragraphs, and stays put only at the true document edges.
+- Recents is a nested menu anchored to the burger menu, not an `egui::Window`.
+- Keybindings and Help are left-side tabs in one Settings window. Menu > Settings opens the Model tab; Contents and Settings close each other; closing Settings clears capture.
+- The playbar voice menu uses an outside-click popup (`PopupCloseBehavior::CloseOnClickOutside`) so the custom-blend field keeps focus and accepts typing on the first click.
+- `chapters::markdown` uses `pulldown-cmark` 0.13.6 and emits clean visible paragraphs plus heading chapters. The reading view and TTS share those strings, so word ranges and highlights stay aligned.
 - `KokoroSynthesizer` splits a span that exceeds the 510-row voice pack at a word boundary and stitches waveform plus timing. This fixed the long-block failure in `manual-epub-reader.md`.
 
 Kokoro throughput and thread settings are wired. Keybindings are persisted and
@@ -134,6 +146,7 @@ or unwired.
 26. `.agents/docs/manual-keybinds.md` — capture, conflict, reset, persistence, and help-overlay checks from ticket 54.
 27. `.agents/docs/manual-cursor-follow.md` — viewport follow and `0`/`$` line-edge checks from ticket 66.
 28. `.agents/docs/manual-about.md` — version, runtime rows, and license-tab checks from ticket 57.
+29. `.agents/docs/manual-bug-squashing.md` — word flow, Recents menu, Settings tabs, voice-blend focus, and Markdown speech from ticket 67.
 
 ## Completed ticket: scanned and mixed PDF states
 
@@ -235,15 +248,16 @@ Application, Third-party, Kokoro model, and PDFium tabs. The user reported the
 `.agents/docs/manual-about.md` check as "perfect".
 
 Ticket 67 `.agents/issues/listentomyhomework/issues/67-bug-squashing.md` is
-open and is the next focus. It collects the reported word-flow, Recents
-dropdown, Settings-tab overlap, voice-blend focus, and Markdown speech defects.
-Its Markdown item is the user-visible symptom of ticket 65; do not duplicate the
-parser fix.
+implemented and claimed. It fixes word flow, the Recents dropdown, Settings-tab
+overlap, voice-blend focus, and Markdown speech. The manual script is
+`.agents/docs/manual-bug-squashing.md`; it is waiting for the user's run. Do not
+start tickets 62 or 63 until that run passes.
 
 Ticket 65 `.agents/issues/listentomyhomework/issues/65-markdown-inline-speech.md`
-is open. Markdown loading still leaves inline syntax (`**`, `*`, `` ` ``,
-links) in the visual paragraphs and TTS blocks. It records parser options and
-edge cases; do not implement it incidentally.
+is claimed. Its parser half landed with ticket 67: `pulldown-cmark` removes
+inline markup before display and speech, and heading chapters use the parsed
+text. Visual heading weight and list chrome are still open; egui's bundled fonts
+have no bold face.
 
 ## Recents-open crash report
 
@@ -369,6 +383,13 @@ exit code before changing the recents path. Continue with ticket 55.
 - `keymap::Keymap::from_entries` starts from defaults, applies saved rows, then migrates an old `reset_zoom = Num0` row to `Ctrl+0`. Unknown rows are ignored.
 - While `capturing` is active, normal shortcuts are blocked. Escape cancels capture. Closing the keybind window clears capture so the keyboard cannot stay blocked.
 - The keybind editor uses a three-column egui grid: action label, fixed-width binding button, Reset button. Preserve that alignment when adding actions.
+- Settings is one window with a left tab column: Keybinds, Help, Model. `show_settings` plus `SettingsTab` replace the old `show_keybinds`, `show_help`, and `show_models` flags. Menu > Keybindings and Menu > Help open the matching tab; Menu > Settings opens Model. Opening Contents closes Settings and opening Settings closes Contents.
+- Closing Settings always clears `capturing` and `keybind_error`; switching away from the Keybinds tab also clears them.
+- The voice menu uses `egui::Popup::menu` with `PopupCloseBehavior::CloseOnClickOutside`. The default menu `CloseOnClick` closed the popup on the first TextEdit click, which caused the reported hold-to-type behaviour.
+- `step_word` in `app.rs` owns cross-paragraph word movement. It takes per-paragraph word counts, skips empty paragraphs, and returns `None` at the document edges; `ReadingState` stays paragraph-local.
+- Markdown parsing uses `pulldown-cmark` 0.13.6 with tables, strikethrough, footnotes, and task lists. Inline images and HTML are skipped. Code blocks stay visible and speakable. Display and speech use the same string, so no source map is needed.
+- Markdown parsing happens after the raw parsed cache is read; changing it does not need a cache version bump. Chapter targets are paragraph indices into the cleaned paragraph stream.
+
 - Viewport follow uses `follow_scroll`: visible outlines do not move the view; an out-of-frame outline advances one viewport page and lands near the top when moving down or bottom when moving up. It tracks the browse cursor, never the spoken word.
 - `0`/`$` use `line_edge_word` for text/EPUB galleys and source-box vertical overlap with `PdfLine` for PDFs. Scanned PDF pages are no-ops. Reset zoom is `Ctrl+0`; bare `0` is line start.
 - `KokoroSynthesizer` splits text above the 510-row voice limit at a word boundary, then concatenates waveform and timing with sample/source offsets. Do not reintroduce a hard error at that limit.
@@ -381,14 +402,17 @@ exit code before changing the recents path. Continue with ticket 55.
 - `AudioOutput::open` requests a f32 default output config and returns an error otherwise.
 - The playback example needs a real audio device; do not add it to the default test run.
 - The recents-open crash did not reproduce on the 2026-12-04 retest. Loading every existing recent headlessly succeeds; no core dump exists. Do not change the recents path until the user reports a terminal panic with `RUST_BACKTRACE=1` or a reproducible item.
-- Ticket 67 blocks cross-platform work. Do not start tickets 62 or 63 until its five reported defects are resolved; its Markdown item depends on ticket 65.
+- Ticket 67 blocks cross-platform work until the user's manual run passes. Do not start tickets 62 or 63 before that.
+- Do not re-add separate Keybindings or Help windows, or a floating Recents window. Keep the single Settings window and the nested Recents menu.
+- Keep the voice menu's `CloseOnClickOutside` behavior. Returning to `menu_button` or `CloseOnClick` reintroduces the first-click focus bug.
+- Ticket 65's visual heading weight and list chrome are still open. egui's bundled fonts have no bold face, so a bold display needs a bundled font or a styled block model. Do not fake bold by changing the text.
 - Ticket 64's file and `references/current-bad-ui.png` are uncommitted user edits. Do not overwrite or delete them.
 - Keymap defaults now include `LineStart = 0`, `LineEnd = $` (`Shift+Num4`), and `ResetZoom = Ctrl+0`. The `from_entries` migration must keep moving an old bare-`0` reset-zoom row.
 - `keymap` actions are the source of truth for shortcuts. Do not add another hard-coded key check; add an `Action`, default, label, help row, and route it through the keymap.
 - Capture mode must remain isolated: block shortcuts, accept Escape to cancel, and clear capture when the window closes.
 - `follow_scroll` deliberately does not recenter a visible outline. It follows the browse cursor, not playback, and must stay independent of the `z` snap-to-spoken path.
 - `0`/`$` are visual-row edges, not paragraph edges. Keep the text/EPUB galley row mapping and the PDF `PdfLine` y-overlap mapping aligned; scanned pages stay no-ops.
-- Ticket 65 is the place for Markdown inline rendering/speech cleanup. Do not silently strip Markdown in `chapters` or TTS; change the display and speech model together with a source map if needed.
+- Ticket 65 is the place for remaining Markdown visual styling. Do not silently strip Markdown in `chapters` or TTS; the display and speech model now share one cleaned paragraph stream.
 - Playback is wired document-wide. `PlaybackPlayer` owns the generation/decode windows and cancellation; do not add a second queue for speed or voice.
 - Default tests must stay offline and use temporary app-data directories.
 - PDF fixture tests need `scripts/install-pdfium.sh` or `LISTENTOMYHOMEWORK_PDFIUM`; without a library they skip. Do not commit the 7.7 MB `libpdfium.so` or download it at test time.
