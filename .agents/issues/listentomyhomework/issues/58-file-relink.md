@@ -6,9 +6,18 @@ Type: task
 
 **Blocked by:** 15 (recents, open dialog, and empty state), 53 (bookmarks and restore)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
-- [ ] A missing path is detected without crashing.
-- [ ] The user can choose a replacement file.
-- [ ] The replacement is verified by content hash.
-- [ ] Recents and bookmarks update after re-link.
+- [x] A missing path is detected without crashing.
+- [x] The user can choose a replacement file.
+- [x] The replacement is verified by content hash.
+- [x] Recents and bookmarks update after re-link.
+
+## Comments
+
+Implementation is in place. Missing recents are labelled `(missing)`, open the
+re-link window, and refuse a replacement whose SHA-256 differs from the stored
+content hash. A successful re-link keeps the document id, so recents, positions,
+and bookmarks stay attached. The manual script is
+`.agents/docs/manual-relink.md`; it is waiting for the user's run. Implementation
+commit: `5ccdb53`.

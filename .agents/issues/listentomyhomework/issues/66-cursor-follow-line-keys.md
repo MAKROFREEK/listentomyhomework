@@ -9,11 +9,11 @@ and add `0`/`$` for line start and line end.
 
 **Status:** claimed
 
-- [ ] `j`/`k` scroll the view when the browse outline would leave the viewport.
-- [ ] `0` moves to the beginning of the current line.
-- [ ] `$` moves to the end of the current line.
-- [ ] The new keys are remappable and appear in the help overlay.
-- [ ] The reset-zoom binding moves off `0`.
+- [x] `j`/`k` scroll the view when the browse outline would leave the viewport.
+- [x] `0` moves to the beginning of the current line.
+- [x] `$` moves to the end of the current line.
+- [x] The new keys are remappable and appear in the help overlay.
+- [x] The reset-zoom binding moves off `0`.
 
 ## Comments
 

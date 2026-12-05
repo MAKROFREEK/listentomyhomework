@@ -4,10 +4,11 @@
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
 **Next focus:** the user's manual run of ticket 67
 `.agents/issues/listentomyhomework/issues/67-bug-squashing.md` using
-`.agents/docs/manual-bug-squashing.md`. Its implementation is in place; ticket
-63 still waits on the user's confirmation. The parser part of ticket 65 landed
-with it; ticket 65's visual heading/list styling remains open. Tickets 49, 50,
-and 66 are waiting only on the user's manual runs.
+`.agents/docs/manual-bug-squashing.md`, plus the new manual scripts for tickets
+51, 52, 53, 55, 56, 58, and 59. Ticket 63 still waits on the ticket 67
+confirmation. The parser part of ticket 65 landed with ticket 67; ticket 65's
+visual heading/list styling remains open. Tickets 49, 50, and 66 are waiting
+only on the user's manual runs.
 
 ## Human testing and remote access
 
@@ -25,13 +26,16 @@ manual or interactive check as passed unless the user reports the result.
 
 ## State
 
-Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 02, 03, 05, 07–09, 16–48, 54, and 57 are resolved. Ticket 49 and 50 are implemented and claimed but their manual checks are still pending. Ticket 66 is implemented and claimed but its manual check is still pending. Ticket 67 is implemented and claimed in `505d247`: word flow crosses paragraphs, Recents is
+Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 01, 02, 03, 05, 07–09, 16–48, 54, 57, 60, and 61 are resolved. Ticket 49 and 50 are implemented and claimed but their manual checks are still pending. Ticket 66 is implemented and claimed but its manual check is still pending. Ticket 67 is implemented and claimed in `505d247`: word flow crosses paragraphs, Recents is
 a nested menu, Settings owns Keybinds and Help tabs, the voice popup keeps
 blend-field focus, and Markdown inline markup is parsed away before display and
 speech. Its manual check is pending. Ticket 65's parser half landed in `505d247`;
-only visual heading weight and list chrome remain. Ticket 65 is claimed. `cargo
-test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo
-build --release` are clean.
+only visual heading weight and list chrome remain. Ticket 65 is claimed. Tickets
+51, 52, 53, 55, 56, 58, and 59 are implemented and claimed in `5ccdb53`; their
+manual scripts are pending. Ticket 60 is resolved by automated cache-integrity
+tests. Ticket 61 is resolved by `.agents/docs/perf-signoff.md`, and its one
+budget miss is filed as ticket 68. `cargo test`, `cargo clippy --all-targets --
+-D warnings`, `cargo build`, and `cargo build --release` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -61,7 +65,7 @@ build --release` are clean.
 - Release latency baseline: cold first audio median 3.75 s (FAIL vs 1.5 s), cached paragraph worst 11.3 ms (PASS vs 150 ms). Model load is about 2.35 s of the cold total.
 - `kokoro::resolve_intra_threads` picks `LISTENTOMYHOMEWORK_THREADS`, then the saved `inference_threads` setting, then physical cores minus one capped at 8.
 - `tests/throughput.rs` measures sustained synthesis at 5.89x–6.01x real-time factor with 7 threads on the baseline (PASS vs 2x).
-- Release cold start to first frame is 182.1 ms median, 190.7 ms worst (PASS vs 300 ms), with the Kokoro model not loaded.
+- Release cold start to first frame is 206.9 ms median, 253.1 ms worst (PASS vs 300 ms), with the Kokoro model not loaded.
 - `ReaderApp::reading_view` virtualizes paragraphs: only the viewport plus 200 points of overscan are laid out; offscreen heights are estimated and visible heights are measured. Zoom scales cached heights instead of re-laying out the document.
 - `pdf::PdfEngine` exposes page count and `PdfPage { text, chars, width, height }`; `pdf::PdfiumEngine` binds a prebuilt PDFium 158.0.8125.0 binary.
 - `pdf::PdfChar` carries one mapped character with tight bounds, baseline origin, and scaled font size, all in PDF points from the bottom-left page origin.
@@ -85,7 +89,7 @@ build --release` are clean.
 - `PdfReaderDocument::target_at` maps a PDF page-coordinate click through the source boxes to a paragraph and word.
 - `scripts/make-pdf-perf-doc.sh` builds a deterministic synthetic 100 MB PDF with 120 text pages plus an unreferenced padding stream.
 - `src/perf.rs` and `LISTENTOMYHOMEWORK_PERF_*` drive a manual scroll/zoom/RSS benchmark; `scripts/perf-bench.sh` and `scripts/make-perf-doc.sh` run it on a deterministic 1.18 MB, 1,906-paragraph document.
-- Scroll p95 is 1.65 ms worst and zoom p95 is 5.82 ms worst against 16.67 ms. Peak RSS with the model loaded and cold synthesis is 1645.9 MB against the relaxed 2.0 GB budget.
+- Scroll p95 is 1.36 ms worst and zoom p95 is 5.59 ms worst against 16.67 ms. Peak RSS with the model loaded and cold synthesis is 1645.9 MB against the relaxed 2.0 GB budget.
 - The memory budget is now 2.0 GB. Model load alone is about 822 MB; cold continuous synthesis settles around 1.65 GB, so the original 1.5 GB target was not met.
 
 - `epub::EpubDocument` parses the container and package through the `epub` 2.1.6 crate, keeps spine order, loads every spine chapter's raw XHTML, and exposes book metadata.
@@ -111,10 +115,17 @@ build --release` are clean.
 - The playbar voice menu uses an outside-click popup (`PopupCloseBehavior::CloseOnClickOutside`) so the custom-blend field keeps focus and accepts typing on the first click.
 - `chapters::markdown` uses `pulldown-cmark` 0.13.6 and emits clean visible paragraphs plus heading chapters. The reading view and TTS share those strings, so word ranges and highlights stay aligned.
 - `KokoroSynthesizer` splits a span that exceeds the 510-row voice pack at a word boundary and stitches waveform plus timing. This fixed the long-block failure in `manual-epub-reader.md`.
+- `selection::TextSelection` stores character-offset anchors over visual paragraphs; TXT/EPUB drag uses galley cursor positions and PDF drag maps through `PdfReaderDocument::char_at` to source character boxes. `Ctrl+C` copies the normalized range joined with blank lines.
+- `search::find_matches` scans the open document's paragraphs case-insensitively. `/` opens the Search window; `n`/`N` work when it is closed, and Enter or the buttons jump while it is open.
+- `bookmark::BookmarkAnchor` stores document hash, paragraph key, ordinal, word, and character offset. Resolution is exact, rekeyed, approximate, stale, or unavailable; only an explicit jump rewrites a non-exact row.
+- `highlights::HighlightSettings` persists the paragraph, word, and cursor colours plus one opacity in the settings table. Settings has a Highlights tab with a live preview.
+- Settings now has Playback, Highlights, Keybinds, Help, and Model tabs. Playback persists voice and speed, shows model/cache paths, status, thread count, the last synthesis real-time factor, and clears only the audio cache.
+- Missing recents show `(missing)` and open the re-link window. Re-link verifies the replacement SHA-256 against the stored content hash and keeps the document id, so bookmarks survive.
+- Library schema version 2 adds bookmark anchor columns. `Library::relink_document`, `add_bookmark`, `bookmarks`, `delete_bookmark`, and `rewrite_bookmark` own the storage path.
 
 Kokoro throughput and thread settings are wired. Keybindings are persisted and
-editable; voice, speed, highlight, and general settings are still session-only
-or unwired.
+editable; voice, speed, highlight, and general settings now persist through the
+settings table.
 
 ## Read first
 
@@ -147,6 +158,14 @@ or unwired.
 27. `.agents/docs/manual-cursor-follow.md` — viewport follow and `0`/`$` line-edge checks from ticket 66.
 28. `.agents/docs/manual-about.md` — version, runtime rows, and license-tab checks from ticket 57.
 29. `.agents/docs/manual-bug-squashing.md` — word flow, Recents menu, Settings tabs, voice-blend focus, and Markdown speech from ticket 67.
+30. `.agents/docs/manual-selection-copy.md` — drag selection and copy in every format from ticket 51.
+31. `.agents/docs/manual-search.md` — `/`, match highlighting, and `n`/`N` from ticket 52.
+32. `.agents/docs/manual-bookmarks.md` — toggle, list, persistence, and anchor states from ticket 53.
+33. `.agents/docs/manual-highlights.md` — highlight colours and opacity from ticket 55.
+34. `.agents/docs/manual-playback-settings.md` — voice, speed, cache, model, and RTF settings from ticket 56.
+35. `.agents/docs/manual-relink.md` — missing-file detection and content-hash re-link from ticket 58.
+36. `.agents/docs/manual-error-states.md` — empty and error state audit from ticket 59.
+37. `.agents/docs/perf-signoff.md` — the ticket 61 performance report.
 
 ## Completed ticket: scanned and mixed PDF states
 
@@ -252,6 +271,41 @@ implemented and claimed. It fixes word flow, the Recents dropdown, Settings-tab
 overlap, voice-blend focus, and Markdown speech. The manual script is
 `.agents/docs/manual-bug-squashing.md`; it is waiting for the user's run. Do not
 start tickets 62 or 63 until that run passes.
+
+Ticket 51 `.agents/issues/listentomyhomework/issues/51-selection-copy.md` is
+implemented and claimed. Drag selection, `Ctrl+C`, and `Esc` work across TXT,
+Markdown, EPUB, and PDF; PDF uses `PdfReaderDocument::char_at`. Manual script:
+`.agents/docs/manual-selection-copy.md`.
+
+Ticket 52 `.agents/issues/listentomyhomework/issues/52-search-overlay.md` is
+implemented and claimed. Manual script: `.agents/docs/manual-search.md`.
+
+Ticket 53 `.agents/issues/listentomyhomework/issues/53-bookmarks.md` is
+implemented and claimed. Manual script: `.agents/docs/manual-bookmarks.md`.
+
+Ticket 55 `.agents/issues/listentomyhomework/issues/55-highlight-settings.md` is
+implemented and claimed. Manual script: `.agents/docs/manual-highlights.md`.
+
+Ticket 56 `.agents/issues/listentomyhomework/issues/56-voice-cache-settings.md`
+is implemented and claimed. Manual script:
+`.agents/docs/manual-playback-settings.md`.
+
+Ticket 58 `.agents/issues/listentomyhomework/issues/58-file-relink.md` is
+implemented and claimed. Manual script: `.agents/docs/manual-relink.md`.
+
+Ticket 59 `.agents/issues/listentomyhomework/issues/59-error-states.md` is
+implemented and claimed. Manual script: `.agents/docs/manual-error-states.md`.
+
+Ticket 60 `.agents/issues/listentomyhomework/issues/60-cache-integrity.md` is
+resolved by automated tests: corrupt parsed entries regenerate, corrupt audio
+and timing entries read as misses, the segmentation-version bump invalidates
+audio, clearing audio keeps parsed text and models, and cache-key components are
+pinned.
+
+Ticket 61 `.agents/issues/listentomyhomework/issues/61-perf-signoff.md` is
+resolved. `.agents/docs/perf-signoff.md` records the machine, build, and every
+budget. Cold first audio remains 3.75 s against 1.5 s and is filed as ticket 68
+`.agents/issues/listentomyhomework/issues/68-cold-audio-latency.md`.
 
 Ticket 65 `.agents/issues/listentomyhomework/issues/65-markdown-inline-speech.md`
 is claimed. Its parser half landed with ticket 67: `pulldown-cmark` removes
@@ -395,6 +449,15 @@ exit code before changing the recents path. Continue with ticket 55.
 - `KokoroSynthesizer` splits text above the 510-row voice limit at a word boundary, then concatenates waveform and timing with sample/source offsets. Do not reintroduce a hard error at that limit.
 - `about::APPLICATION_LICENSE` and `about::THIRD_PARTY_NOTICES` embed the top-level files with `include_str!`; the About window also shows the pinned model SHA-256 prefix and the ONNX Runtime 1.22.0 / PDFium 158.0.8125.0 versions. Keep those constants in step with `Cargo.lock`, `scripts/install-pdfium.sh`, and `THIRD_PARTY_NOTICES.md` when a runtime moves.
 - The About window opens the Licenses and notices window; its text tabs use selectable monospace labels inside a 480 px scroll area. PDFium and Kokoro full license text stays upstream, linked from their tabs.
+- Library schema version 2 adds `document_hash`, `paragraph_key`, `char_offset`, and `snippet` to `bookmarks`. Existing rows migrate with empty anchors and resolve through the ordinal as `approx` until rewritten.
+- `bookmark::resolve` never guesses across a changed document silently. Exact requires both the stored document hash and paragraph key; a key match is `Rekeyed`, an in-range ordinal is `Approximate`, and a missing file is `Unavailable`.
+- Only an explicit bookmark jump rewrites a rekeyed or approximate anchor. Loading a document resolves read-only; stale and unavailable rows stay visible but cannot be jumped to.
+- `Library::relink_document` updates the path/hash/title on the same document id, so recents, bookmarks, and positions survive a move. A replacement whose SHA-256 differs from the stored content hash is refused.
+- Selection uses character offsets, not bytes. `TextSelection::text` joins multi-paragraph selections with a blank line; PDF selection is copied from the reconstructed paragraph text, preserving the reader's line order rather than re-running de-hyphenation.
+- The search overlay blocks reading shortcuts while its text field is open. `n`/`N` operate when the overlay is closed; Enter and the Prev/Next buttons jump while it is open.
+- Highlight opacity is one shared value; the paragraph layer uses 45% of it so the word and cursor layers stay readable on top. Colours and opacity persist as `highlight.paragraph`, `highlight.word`, `highlight.cursor`, and `highlight.opacity`.
+- Settings tabs are Keybinds, Help, Playback, Highlights, and Model. Playback persists `voice` and `speed_percent`; the RTF row reads the worker's most recent cache-miss synthesis.
+- `TtsWorker::real_time_factor` is measured around synthesis plus FLAC encode on a cache miss; cache hits do not update it. A running player exposes it through `PlaybackPlayer::real_time_factor`.
 
 ## Watch out
 
@@ -403,6 +466,11 @@ exit code before changing the recents path. Continue with ticket 55.
 - The playback example needs a real audio device; do not add it to the default test run.
 - The recents-open crash did not reproduce on the 2026-12-04 retest. Loading every existing recent headlessly succeeds; no core dump exists. Do not change the recents path until the user reports a terminal panic with `RUST_BACKTRACE=1` or a reproducible item.
 - Ticket 67 blocks cross-platform work until the user's manual run passes. Do not start tickets 62 or 63 before that.
+- Search sets `keys_blocked` while its window is open so typing cannot move the cursor. Do not route `n`/`N` around that guard while the query field has focus.
+- Re-link must keep the same document id. Inserting a new row would orphan recents, positions, and bookmarks.
+- Bookmark rows written before schema version 2 have empty anchors. `bookmark::resolve` intentionally treats them as `Approximate` by ordinal; do not delete them during migration.
+- PDF selection maps through `PdfReaderDocument::char_at`, not `target_at`; `target_at` returns a word and would lose the exact drag endpoint.
+- `Ctrl+C` is a keymap action. Do not hard-code a second copy path in the views.
 - Do not re-add separate Keybindings or Help windows, or a floating Recents window. Keep the single Settings window and the nested Recents menu.
 - Keep the voice menu's `CloseOnClickOutside` behavior. Returning to `menu_button` or `CloseOnClick` reintroduces the first-click focus bug.
 - Ticket 65's visual heading weight and list chrome are still open. egui's bundled fonts have no bold face, so a bold display needs a bundled font or a styled block model. Do not fake bold by changing the text.

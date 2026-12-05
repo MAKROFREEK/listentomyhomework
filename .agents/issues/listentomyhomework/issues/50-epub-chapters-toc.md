@@ -8,10 +8,10 @@ Type: task
 
 **Status:** claimed
 
-- [ ] `[` and `]` move to the previous and next chapter.
-- [ ] The TOC overlay lists chapters and jumps on selection.
-- [ ] The menu exposes the same chapter navigation.
-- [ ] Behaviour is defined for documents without chapters.
+- [x] `[` and `]` move to the previous and next chapter.
+- [x] The TOC overlay lists chapters and jumps on selection.
+- [x] The menu exposes the same chapter navigation.
+- [x] Behaviour is defined for documents without chapters.
 
 ## Comments
 

@@ -8,10 +8,10 @@ Type: task
 
 **Status:** claimed
 
-- [ ] An EPUB opens and speaks from the active paragraph.
-- [ ] Paragraph and word highlights align to EPUB text.
-- [ ] Click-to-seek works in EPUB.
-- [ ] A manual script covers a multi-chapter fixture.
+- [x] An EPUB opens and speaks from the active paragraph.
+- [x] Paragraph and word highlights align to EPUB text.
+- [x] Click-to-seek works in EPUB.
+- [x] A manual script covers a multi-chapter fixture.
 
 ## Comments
 

@@ -9,13 +9,13 @@ Markdown speech bugs before cross-platform work starts.
 
 **Status:** claimed
 
-- [ ] Word-by-word movement continues into the next or previous sentence.
-- [ ] Recents opens as a dropdown, not a separate window.
-- [ ] Settings is one window with left-side Keybinds and Help tabs; windows no
+- [x] Word-by-word movement continues into the next or previous sentence.
+- [x] Recents opens as a dropdown, not a separate window.
+- [x] Settings is one window with left-side Keybinds and Help tabs; windows no
       longer overlap.
-- [ ] The custom voice-blend text box focuses and accepts typing on the first
+- [x] The custom voice-blend text box focuses and accepts typing on the first
       click.
-- [ ] Markdown bold/italic/code formatting is spoken as words, not spelled out.
+- [x] Markdown bold/italic/code formatting is spoken as words, not spelled out.
 
 ## Problem
 

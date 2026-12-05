@@ -9,13 +9,13 @@ does not read or spell the syntax.
 
 **Status:** claimed
 
-- [ ] Bold, italic, inline code, links, and headings render without their
+- [x] Bold, italic, inline code, links, and headings render without their
   Markdown delimiters.
-- [ ] TTS blocks never contain `**`, `*`, `` ` ``, `#`, link targets, or image
+- [x] TTS blocks never contain `**`, `*`, `` ` ``, `#`, link targets, or image
   syntax.
-- [ ] Word ranges and highlights stay aligned between display text and speech
+- [x] Word ranges and highlights stay aligned between display text and speech
   text.
-- [ ] Chapter detection uses the parsed heading text and still targets the right
+- [x] Chapter detection uses the parsed heading text and still targets the right
   paragraph.
 
 ## Problem

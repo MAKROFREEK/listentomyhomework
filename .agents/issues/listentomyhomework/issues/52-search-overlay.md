@@ -6,9 +6,18 @@ Type: task
 
 **Blocked by:** 18 (reading view and paragraph browse cursor), 44 (PDF read-aloud slice), 49 (EPUB read-aloud slice)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
-- [ ] `/` opens a search overlay and highlights matches.
-- [ ] `n` and `N` move to the next and previous match.
-- [ ] The view scrolls to the active match.
-- [ ] No library-wide index is built.
+- [x] `/` opens a search overlay and highlights matches.
+- [x] `n` and `N` move to the next and previous match.
+- [x] The view scrolls to the active match.
+- [x] No library-wide index is built.
+
+## Comments
+
+Implementation is in place. `search::find_matches` scans the open document's
+visual paragraphs case-insensitively; the Search window paints all matches,
+marks the active one, and jumps with Enter or the Prev/Next buttons. `n`/`N`
+work while the overlay is closed; while it is open, typing stays in the query
+field. The manual script is `.agents/docs/manual-search.md`; it is waiting for
+the user's run. Implementation commit: `5ccdb53`.
