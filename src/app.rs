@@ -9,12 +9,14 @@ use crate::about;
 use crate::app_data::{AppData, content_hash};
 use crate::audio_cache::AudioCache;
 use crate::audio_output::AudioOutput;
+use crate::bookmark::{self, BookmarkAnchor, BookmarkState, ResolvedBookmark};
 use crate::chapters::{Chapter, ChapterTarget};
 use crate::document::{self, Document};
 use crate::epub_blocks::{BlockKind, InlineSpan};
 use crate::epub_reader::EpubBlock;
+use crate::highlights::{HighlightSettings, Rgb};
 use crate::keymap::{Action, Binding, Capture, Keymap, capture_binding};
-use crate::library::{DocumentRecord, Format, Library};
+use crate::library::{BookmarkRow, DocumentRecord, Format, Library};
 use crate::model_assets::{DownloadJob, MODEL_LICENSE, MODEL_LICENSE_URL, ModelStore, total_size};
 use crate::pdf::PdfBox;
 use crate::pdf_layout::PdfCharSource;
@@ -22,6 +24,8 @@ use crate::pdf_reader::{PdfReaderDocument, ReaderPage};
 use crate::perf::{PerfAction, PerfRun};
 use crate::playback_session::{PlaybackBlock, PlaybackPlayer, StartTarget};
 use crate::reading::{ReadingState, word_ranges};
+use crate::search::SearchState;
+use crate::selection::{TextPosition, TextSelection};
 use crate::tts;
 use crate::tts_worker::{KokoroSynthesizer, TtsWorker};
 use crate::voice::{AVAILABLE_VOICES, DEFAULT_VOICE_BLEND, VoiceMix};
@@ -62,6 +66,8 @@ enum LicenseView {
 enum SettingsTab {
     Keybinds,
     Help,
+    Playback,
+    Highlights,
     Model,
 }
 
@@ -122,6 +128,7 @@ pub struct ReaderApp {
     speed_percent: u16,
     voice: String,
     voice_blend_input: String,
+    highlight: HighlightSettings,
     inference_threads: Option<usize>,
     active_threads: Option<usize>,
     data: Option<AppData>,
@@ -135,7 +142,17 @@ pub struct ReaderApp {
     follow_direction: i8,
     line_edge: Option<LineEdge>,
     recents: Vec<DocumentRecord>,
+    bookmarks: Vec<BookmarkRow>,
+    bookmark_resolutions: Vec<ResolvedBookmark>,
+    bookmarks_resolved_all: bool,
+    show_bookmarks: bool,
+    selection: Option<TextSelection>,
+    search: SearchState,
+    search_focus: bool,
+    relink: Option<DocumentRecord>,
+    relink_error: Option<String>,
     error: Option<String>,
+    notice: Option<String>,
     startup: Option<Instant>,
     startup_logged: bool,
     perf: Option<PerfRun>,
@@ -167,6 +184,7 @@ impl Default for ReaderApp {
             speed_percent: 100,
             voice: DEFAULT_VOICE_BLEND.to_owned(),
             voice_blend_input: String::new(),
+            highlight: HighlightSettings::default(),
             inference_threads: None,
             active_threads: None,
             data: None,
@@ -180,7 +198,17 @@ impl Default for ReaderApp {
             follow_direction: 0,
             line_edge: None,
             recents: Vec::new(),
+            bookmarks: Vec::new(),
+            bookmark_resolutions: Vec::new(),
+            bookmarks_resolved_all: false,
+            show_bookmarks: false,
+            selection: None,
+            search: SearchState::default(),
+            search_focus: false,
+            relink: None,
+            relink_error: None,
             error: None,
+            notice: None,
             startup: None,
             startup_logged: false,
             perf: None,
@@ -247,6 +275,7 @@ impl ReaderApp {
                         self.error = Some(format!("Cannot read settings: {error}"));
                     }
                 }
+                self.load_preferences(&library);
                 self.library = Some(library);
                 if let Some(library) = self.library.as_ref() {
                     match library.keybinds() {
@@ -268,6 +297,538 @@ impl ReaderApp {
         };
         if let Err(error) = library.set_keybinds(&self.keymap.entries()) {
             self.error = Some(format!("Cannot save keybindings: {error}"));
+        }
+    }
+
+    fn load_preferences(&mut self, library: &Library) {
+        match library.setting(crate::library::VOICE_KEY) {
+            Ok(Some(voice)) => {
+                if VoiceMix::parse(&voice).is_ok() {
+                    self.voice = voice;
+                }
+            }
+            Ok(None) => {}
+            Err(error) => self.error = Some(format!("Cannot read settings: {error}")),
+        }
+        match library.setting(crate::library::SPEED_KEY) {
+            Ok(Some(speed)) => {
+                if let Ok(speed) = speed.parse::<u16>()
+                    && (SPEED_MIN_PERCENT..=SPEED_MAX_PERCENT).contains(&speed)
+                {
+                    self.speed_percent = speed;
+                }
+            }
+            Ok(None) => {}
+            Err(error) => self.error = Some(format!("Cannot read settings: {error}")),
+        }
+
+        let mut entries = Vec::new();
+        for key in [
+            HighlightSettings::PARAGRAPH_KEY,
+            HighlightSettings::WORD_KEY,
+            HighlightSettings::CURSOR_KEY,
+            HighlightSettings::OPACITY_KEY,
+        ] {
+            match library.setting(key) {
+                Ok(Some(value)) => entries.push((key.to_owned(), value)),
+                Ok(None) => {}
+                Err(error) => self.error = Some(format!("Cannot read settings: {error}")),
+            }
+        }
+        self.highlight = HighlightSettings::from_entries(&entries);
+    }
+
+    fn save_preferences(&mut self) {
+        let Some(library) = self.library.as_ref() else {
+            return;
+        };
+        let mut entries = vec![
+            (crate::library::VOICE_KEY.to_owned(), self.voice.clone()),
+            (
+                crate::library::SPEED_KEY.to_owned(),
+                self.speed_percent.to_string(),
+            ),
+        ];
+        entries.extend(self.highlight.entries());
+        for (key, value) in entries {
+            if let Err(error) = library.set_setting(&key, &value) {
+                self.error = Some(format!("Cannot save settings: {error}"));
+                return;
+            }
+        }
+    }
+
+    fn reload_bookmarks(&mut self) {
+        let Some(library) = self.library.as_ref() else {
+            return;
+        };
+        let Some(document_id) = self.current.as_ref().map(|open| open.record.id) else {
+            self.bookmarks.clear();
+            self.bookmark_resolutions.clear();
+            return;
+        };
+        let rows = match library.bookmarks(document_id) {
+            Ok(rows) => rows,
+            Err(error) => {
+                self.error = Some(format!("Cannot read bookmarks: {error}"));
+                return;
+            }
+        };
+
+        self.bookmarks = rows;
+        self.bookmarks_resolved_all = false;
+        self.bookmark_resolutions = self.resolve_bookmarks();
+    }
+
+    fn resolve_bookmarks(&self) -> Vec<ResolvedBookmark> {
+        let Some(open) = self.current.as_ref() else {
+            return Vec::new();
+        };
+        let Some(document) = open.content.as_ref() else {
+            return self
+                .bookmarks
+                .iter()
+                .map(|_| ResolvedBookmark {
+                    state: BookmarkState::Unavailable,
+                    paragraph: None,
+                    word: None,
+                    char_offset: 0,
+                })
+                .collect();
+        };
+
+        self.bookmarks
+            .iter()
+            .map(|row| {
+                bookmark::resolve(
+                    &open.record.content_hash,
+                    document.paragraphs(),
+                    &BookmarkAnchor {
+                        document_hash: row.document_hash.clone(),
+                        paragraph_key: row.paragraph_key.clone(),
+                        paragraph: row.paragraph,
+                        word: row.word,
+                        char_offset: row.char_offset,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn toggle_bookmark(&mut self) {
+        let Some(open) = self.current.as_ref() else {
+            self.error = Some("Open a document before adding a bookmark.".to_owned());
+            return;
+        };
+        let Some(paragraph) = self.reading.browse_cursor() else {
+            return;
+        };
+        let Some(text) = open
+            .content
+            .as_ref()
+            .and_then(|document| document.paragraphs().get(paragraph))
+            .cloned()
+        else {
+            return;
+        };
+        let document_id = open.record.id;
+        let hash = open.record.content_hash.clone();
+        let word = self.reading.word_cursor();
+        let char_offset = word
+            .and_then(|word| word_ranges(&text).get(word).map(|range| range.start))
+            .unwrap_or(0);
+        let anchor = BookmarkAnchor {
+            document_hash: hash,
+            paragraph_key: bookmark::paragraph_key(&text),
+            paragraph,
+            word,
+            char_offset,
+        };
+        let snippet = snippet(&text);
+        let existing = self
+            .bookmarks
+            .iter()
+            .find(|row| row.paragraph == paragraph && row.word == word)
+            .map(|row| row.id);
+
+        let Some(library) = self.library.as_ref() else {
+            return;
+        };
+        let result = if let Some(id) = existing {
+            library.delete_bookmark(id)
+        } else {
+            library
+                .add_bookmark(document_id, None, unix_now(), &anchor, &snippet)
+                .map(|_| ())
+        };
+        match result {
+            Ok(()) => {
+                self.notice = Some(if existing.is_some() {
+                    "Bookmark removed.".to_owned()
+                } else {
+                    "Bookmark added.".to_owned()
+                });
+                self.reload_bookmarks();
+            }
+            Err(error) => self.error = Some(format!("Cannot save bookmark: {error}")),
+        }
+    }
+
+    fn bookmark_overlay(&mut self, ctx: &egui::Context) {
+        if !self.bookmarks_resolved_all && !self.bookmarks.is_empty() {
+            let result = self
+                .current
+                .as_mut()
+                .and_then(|open| open.content.as_mut())
+                .and_then(|document| document.pdf_view_mut())
+                .map_or(Ok(()), |pdf| pdf.ensure_all());
+            match result {
+                Ok(()) => {
+                    self.bookmark_resolutions = self.resolve_bookmarks();
+                    self.bookmarks_resolved_all = true;
+                }
+                Err(error) => self.error = Some(error.to_string()),
+            }
+        }
+        let mut open = self.show_bookmarks;
+        let mut jump = None;
+        let mut delete = None;
+        let rows = self.bookmarks.clone();
+        let resolutions = self.bookmark_resolutions.clone();
+
+        egui::Window::new("Bookmarks")
+            .open(&mut open)
+            .resizable(false)
+            .default_width(560.0)
+            .show(ctx, |ui| {
+                if rows.is_empty() {
+                    ui.label("No bookmarks in this document.");
+                    ui.label("Move the cursor and press m to add one.");
+                    return;
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(420.0)
+                    .show(ui, |ui| {
+                        for (index, row) in rows.iter().enumerate() {
+                            let resolution = &resolutions[index];
+                            ui.horizontal(|ui| {
+                                let text = if row.snippet.is_empty() {
+                                    format!("Paragraph {}", row.paragraph + 1)
+                                } else {
+                                    row.snippet.clone()
+                                };
+                                if ui
+                                    .add_enabled(
+                                        resolution.state.is_jumpable(),
+                                        egui::Button::new(text).min_size(egui::vec2(400.0, 22.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    jump = Some(index);
+                                }
+                                ui.label(resolution.state.label());
+                                if ui.small_button("Delete").clicked() {
+                                    delete = Some(index);
+                                }
+                            });
+                        }
+                    });
+            });
+
+        self.show_bookmarks = open;
+        if let Some(index) = delete
+            && let Some(row) = rows.get(index)
+            && let Some(library) = self.library.as_ref()
+        {
+            match library.delete_bookmark(row.id) {
+                Ok(()) => {
+                    self.notice = Some("Bookmark removed.".to_owned());
+                    self.reload_bookmarks();
+                }
+                Err(error) => self.error = Some(format!("Cannot delete bookmark: {error}")),
+            }
+        }
+        if let Some(index) = jump
+            && let (Some(row), Some(resolution)) = (rows.get(index), resolutions.get(index))
+        {
+            self.jump_to_bookmark(row.clone(), resolution.clone());
+        }
+    }
+
+    fn jump_to_bookmark(&mut self, row: BookmarkRow, resolution: ResolvedBookmark) {
+        let Some(paragraph) = resolution.paragraph else {
+            return;
+        };
+        let current = self.reading.browse_cursor().unwrap_or(paragraph);
+        self.follow_direction = if paragraph < current { -1 } else { 1 };
+        self.reading.set_cursor(paragraph, resolution.word);
+        self.show_bookmarks = false;
+
+        if resolution.state.needs_rewrite()
+            && let Some(open) = self.current.as_ref()
+            && let Some(text) = open
+                .content
+                .as_ref()
+                .and_then(|document| document.paragraphs().get(paragraph))
+                .cloned()
+        {
+            let anchor = BookmarkAnchor {
+                document_hash: open.record.content_hash.clone(),
+                paragraph_key: bookmark::paragraph_key(&text),
+                paragraph,
+                word: resolution.word,
+                char_offset: resolution.char_offset,
+            };
+            if let Some(library) = self.library.as_ref() {
+                let snippet = snippet(&text);
+                match library.rewrite_bookmark(
+                    row.id,
+                    paragraph,
+                    resolution.word,
+                    &anchor,
+                    &snippet,
+                ) {
+                    Ok(()) => self.reload_bookmarks(),
+                    Err(error) => {
+                        self.error = Some(format!("Cannot update bookmark: {error}"));
+                    }
+                }
+            }
+        }
+    }
+
+    fn open_search(&mut self) {
+        if self
+            .current
+            .as_mut()
+            .and_then(|open| open.content.as_mut())
+            .and_then(|document| document.pdf_view_mut())
+            .is_some()
+        {
+            let result = self
+                .current
+                .as_mut()
+                .and_then(|open| open.content.as_mut())
+                .and_then(|document| document.pdf_view_mut())
+                .map_or(Ok(()), |pdf| pdf.ensure_all());
+            if let Err(error) = result {
+                self.error = Some(error.to_string());
+                return;
+            }
+        }
+        let paragraphs = self
+            .current
+            .as_ref()
+            .and_then(|open| open.content.as_ref())
+            .map(|document| document.paragraphs().to_vec())
+            .unwrap_or_default();
+        self.search.open();
+        self.search.refresh(&paragraphs);
+        self.search_focus = true;
+        self.selection = None;
+    }
+
+    fn search_overlay(&mut self, ctx: &egui::Context) {
+        let paragraphs = self
+            .current
+            .as_ref()
+            .and_then(|open| open.content.as_ref())
+            .map(|document| document.paragraphs().to_vec())
+            .unwrap_or_default();
+        let mut open = self.search.is_open();
+        let mut close_requested = false;
+        let mut jump = None;
+        let mut query = self.search.query().to_owned();
+        let matches = self.search.matches().len();
+        let active = self.search.active_index();
+
+        egui::Window::new("Search")
+            .open(&mut open)
+            .resizable(false)
+            .default_width(420.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut query)
+                            .hint_text("Search this document")
+                            .desired_width(280.0),
+                    );
+                    if self.search_focus {
+                        response.request_focus();
+                        self.search_focus = false;
+                    }
+                    let enter = response.lost_focus()
+                        && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    let shift = ui.input(|input| input.modifiers.shift);
+                    if enter {
+                        if shift {
+                            self.search.previous();
+                        } else {
+                            self.search.next();
+                        }
+                        jump = self.search.active_index();
+                    }
+                });
+                if query != self.search.query() {
+                    self.search.set_query(query, &paragraphs);
+                    jump = self.search.active_index();
+                }
+                if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                    close_requested = true;
+                }
+                ui.horizontal(|ui| {
+                    ui.label(format!(
+                        "{} match{}",
+                        matches,
+                        if matches == 1 { "" } else { "es" }
+                    ));
+                    if let Some(index) = active {
+                        ui.label(format!("{} of {matches}", index + 1));
+                    }
+                    if ui.button("Previous").clicked() {
+                        self.search.previous();
+                        jump = self.search.active_index();
+                    }
+                    if ui.button("Next").clicked() {
+                        self.search.next();
+                        jump = self.search.active_index();
+                    }
+                });
+            });
+
+        self.search_focus = false;
+        if close_requested {
+            open = false;
+        }
+        if !open {
+            self.search.close();
+        }
+        if let Some(index) = jump {
+            self.jump_to_search_match(index);
+        }
+    }
+
+    fn jump_to_search_match(&mut self, index: usize) {
+        let Some(search_match) = self.search.matches().get(index).cloned() else {
+            return;
+        };
+        let word = self
+            .current
+            .as_ref()
+            .and_then(|open| open.content.as_ref())
+            .and_then(|document| document.paragraphs().get(search_match.paragraph))
+            .and_then(|text| {
+                word_ranges(text)
+                    .iter()
+                    .position(|range| range.contains(&search_match.range.start))
+            });
+        let current = self
+            .reading
+            .browse_cursor()
+            .unwrap_or(search_match.paragraph);
+        self.follow_direction = if search_match.paragraph < current {
+            -1
+        } else {
+            1
+        };
+        self.selection = None;
+        self.reading.set_cursor(search_match.paragraph, word);
+    }
+
+    fn relink_window(&mut self, ctx: &egui::Context) {
+        let Some(record) = self.relink.clone() else {
+            return;
+        };
+        let mut open = true;
+        let mut choose = false;
+
+        egui::Window::new("Re-link document")
+            .open(&mut open)
+            .resizable(false)
+            .default_width(520.0)
+            .show(ctx, |ui| {
+                ui.label(format!("The file for \"{}\" is missing.", record.title));
+                ui.monospace(&record.path);
+                ui.label("Choose the same file at its new location. The content hash must match.");
+                if let Some(error) = &self.relink_error {
+                    ui.colored_label(egui::Color32::RED, error);
+                }
+                if ui.button("Choose replacement…").clicked() {
+                    choose = true;
+                }
+            });
+
+        if !open {
+            self.relink = None;
+            self.relink_error = None;
+        }
+        if choose {
+            let picked = rfd::FileDialog::new()
+                .add_filter("Documents", &["epub", "pdf", "md", "markdown", "txt"])
+                .pick_file();
+            if let Some(path) = picked {
+                self.try_relink(record, path);
+            }
+        }
+    }
+
+    fn try_relink(&mut self, record: DocumentRecord, path: PathBuf) {
+        let path = match std::fs::canonicalize(&path) {
+            Ok(path) => path,
+            Err(error) => {
+                self.relink_error = Some(format!("Cannot open {}: {error}", path.display()));
+                return;
+            }
+        };
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.relink_error = Some(format!("Cannot read {}: {error}", path.display()));
+                return;
+            }
+        };
+        if content_hash(&bytes) != record.content_hash {
+            self.relink_error =
+                Some("That file's content hash does not match the bookmarked document.".to_owned());
+            return;
+        }
+        let Some(format) = Format::from_path(&path) else {
+            self.relink_error = Some("Unsupported document format.".to_owned());
+            return;
+        };
+        let title = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or(&record.title)
+            .to_owned();
+        let Some(library) = self.library.as_ref() else {
+            return;
+        };
+        match library.relink_document(record.id, &path, &record.content_hash, format, &title) {
+            Ok(_) => {
+                self.relink = None;
+                self.relink_error = None;
+                self.notice = Some("Document re-linked.".to_owned());
+                self.open_path(path);
+            }
+            Err(error) => self.relink_error = Some(format!("Cannot re-link document: {error}")),
+        }
+    }
+
+    fn prompt_relink(&mut self, record: DocumentRecord) {
+        self.error = Some(format!(
+            "File not found: {}. Choose Re-link to point at the moved file.",
+            record.path
+        ));
+        self.relink = Some(record);
+        self.relink_error = None;
+    }
+
+    fn open_recent(&mut self, record: DocumentRecord) {
+        if Path::new(&record.path).exists() {
+            self.open_path(PathBuf::from(record.path));
+        } else {
+            self.prompt_relink(record);
         }
     }
 
@@ -308,15 +869,73 @@ impl ReaderApp {
         }
     }
 
+    fn selection_text(&self) -> Option<String> {
+        let selection = self.selection.as_ref()?;
+        let open = self.current.as_ref()?;
+        let document = open.content.as_ref()?;
+        let Some(epub) = document.epub_view() else {
+            return Some(selection.text(document.paragraphs()));
+        };
+
+        let (start, end) = selection.normalized();
+        let mut parts = Vec::new();
+        for block in epub.blocks() {
+            let Some(paragraph) = block.paragraph else {
+                continue;
+            };
+            if paragraph < start.paragraph || paragraph > end.paragraph {
+                continue;
+            }
+            let Some(text) = block.kind.display_text() else {
+                continue;
+            };
+            let chars = text.chars().count();
+            let from = if paragraph == start.paragraph {
+                start.character.min(chars)
+            } else {
+                0
+            };
+            let to = if paragraph == end.paragraph {
+                end.character.min(chars)
+            } else {
+                chars
+            };
+            if from < to {
+                parts.push(crate::selection::slice_chars(&text, from..to));
+            }
+        }
+        Some(parts.join("\n\n"))
+    }
+
     fn open_path(&mut self, path: PathBuf) {
         let Some(library) = self.library.as_ref() else {
             self.error = Some("The library is unavailable.".to_owned());
             return;
         };
 
+        if !path.exists() {
+            let recent = self
+                .recents
+                .iter()
+                .find(|record| Path::new(&record.path) == path)
+                .cloned();
+            if let Some(record) = recent {
+                self.prompt_relink(record);
+            } else {
+                self.error = Some(format!("File not found: {}", path.display()));
+            }
+            return;
+        }
+
         match load_document(library, &path, unix_now()) {
             Ok(record) => {
                 self.error = None;
+                self.notice = None;
+                self.relink = None;
+                self.relink_error = None;
+                self.selection = None;
+                self.search.clear();
+                self.show_bookmarks = false;
                 let content = self.load_reading_document(&record);
                 let count = content
                     .as_ref()
@@ -333,6 +952,7 @@ impl ReaderApp {
                 self.epub_layout_width = 0.0;
                 self.pdf_textures.clear();
                 self.current = Some(OpenDocument { record, content });
+                self.reload_bookmarks();
             }
             Err(error) => self.error = Some(error),
         }
@@ -535,6 +1155,7 @@ impl ReaderApp {
         if let Some(player) = self.player.as_mut() {
             player.change_speed(next);
         }
+        self.save_preferences();
     }
 
     fn set_voice(&mut self, voice: impl Into<String>) {
@@ -546,6 +1167,7 @@ impl ReaderApp {
         if let Some(player) = self.player.as_mut() {
             player.change_voice(&voice);
         }
+        self.save_preferences();
     }
 
     fn open_settings(&mut self, tab: SettingsTab) {
@@ -612,6 +1234,13 @@ impl ReaderApp {
         let mut reset_all = false;
         let mut start_download = false;
         let mut save_threads = false;
+        let mut save_playback = false;
+        let mut clear_cache = false;
+        let mut highlight = self.highlight;
+        let mut save_highlight = false;
+        let mut voice = self.voice.clone();
+        let mut voice_input = self.voice_blend_input.clone();
+        let mut speed = self.speed_percent;
 
         let store = self.model.clone();
         let job = self.download.as_ref().map(|download| download.state());
@@ -622,6 +1251,18 @@ impl ReaderApp {
         let default_threads = crate::kokoro::default_intra_threads();
         let mut threads = self.inference_threads.unwrap_or(default_threads);
         let active_threads = self.active_threads;
+        let real_time_factor = self
+            .player
+            .as_ref()
+            .and_then(PlaybackPlayer::real_time_factor);
+        let audio_cache_path = self
+            .data
+            .as_ref()
+            .map(|data| data.audio_cache.display().to_string());
+        let model_path = store
+            .as_ref()
+            .map(|store| store.root().display().to_string());
+        let missing_assets = store.as_ref().map_or(0, |store| store.missing().len());
 
         egui::Window::new("Settings")
             .open(&mut open)
@@ -635,6 +1276,8 @@ impl ReaderApp {
                         for (candidate, label) in [
                             (SettingsTab::Keybinds, "Keybinds"),
                             (SettingsTab::Help, "Help"),
+                            (SettingsTab::Playback, "Playback"),
+                            (SettingsTab::Highlights, "Highlights"),
                             (SettingsTab::Model, "Model"),
                         ] {
                             if ui.selectable_label(tab == candidate, label).clicked() {
@@ -700,6 +1343,175 @@ impl ReaderApp {
                                         }
                                     });
                             }
+                            SettingsTab::Playback => {
+                                ui.heading("Voice");
+                                if ui
+                                    .selectable_label(
+                                        voice == DEFAULT_VOICE_BLEND,
+                                        "Default blend (eight voices)",
+                                    )
+                                    .clicked()
+                                {
+                                    voice = DEFAULT_VOICE_BLEND.to_owned();
+                                    save_playback = true;
+                                }
+                                for candidate in AVAILABLE_VOICES {
+                                    if ui.selectable_label(voice == candidate, candidate).clicked()
+                                    {
+                                        voice = (*candidate).to_owned();
+                                        save_playback = true;
+                                    }
+                                }
+                                ui.label("Custom blend");
+                                let response = ui.add(
+                                    egui::TextEdit::singleline(&mut voice_input)
+                                        .hint_text("af_heart(0.5)+am_onyx(0.5)"),
+                                );
+                                if ui.button("Apply blend").clicked()
+                                    || (response.lost_focus()
+                                        && ui.input(|input| input.key_pressed(egui::Key::Enter)))
+                                {
+                                    match VoiceMix::parse(voice_input.trim()) {
+                                        Ok(_) => {
+                                            voice = voice_input.trim().to_owned();
+                                            save_playback = true;
+                                        }
+                                        Err(error) => {
+                                            self.error =
+                                                Some(format!("Invalid voice blend: {error}"));
+                                        }
+                                    }
+                                }
+
+                                ui.separator();
+                                ui.heading("Speed");
+                                let response = ui.add(
+                                    egui::Slider::new(
+                                        &mut speed,
+                                        SPEED_MIN_PERCENT..=SPEED_MAX_PERCENT,
+                                    )
+                                    .custom_formatter(|value, _| format!("{:.2}x", value / 100.0))
+                                    .text("Playback speed"),
+                                );
+                                if response.changed() {
+                                    save_playback = true;
+                                }
+                                ui.label(
+                                    "Speed is synthesized by Kokoro; pitch stays natural because \
+                                     no playback-time stretcher is used.",
+                                );
+
+                                ui.separator();
+                                ui.heading("Cache and model");
+                                if let Some(path) = &audio_cache_path {
+                                    ui.label(format!("Audio cache: {path}"));
+                                }
+                                if ui
+                                    .button("Clear audio cache")
+                                    .on_hover_text(
+                                        "Removes synthesized audio only. Parsed text, models, \
+                                         and bookmarks are kept.",
+                                    )
+                                    .clicked()
+                                {
+                                    clear_cache = true;
+                                }
+                                if let Some(path) = &model_path {
+                                    ui.label(format!("Model path: {path}"));
+                                }
+                                ui.label(if missing_assets == 0 {
+                                    "Model status: ready".to_owned()
+                                } else {
+                                    format!("Model status: {missing_assets} assets missing")
+                                });
+                                if let Some(rtf) = real_time_factor {
+                                    ui.label(format!(
+                                        "Real-time factor (last synthesis): {rtf:.2}x"
+                                    ));
+                                } else {
+                                    ui.label(
+                                        "Real-time factor: not measured yet; play a paragraph.",
+                                    );
+                                }
+                                if let Some(active) = active_threads {
+                                    ui.label(format!(
+                                        "Inference threads: {active} active, {} configured",
+                                        threads
+                                    ));
+                                } else {
+                                    ui.label(format!(
+                                        "Inference threads: {threads} configured, model not loaded"
+                                    ));
+                                }
+                            }
+                            SettingsTab::Highlights => {
+                                ui.heading("Overlay colours");
+                                ui.horizontal(|ui| {
+                                    ui.label("Playback paragraph");
+                                    let mut color = highlight.paragraph.color32(1.0);
+                                    if ui.color_edit_button_srgba(&mut color).changed() {
+                                        highlight.paragraph =
+                                            Rgb::new(color.r(), color.g(), color.b());
+                                        save_highlight = true;
+                                    }
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("Playback word");
+                                    let mut color = highlight.word.color32(1.0);
+                                    if ui.color_edit_button_srgba(&mut color).changed() {
+                                        highlight.word = Rgb::new(color.r(), color.g(), color.b());
+                                        save_highlight = true;
+                                    }
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("Browse cursor");
+                                    let mut color = highlight.cursor.color32(1.0);
+                                    if ui.color_edit_button_srgba(&mut color).changed() {
+                                        highlight.cursor =
+                                            Rgb::new(color.r(), color.g(), color.b());
+                                        save_highlight = true;
+                                    }
+                                });
+                                let response = ui.add(
+                                    egui::Slider::new(&mut highlight.opacity, 0.05..=1.0)
+                                        .text("Opacity")
+                                        .custom_formatter(|value, _| {
+                                            format!("{:.0}%", value * 100.0)
+                                        }),
+                                );
+                                if response.changed() {
+                                    save_highlight = true;
+                                }
+                                ui.separator();
+                                ui.label("Preview");
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(360.0, 90.0),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter()
+                                    .rect_filled(rect, 4.0, highlight.paragraph_color());
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_min_size(
+                                        rect.left_top() + egui::vec2(12.0, 12.0),
+                                        egui::vec2(150.0, 24.0),
+                                    ),
+                                    3.0,
+                                    highlight.word_color(),
+                                );
+                                ui.painter().rect_stroke(
+                                    egui::Rect::from_min_size(
+                                        rect.left_bottom() + egui::vec2(12.0, -48.0),
+                                        egui::vec2(180.0, 28.0),
+                                    ),
+                                    3.0,
+                                    egui::Stroke::new(2.0, highlight.cursor_color()),
+                                    egui::StrokeKind::Inside,
+                                );
+                                ui.label(
+                                    "Colours and opacity apply immediately and persist across \
+                                     relaunch.",
+                                );
+                            }
                             SettingsTab::Model => {
                                 let Some(store) = &store else {
                                     ui.label("The app data directory is unavailable.");
@@ -707,6 +1519,7 @@ impl ReaderApp {
                                 };
 
                                 let ready = store.present() && !running;
+                                ui.label(format!("Model path: {}", store.root().display()));
                                 if ready {
                                     ui.label("Kokoro model and voice assets are ready.");
                                     ui.label(format!("License: {MODEL_LICENSE}"));
@@ -821,6 +1634,30 @@ impl ReaderApp {
         let tab_changed = tab != self.settings_tab;
         self.settings_tab = tab;
         self.show_settings = open && !close;
+        self.voice_blend_input = voice_input;
+
+        if save_playback {
+            if voice != self.voice {
+                self.set_voice(voice);
+            }
+            if speed != self.speed_percent {
+                self.speed_percent = speed;
+                if let Some(player) = self.player.as_mut() {
+                    player.change_speed(speed);
+                }
+                self.save_preferences();
+            }
+        }
+        if save_highlight {
+            self.highlight = highlight;
+            self.save_preferences();
+        }
+        if clear_cache && let Some(data) = self.data.clone() {
+            match AudioCache::from_app_data(&data).clear() {
+                Ok(()) => self.notice = Some("Audio cache cleared.".to_owned()),
+                Err(error) => self.error = Some(format!("Cannot clear audio cache: {error}")),
+            }
+        }
 
         if !self.show_settings || (tab_changed && tab != SettingsTab::Keybinds) {
             self.capturing = None;
@@ -993,6 +1830,8 @@ impl ReaderApp {
         let font_id = egui::FontId::proportional(font_size);
         let row_height = ui.ctx().fonts_mut(|fonts| fonts.row_height(&font_id));
         let layout_width = (ui.available_width() - 16.0).max(1.0);
+        let search = self.search.clone();
+        let mut selection = self.selection.clone();
 
         if let Some(edge) = self.line_edge.take()
             && let Some(cursor) = browse_cursor
@@ -1080,12 +1919,19 @@ impl ReaderApp {
                     .then_some(word_cursor)
                     .flatten()
                     .and_then(|word| words.get(word).cloned());
-                let accent = ui.visuals().selection.stroke.color;
+                let accent = self.highlight.cursor_color();
+                let paragraph_color = self.highlight.paragraph_color();
+                let word_color = self.highlight.word_color();
                 let playback = highlight
                     .as_ref()
                     .filter(|highlight| highlight.paragraph == index);
                 let playback_paragraph = playback.is_some();
                 let playback_word = playback.map(|highlight| highlight.source.clone());
+                let search_ranges = search.ranges_in(index).cloned().collect::<Vec<_>>();
+                let active_search = search.active_range_in(index).cloned();
+                let selection_range = selection
+                    .as_ref()
+                    .and_then(|selection| selection.range_in(index, paragraph.chars().count()));
                 let frame = if selected && word_range.is_none() {
                     egui::Frame::NONE
                         .inner_margin(6)
@@ -1114,7 +1960,7 @@ impl ReaderApp {
                                     ui.painter().rect_filled(
                                         text_rect.expand(4.0),
                                         4.0,
-                                        paragraph_highlight(),
+                                        paragraph_color,
                                     );
                                 }
 
@@ -1122,13 +1968,29 @@ impl ReaderApp {
                                 if let Some(range) = playback_word {
                                     let rects = word_rects(&galley, text_rect.min, range);
                                     for rect in &rects {
-                                        ui.painter().rect_filled(
-                                            rect.expand(1.0),
-                                            2.0,
-                                            word_highlight(),
-                                        );
+                                        ui.painter().rect_filled(rect.expand(1.0), 2.0, word_color);
                                     }
                                     word_rect = rects.iter().copied().reduce(egui::Rect::union);
+                                }
+
+                                if let Some(range) = &selection_range {
+                                    for rect in word_rects(&galley, text_rect.min, range.clone()) {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            1.0,
+                                            ui.visuals().selection.bg_fill,
+                                        );
+                                    }
+                                }
+                                for range in &search_ranges {
+                                    let active = active_search.as_ref() == Some(range);
+                                    for rect in word_rects(&galley, text_rect.min, range.clone()) {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            1.0,
+                                            search_highlight(active),
+                                        );
+                                    }
                                 }
 
                                 ui.painter()
@@ -1148,8 +2010,25 @@ impl ReaderApp {
                                 let hit = ui.interact(
                                     text_rect.expand2(egui::vec2(0.0, 4.0)),
                                     response.id.with("paragraph_hit"),
-                                    egui::Sense::click(),
+                                    egui::Sense::click_and_drag(),
                                 );
+
+                                if hit.drag_started()
+                                    && let Some(position) = hit.interact_pointer_pos()
+                                {
+                                    selection = Some(TextSelection::new(TextPosition::new(
+                                        index,
+                                        char_at(&galley, position, text_rect.min),
+                                    )));
+                                } else if hit.dragged()
+                                    && let Some(position) = hit.interact_pointer_pos()
+                                    && let Some(current) = selection.as_mut()
+                                {
+                                    current.update(TextPosition::new(
+                                        index,
+                                        char_at(&galley, position, text_rect.min),
+                                    ));
+                                }
 
                                 if let Some(position) = hit.hover_pos()
                                     && let Some(word) =
@@ -1170,6 +2049,7 @@ impl ReaderApp {
                                 if hit.clicked()
                                     && let Some(position) = hit.interact_pointer_pos()
                                 {
+                                    selection = None;
                                     click_action = Some((
                                         index,
                                         word_at(&galley, &words, position, text_rect.min),
@@ -1205,6 +2085,7 @@ impl ReaderApp {
             heights[index] = height;
         }
         self.paragraph_heights = heights;
+        self.selection = selection;
         self.scroll_offset = output.state.unclamped_offset().y;
 
         if snap_to_spoken && let Some(rect) = spoken_rect {
@@ -1242,6 +2123,9 @@ impl ReaderApp {
             .ctx()
             .fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(font_size)));
         let layout_width = (ui.available_width() - READING_PADDING).max(1.0);
+        let search = self.search.clone();
+        let mut selection = self.selection.clone();
+        let highlight_settings = self.highlight;
 
         if let Some(edge) = self.line_edge.take()
             && let Some(cursor) = browse_cursor
@@ -1357,6 +2241,22 @@ impl ReaderApp {
                     egui::pos2(left, top),
                     egui::vec2(layout_width, heights[index]),
                 );
+                let block_chars = display
+                    .as_deref()
+                    .map(|text| text.chars().count())
+                    .unwrap_or(0);
+                let selection_range = block.paragraph.and_then(|paragraph| {
+                    selection
+                        .as_ref()
+                        .and_then(|selection| selection.range_in(paragraph, block_chars))
+                });
+                let search_ranges = block
+                    .paragraph
+                    .map(|paragraph| search.ranges_in(paragraph).cloned().collect::<Vec<_>>())
+                    .unwrap_or_default();
+                let active_search = block
+                    .paragraph
+                    .and_then(|paragraph| search.active_range_in(paragraph).cloned());
                 let painted = paint_epub_block(
                     ui,
                     block,
@@ -1367,14 +2267,40 @@ impl ReaderApp {
                         browse_word: word_range,
                         playback_paragraph: playback.is_some(),
                         playback_word,
+                        selection: selection_range,
+                        search: search_ranges,
+                        active_search,
+                        paragraph_color: highlight_settings.paragraph_color(),
+                        word_color: highlight_settings.word_color(),
+                        cursor_color: highlight_settings.cursor_color(),
                     },
                 );
 
                 let hit = ui.interact(
                     painted.rect.expand2(egui::vec2(0.0, 4.0)),
                     ui.scope_id().with(("epub_block", index)),
-                    egui::Sense::click(),
+                    egui::Sense::click_and_drag(),
                 );
+                if hit.drag_started()
+                    && let Some(paragraph) = block.paragraph
+                    && let Some(position) = hit.interact_pointer_pos()
+                    && let Some((galley, text_pos)) = &painted.text
+                {
+                    selection = Some(TextSelection::new(TextPosition::new(
+                        paragraph,
+                        char_at(galley, position, *text_pos),
+                    )));
+                } else if hit.dragged()
+                    && let Some(paragraph) = block.paragraph
+                    && let Some(position) = hit.interact_pointer_pos()
+                    && let Some(current) = selection.as_mut()
+                    && let Some((galley, text_pos)) = &painted.text
+                {
+                    current.update(TextPosition::new(
+                        paragraph,
+                        char_at(galley, position, *text_pos),
+                    ));
+                }
                 if let Some(position) = hit.hover_pos()
                     && let Some((galley, text_pos)) = &painted.text
                     && let Some(word) = word_at(galley, &words, position, *text_pos)
@@ -1383,7 +2309,7 @@ impl ReaderApp {
                         ui.painter().rect_stroke(
                             outline.expand(1.0),
                             1.0,
-                            egui::Stroke::new(1.0, ui.visuals().selection.stroke.color),
+                            egui::Stroke::new(1.0, highlight_settings.cursor_color()),
                             egui::StrokeKind::Inside,
                         );
                     }
@@ -1392,6 +2318,7 @@ impl ReaderApp {
                     && let Some(paragraph) = block.paragraph
                     && let Some(position) = hit.interact_pointer_pos()
                 {
+                    selection = None;
                     click_action = Some((paragraph, word_at_position(&painted, &words, position)));
                 }
 
@@ -1420,6 +2347,7 @@ impl ReaderApp {
             heights[index] = height;
         }
         self.epub_block_heights = heights;
+        self.selection = selection;
         self.scroll_offset = output.state.unclamped_offset().y;
 
         if snap_to_spoken && let Some(rect) = spoken_rect {
@@ -1502,6 +2430,9 @@ impl ReaderApp {
             self.reading.set_cursor(cursor, Some(word));
         }
         let word_cursor = self.reading.word_cursor();
+        let search = self.search.clone();
+        let mut selection = self.selection.clone();
+        let highlight_settings = self.highlight;
         let pages = pdf.pages();
         let page_heights = pdf_page_heights(pages, page_width);
         let offsets = page_offsets(&page_heights);
@@ -1530,10 +2461,14 @@ impl ReaderApp {
 
         let content_width = (page_width + READING_PADDING * 2.0).max(ui.available_width());
         let page_left = ((content_width - page_width) / 2.0).max(0.0);
-        let accent = ui.visuals().selection.stroke.color;
+        let accent = highlight_settings.cursor_color();
 
         if !pdf.has_text() {
             ui.heading("No text found");
+            ui.label(
+                "This PDF has no extractable text layer. Scanned pages are not OCR'd in v1; \
+                 open a text-based PDF or another document.",
+            );
             ui.separator();
         }
 
@@ -1608,6 +2543,7 @@ impl ReaderApp {
                             page_rect,
                             scale,
                             &page_paragraph.lines,
+                            highlight_settings.paragraph_color(),
                         );
                     }
 
@@ -1627,6 +2563,36 @@ impl ReaderApp {
                             scale,
                             pdf.paragraph_sources(paragraph),
                             range,
+                            highlight_settings.word_color(),
+                        );
+                    }
+
+                    if let Some(range) = selection.as_ref().and_then(|selection| {
+                        selection.range_in(
+                            paragraph,
+                            text.map(|text| text.chars().count()).unwrap_or(0),
+                        )
+                    }) {
+                        paint_char_range(
+                            ui.painter(),
+                            page,
+                            page_rect,
+                            scale,
+                            pdf.paragraph_sources(paragraph),
+                            range,
+                            ui.visuals().selection.bg_fill,
+                        );
+                    }
+                    for range in search.ranges_in(paragraph) {
+                        let active = search.active_range_in(paragraph) == Some(range);
+                        paint_char_range(
+                            ui.painter(),
+                            page,
+                            page_rect,
+                            scale,
+                            pdf.paragraph_sources(paragraph),
+                            range.clone(),
+                            search_highlight(active),
                         );
                     }
 
@@ -1684,11 +2650,26 @@ impl ReaderApp {
                 let response = ui.interact(
                     page_rect,
                     ui.scope_id().with(("pdf_page", page.index)),
-                    egui::Sense::click(),
+                    egui::Sense::click_and_drag(),
                 );
+                if response.drag_started()
+                    && let Some(position) = response.interact_pointer_pos()
+                    && let Some((paragraph, character)) =
+                        pdf_char_target(pdf, page, page_rect, scale, position)
+                {
+                    selection = Some(TextSelection::new(TextPosition::new(paragraph, character)));
+                } else if response.dragged()
+                    && let Some(position) = response.interact_pointer_pos()
+                    && let Some(current) = selection.as_mut()
+                    && let Some((paragraph, character)) =
+                        pdf_char_target(pdf, page, page_rect, scale, position)
+                {
+                    current.update(TextPosition::new(paragraph, character));
+                }
                 if response.clicked()
                     && let Some(position) = response.interact_pointer_pos()
                 {
+                    selection = None;
                     click_action = pdf_click_target(pdf, page, page_rect, scale, position);
                 }
             }
@@ -1711,6 +2692,7 @@ impl ReaderApp {
         });
 
         self.pdf_textures = textures;
+        self.selection = selection;
         self.scroll_offset = output.state.unclamped_offset().y;
 
         if snap_to_spoken && let Some(rect) = spoken_rect {
@@ -2007,6 +2989,12 @@ struct EpubHighlights {
     browse_word: Option<Range<usize>>,
     playback_paragraph: bool,
     playback_word: Option<Range<usize>>,
+    selection: Option<Range<usize>>,
+    search: Vec<Range<usize>>,
+    active_search: Option<Range<usize>>,
+    paragraph_color: egui::Color32,
+    word_color: egui::Color32,
+    cursor_color: egui::Color32,
 }
 
 fn paint_epub_block(
@@ -2018,7 +3006,7 @@ fn paint_epub_block(
     highlights: EpubHighlights,
 ) -> PaintedEpubBlock {
     let text_color = ui.visuals().text_color();
-    let accent = ui.visuals().selection.stroke.color;
+    let accent = highlights.cursor_color;
 
     match &block.kind {
         BlockKind::Image { alt, src } => {
@@ -2100,13 +3088,28 @@ fn paint_epub_block(
         let highlight_rect =
             egui::Rect::from_min_size(text_pos, egui::vec2(text_width, galley.size().y));
         ui.painter()
-            .rect_filled(highlight_rect.expand(4.0), 4.0, paragraph_highlight());
+            .rect_filled(highlight_rect.expand(4.0), 4.0, highlights.paragraph_color);
     }
 
     if let Some(range) = highlights.playback_word {
         for word_rect in word_rects(&galley, text_pos, range) {
             ui.painter()
-                .rect_filled(word_rect.expand(1.0), 2.0, word_highlight());
+                .rect_filled(word_rect.expand(1.0), 2.0, highlights.word_color);
+        }
+    }
+
+    if let Some(range) = highlights.selection {
+        for rect in word_rects(&galley, text_pos, range) {
+            ui.painter()
+                .rect_filled(rect, 1.0, ui.visuals().selection.bg_fill);
+        }
+    }
+
+    for range in &highlights.search {
+        let active = highlights.active_search.as_ref() == Some(range);
+        for rect in word_rects(&galley, text_pos, range.clone()) {
+            ui.painter()
+                .rect_filled(rect, 1.0, search_highlight(active));
         }
     }
 
@@ -2409,12 +3412,13 @@ fn paint_paragraph_highlight(
     page_rect: egui::Rect,
     scale: f32,
     lines: &[crate::pdf_layout::PdfLine],
+    color: egui::Color32,
 ) {
     for line in lines {
         painter.rect_filled(
             pdf_rect(page, page_rect, scale, line.bounds).expand(2.0),
             3.0,
-            paragraph_highlight(),
+            color,
         );
     }
 }
@@ -2426,6 +3430,19 @@ fn paint_word_highlight(
     scale: f32,
     sources: Option<&[Option<PdfCharSource>]>,
     range: Range<usize>,
+    color: egui::Color32,
+) {
+    paint_char_range(painter, page, page_rect, scale, sources, range, color);
+}
+
+fn paint_char_range(
+    painter: &egui::Painter,
+    page: &ReaderPage,
+    page_rect: egui::Rect,
+    scale: f32,
+    sources: Option<&[Option<PdfCharSource>]>,
+    range: Range<usize>,
+    color: egui::Color32,
 ) {
     let Some(sources) = sources.and_then(|sources| sources.get(range)) else {
         return;
@@ -2436,7 +3453,7 @@ fn paint_word_highlight(
             painter.rect_filled(
                 pdf_rect(page, page_rect, scale, source.bounds).expand(1.0),
                 2.0,
-                word_highlight(),
+                color,
             );
         }
     }
@@ -2476,6 +3493,43 @@ fn pdf_click_target(
     pdf.target_at(page.index, x, y)
 }
 
+fn pdf_char_target(
+    pdf: &PdfReaderDocument,
+    page: &ReaderPage,
+    page_rect: egui::Rect,
+    scale: f32,
+    position: egui::Pos2,
+) -> Option<(usize, usize)> {
+    if scale <= 0.0 {
+        return None;
+    }
+
+    let x = (position.x - page_rect.left()) / scale;
+    let y = page.height - (position.y - page_rect.top()) / scale;
+    pdf.char_at(page.index, x, y)
+}
+
+fn char_at(galley: &egui::Galley, position: egui::Pos2, origin: egui::Pos2) -> usize {
+    galley.cursor_from_pos(position - origin).index.0
+}
+
+fn search_highlight(active: bool) -> egui::Color32 {
+    if active {
+        egui::Color32::from_rgba_unmultiplied(255, 190, 30, 150)
+    } else {
+        egui::Color32::from_rgba_unmultiplied(255, 220, 80, 80)
+    }
+}
+
+fn snippet(text: &str) -> String {
+    const LIMIT: usize = 90;
+    let mut snippet = text.chars().take(LIMIT).collect::<String>();
+    if text.chars().count() > LIMIT {
+        snippet.push('…');
+    }
+    snippet
+}
+
 fn first_visible_paragraph(offsets: &[f32], heights: &[f32], view_min: f32) -> usize {
     let first = offsets.partition_point(|&top| top < view_min);
     first.saturating_sub(1).min(heights.len())
@@ -2483,14 +3537,6 @@ fn first_visible_paragraph(offsets: &[f32], heights: &[f32], view_min: f32) -> u
 
 fn last_visible_paragraph(offsets: &[f32], view_max: f32, count: usize) -> usize {
     (offsets.partition_point(|&top| top <= view_max) + 1).min(count)
-}
-
-fn paragraph_highlight() -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(90, 160, 255, 48)
-}
-
-fn word_highlight() -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(45, 115, 235, 110)
 }
 
 /// Index of the word whose painted rect contains `position`, or None for
@@ -2719,6 +3765,9 @@ impl eframe::App for ReaderApp {
         if was_capturing {
             self.keys_blocked = true;
         }
+        if self.search.is_open() {
+            self.keys_blocked = true;
+        }
 
         let perf_action = self.perf.as_mut().map(PerfRun::begin_frame);
         match perf_action {
@@ -2755,7 +3804,12 @@ impl eframe::App for ReaderApp {
         let input_enabled = self.capturing.is_none() && !self.keys_blocked;
         let transport = TransportInput::read(&ctx, &self.keymap, input_enabled);
         if transport.clear_cursor {
-            self.reading.clear_cursor();
+            if self.search.is_open() {
+                self.search.close();
+            } else {
+                self.reading.clear_cursor();
+            }
+            self.selection = None;
         }
         if transport.seek_back
             && let Some(player) = self.player.as_mut()
@@ -2803,6 +3857,35 @@ impl eframe::App for ReaderApp {
             if self.keymap.action_pressed(&ctx, Action::Theme) {
                 self.reading.toggle_theme();
             }
+            if self.keymap.action_pressed(&ctx, Action::Search) {
+                if self.search.is_open() {
+                    self.search.close();
+                } else {
+                    self.open_search();
+                }
+            }
+            if self.keymap.action_pressed(&ctx, Action::NextMatch) && !self.search.is_open() {
+                self.search.next();
+                if let Some(index) = self.search.active_index() {
+                    self.jump_to_search_match(index);
+                }
+            }
+            if self.keymap.action_pressed(&ctx, Action::PreviousMatch) && !self.search.is_open() {
+                self.search.previous();
+                if let Some(index) = self.search.active_index() {
+                    self.jump_to_search_match(index);
+                }
+            }
+            if self.keymap.action_pressed(&ctx, Action::ToggleBookmark) {
+                self.toggle_bookmark();
+            }
+            if self.keymap.action_pressed(&ctx, Action::Copy) {
+                let copied = self.selection_text().filter(|text| !text.is_empty());
+                if let Some(text) = copied {
+                    ctx.copy_text(text);
+                    self.notice = Some("Copied selection.".to_owned());
+                }
+            }
         }
 
         ctx.set_visuals(if self.reading.is_dark() {
@@ -2823,11 +3906,14 @@ impl eframe::App for ReaderApp {
                             ui.label("No recent documents.");
                         }
                         for document in self.recents.clone() {
-                            if ui
-                                .button(format!("{} — {}", document.title, document.path))
-                                .clicked()
-                            {
-                                self.open_path(PathBuf::from(document.path));
+                            let missing = !Path::new(&document.path).exists();
+                            let label = if missing {
+                                format!("{} — {} (missing)", document.title, document.path)
+                            } else {
+                                format!("{} — {}", document.title, document.path)
+                            };
+                            if ui.button(label).clicked() {
+                                self.open_recent(document);
                                 ui.close();
                             }
                         }
@@ -2850,6 +3936,14 @@ impl eframe::App for ReaderApp {
                     }
                     if ui.button("Contents").clicked() {
                         self.open_contents();
+                        ui.close();
+                    }
+                    if ui.button("Search").clicked() {
+                        self.open_search();
+                        ui.close();
+                    }
+                    if ui.button("Bookmarks").clicked() {
+                        self.show_bookmarks = true;
                         ui.close();
                     }
                     if ui.button("Keybindings").clicked() {
@@ -2905,6 +3999,10 @@ impl eframe::App for ReaderApp {
                 ui.colored_label(egui::Color32::RED, error);
                 ui.separator();
             }
+            if let Some(notice) = &self.notice {
+                ui.colored_label(egui::Color32::GREEN, notice);
+                ui.separator();
+            }
 
             if self
                 .current
@@ -2917,16 +4015,24 @@ impl eframe::App for ReaderApp {
                 ui.label(&open.record.path);
             } else if self.recents.is_empty() {
                 ui.centered_and_justified(|ui| {
-                    ui.label("Open a document to begin.");
+                    ui.vertical_centered(|ui| {
+                        ui.label("Open a document to begin.");
+                        if ui.button("Open document…").clicked() {
+                            self.open_dialog();
+                        }
+                    });
                 });
             } else {
                 ui.heading("Recents");
                 for document in self.recents.clone() {
-                    if ui
-                        .button(format!("{} — {}", document.title, document.path))
-                        .clicked()
-                    {
-                        self.open_path(PathBuf::from(document.path));
+                    let missing = !Path::new(&document.path).exists();
+                    let label = if missing {
+                        format!("{} — {} (missing)", document.title, document.path)
+                    } else {
+                        format!("{} — {}", document.title, document.path)
+                    };
+                    if ui.button(label).clicked() {
+                        self.open_recent(document);
                     }
                 }
             }
@@ -2989,6 +4095,15 @@ impl eframe::App for ReaderApp {
         }
         if self.show_settings {
             self.settings_window(&ctx);
+        }
+        if self.search.is_open() {
+            self.search_overlay(&ctx);
+        }
+        if self.show_bookmarks {
+            self.bookmark_overlay(&ctx);
+        }
+        if self.relink.is_some() {
+            self.relink_window(&ctx);
         }
 
         if self.player.as_ref().is_some_and(PlaybackPlayer::is_busy) {

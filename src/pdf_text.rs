@@ -23,7 +23,8 @@ impl fmt::Display for PdfTextError {
             Self::UnreadableTextLayer { page_index } => {
                 write!(
                     formatter,
-                    "PDF text layer on page {page_index} is unreadable"
+                    "PDF text layer on page {page_index} is unreadable; the file may be damaged \
+                     or its OCR layer corrupt. Try another copy of the document."
                 )
             }
         }
@@ -67,8 +68,9 @@ pub(crate) fn push_page(
     }
 
     let mut runs = Vec::new();
-    for (paragraph_index, paragraph) in
-        pdf_layout::paragraphs_from(page_lines, page.width).into_iter().enumerate()
+    for (paragraph_index, paragraph) in pdf_layout::paragraphs_from(page_lines, page.width)
+        .into_iter()
+        .enumerate()
     {
         let paragraph = normalize(&paragraph);
         if paragraph.text.is_empty() {
@@ -568,7 +570,11 @@ mod tests {
         let error = document(&[damaged]).unwrap_err();
 
         assert_eq!(error, PdfTextError::UnreadableTextLayer { page_index: 0 });
-        assert_eq!(error.to_string(), "PDF text layer on page 0 is unreadable");
+        assert!(
+            error
+                .to_string()
+                .starts_with("PDF text layer on page 0 is unreadable")
+        );
     }
 
     #[test]

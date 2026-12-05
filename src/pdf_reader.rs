@@ -369,6 +369,45 @@ impl PdfReaderDocument {
         &self.chapters
     }
 
+    /// Maps a point in PDF page coordinates to the exact speech character
+    /// under it. Selection uses this instead of the word target.
+    pub fn char_at(&self, page_index: usize, x: f32, y: f32) -> Option<(usize, usize)> {
+        let page = self.pages.get(page_index)?;
+
+        for page_paragraph in &page.paragraphs {
+            let paragraph = page_paragraph.paragraph;
+            let Some(sources) = self.paragraph_sources(paragraph) else {
+                continue;
+            };
+            for (index, source) in sources.iter().enumerate() {
+                let Some(source) = source else {
+                    continue;
+                };
+                if source.page_index == page_index && source.bounds.contains(x, y) {
+                    return Some((paragraph, index));
+                }
+            }
+
+            for line in &page_paragraph.lines {
+                if !line.bounds.contains(x, y) {
+                    continue;
+                }
+                let first = sources.iter().position(|source| {
+                    source.is_some_and(|source| {
+                        source.page_index == page_index
+                            && source_y(source) >= line.bounds.bottom - 1.0
+                            && source_y(source) <= line.bounds.top + 1.0
+                    })
+                });
+                if let Some(index) = first {
+                    return Some((paragraph, index));
+                }
+            }
+        }
+
+        None
+    }
+
     pub fn target_at(&self, page_index: usize, x: f32, y: f32) -> Option<(usize, Option<usize>)> {
         let page = self.pages.get(page_index)?;
 
@@ -421,6 +460,11 @@ impl Document for PdfReaderDocument {
     fn pdf_view_mut(&mut self) -> Option<&mut PdfReaderDocument> {
         Some(self)
     }
+}
+
+/// Vertical centre of a mapped character, in PDF page coordinates.
+fn source_y(source: PdfCharSource) -> f32 {
+    (source.bounds.bottom + source.bounds.top) / 2.0
 }
 
 /// Converts engine outline rows into chapter targets. Out-of-range pages are
@@ -498,6 +542,16 @@ mod tests {
 
     fn document(pages: &[PdfPage]) -> PdfReaderDocument {
         PdfReaderDocument::from_pages(pages).expect("pdf reader document")
+    }
+
+    #[test]
+    fn character_targets_map_to_speech_offsets() {
+        let document = document(&[page(&["Hi there"])]);
+
+        let target = document.char_at(0, 91.0, 706.0);
+
+        assert_eq!(target, Some((0, 3)));
+        assert_eq!(document.paragraphs()[0].chars().nth(3), Some('t'));
     }
 
     #[test]

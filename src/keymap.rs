@@ -36,6 +36,11 @@ pub enum Action {
     Quit,
     Help,
     Snap,
+    ToggleBookmark,
+    Search,
+    NextMatch,
+    PreviousMatch,
+    Copy,
 }
 
 impl Action {
@@ -69,6 +74,11 @@ impl Action {
         Action::Quit,
         Action::Help,
         Action::Snap,
+        Action::ToggleBookmark,
+        Action::Search,
+        Action::NextMatch,
+        Action::PreviousMatch,
+        Action::Copy,
     ];
 
     pub fn id(self) -> &'static str {
@@ -102,6 +112,11 @@ impl Action {
             Self::Quit => "quit",
             Self::Help => "help",
             Self::Snap => "snap",
+            Self::ToggleBookmark => "toggle_bookmark",
+            Self::Search => "search",
+            Self::NextMatch => "next_match",
+            Self::PreviousMatch => "previous_match",
+            Self::Copy => "copy",
         }
     }
 
@@ -140,6 +155,11 @@ impl Action {
             Self::Quit => "Quit",
             Self::Help => "Help overlay",
             Self::Snap => "Snap to spoken word",
+            Self::ToggleBookmark => "Toggle bookmark",
+            Self::Search => "Search document",
+            Self::NextMatch => "Next search match",
+            Self::PreviousMatch => "Previous search match",
+            Self::Copy => "Copy selection",
         }
     }
 
@@ -174,6 +194,11 @@ impl Action {
             Self::Quit => Binding::plain(Key::Q),
             Self::Help => Binding::shift(Key::Questionmark),
             Self::Snap => Binding::plain(Key::Z),
+            Self::ToggleBookmark => Binding::plain(Key::M),
+            Self::Search => Binding::plain(Key::Slash),
+            Self::NextMatch => Binding::plain(Key::N),
+            Self::PreviousMatch => Binding::shift(Key::N),
+            Self::Copy => Binding::ctrl(Key::C),
         }
     }
 }

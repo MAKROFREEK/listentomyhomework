@@ -147,8 +147,15 @@ fn read_or_create_parsed_cache(
         String::from_utf8(bytes).map_err(|_| DocumentError::InvalidUtf8(path.to_owned()))?;
     let cache_path = parsed_cache_path(app_data, hash);
 
-    match fs::read_to_string(&cache_path) {
-        Ok(text) => Ok(text),
+    match fs::read(&cache_path) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => Ok(text),
+            Err(_) => {
+                // A corrupt parsed entry is a cache miss, not a load failure.
+                write_parsed_cache(&cache_path, &source)?;
+                Ok(source)
+            }
+        },
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             write_parsed_cache(&cache_path, &source)?;
             Ok(source)
@@ -259,6 +266,24 @@ mod tests {
         let document = load(&source, &app_data).unwrap();
 
         assert_eq!(document.paragraphs(), ["Cached text."]);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_corrupt_parsed_cache_regenerates_from_the_source() {
+        let root = temp_root("corrupt-cache");
+        let app_data = AppData::from_root(&root);
+        let source = write_source(&root, "corrupt.txt", "Fresh source.");
+        let hash = content_hash(b"Fresh source.");
+        let cache_path = app_data.parsed_cache.join(format!("{hash}.txt"));
+        fs::create_dir_all(&app_data.parsed_cache).unwrap();
+        fs::write(&cache_path, [0xff, 0xfe, 0xfd]).unwrap();
+
+        let document = load(&source, &app_data).unwrap();
+
+        assert_eq!(document.paragraphs(), ["Fresh source."]);
+        assert_eq!(fs::read_to_string(cache_path).unwrap(), "Fresh source.");
 
         fs::remove_dir_all(root).unwrap();
     }

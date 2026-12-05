@@ -50,9 +50,26 @@ pub struct DocumentRecord {
     pub added_at: i64,
 }
 
-pub const INFERENCE_THREADS_KEY: &str = "inference_threads";
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BookmarkRow {
+    pub id: i64,
+    pub document_id: i64,
+    pub paragraph: usize,
+    pub word: Option<usize>,
+    pub label: Option<String>,
+    pub created_at: i64,
+    pub document_hash: String,
+    pub paragraph_key: String,
+    pub char_offset: usize,
+    pub snippet: String,
+}
 
-const MIGRATIONS: &[&str] = &[r#"
+pub const INFERENCE_THREADS_KEY: &str = "inference_threads";
+pub const VOICE_KEY: &str = "voice";
+pub const SPEED_KEY: &str = "speed_percent";
+
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE documents (
     id INTEGER PRIMARY KEY,
     path TEXT NOT NULL,
@@ -97,7 +114,14 @@ CREATE TABLE keybinds (
     action TEXT PRIMARY KEY,
     binding TEXT NOT NULL
 );
-"#];
+"#,
+    r#"
+ALTER TABLE bookmarks ADD COLUMN document_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE bookmarks ADD COLUMN paragraph_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE bookmarks ADD COLUMN char_offset INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bookmarks ADD COLUMN snippet TEXT NOT NULL DEFAULT '';
+"#,
+];
 
 pub struct Library {
     conn: Connection,
@@ -186,6 +210,131 @@ impl Library {
         )?;
 
         stmt.query_map([], document_record_from_row)?.collect()
+    }
+
+    pub fn document_by_path(&self, path: &Path) -> Result<Option<DocumentRecord>> {
+        use rusqlite::OptionalExtension;
+        self.conn
+            .query_row(
+                "SELECT id, path, content_hash, format, COALESCE(title, ''), added_at
+                 FROM documents WHERE path = ?1",
+                [path.to_string_lossy().as_ref()],
+                document_record_from_row,
+            )
+            .optional()
+    }
+
+    /// Re-links a library entry to a new path. The document id, recents row,
+    /// positions, and bookmarks stay attached to the same content hash.
+    pub fn relink_document(
+        &self,
+        id: i64,
+        path: &Path,
+        content_hash: &str,
+        format: Format,
+        title: &str,
+    ) -> Result<DocumentRecord> {
+        self.conn.execute(
+            "UPDATE documents
+             SET path = ?2, content_hash = ?3, format = ?4, title = ?5
+             WHERE id = ?1",
+            params![
+                id,
+                path.to_string_lossy().as_ref(),
+                content_hash,
+                format.as_str(),
+                title
+            ],
+        )?;
+        self.document_record(id)
+    }
+
+    pub fn add_bookmark(
+        &self,
+        document_id: i64,
+        label: Option<&str>,
+        now: i64,
+        anchor: &crate::bookmark::BookmarkAnchor,
+        snippet: &str,
+    ) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO bookmarks (
+                 document_id, visual_paragraph, word, label, created_at,
+                 document_hash, paragraph_key, char_offset, snippet
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                document_id,
+                anchor.paragraph as i64,
+                anchor.word.map(|word| word as i64),
+                label,
+                now,
+                anchor.document_hash,
+                anchor.paragraph_key,
+                anchor.char_offset as i64,
+                snippet
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn bookmarks(&self, document_id: i64) -> Result<Vec<BookmarkRow>> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, document_id, visual_paragraph, word, label, created_at,
+                    document_hash, paragraph_key, char_offset, snippet
+             FROM bookmarks WHERE document_id = ?1
+             ORDER BY visual_paragraph, word, id",
+        )?;
+        statement
+            .query_map([document_id], |row| {
+                Ok(BookmarkRow {
+                    id: row.get(0)?,
+                    document_id: row.get(1)?,
+                    paragraph: row.get::<_, i64>(2)?.max(0) as usize,
+                    word: row
+                        .get::<_, Option<i64>>(3)?
+                        .map(|word| word.max(0) as usize),
+                    label: row.get(4)?,
+                    created_at: row.get(5)?,
+                    document_hash: row.get(6)?,
+                    paragraph_key: row.get(7)?,
+                    char_offset: row.get::<_, i64>(8)?.max(0) as usize,
+                    snippet: row.get(9)?,
+                })
+            })?
+            .collect()
+    }
+
+    pub fn delete_bookmark(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM bookmarks WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Rewrites a rekeyed or approximate anchor after an explicit jump.
+    pub fn rewrite_bookmark(
+        &self,
+        id: i64,
+        paragraph: usize,
+        word: Option<usize>,
+        anchor: &crate::bookmark::BookmarkAnchor,
+        snippet: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE bookmarks
+             SET visual_paragraph = ?2, word = ?3, document_hash = ?4,
+                 paragraph_key = ?5, char_offset = ?6, snippet = ?7
+             WHERE id = ?1",
+            params![
+                id,
+                paragraph as i64,
+                word.map(|word| word as i64),
+                anchor.document_hash,
+                anchor.paragraph_key,
+                anchor.char_offset as i64,
+                snippet
+            ],
+        )?;
+        Ok(())
     }
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
@@ -277,7 +426,7 @@ mod tests {
         let (dir, path) = temp_db("schema");
         let library = Library::open(&path).unwrap();
 
-        assert_eq!(library.schema_version().unwrap(), 1);
+        assert_eq!(library.schema_version().unwrap(), 2);
 
         let mut stmt = library
             .connection()
@@ -410,7 +559,7 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(library.schema_version().unwrap(), 1);
+        assert_eq!(library.schema_version().unwrap(), 2);
         assert_eq!(value, "dark");
 
         drop(library);
@@ -515,6 +664,136 @@ mod tests {
             .unwrap();
 
         assert_eq!(paths(&library.recents().unwrap()), [alpha.path, beta.path]);
+
+        drop(library);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bookmarks_round_trip_with_the_anchor_columns() {
+        let (dir, path) = temp_db("bookmarks");
+        let library = Library::open(&path).unwrap();
+        let record = library
+            .open_document(
+                Path::new("/tmp/book.md"),
+                "hash",
+                Format::Markdown,
+                "book",
+                10,
+            )
+            .unwrap();
+        let anchor = crate::bookmark::BookmarkAnchor {
+            document_hash: "hash".to_owned(),
+            paragraph_key: "key".to_owned(),
+            paragraph: 3,
+            word: Some(2),
+            char_offset: 9,
+        };
+
+        let id = library
+            .add_bookmark(record.id, Some("note"), 20, &anchor, "snippet")
+            .unwrap();
+        let rows = library.bookmarks(record.id).unwrap();
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, id);
+        assert_eq!(rows[0].paragraph, 3);
+        assert_eq!(rows[0].word, Some(2));
+        assert_eq!(rows[0].label.as_deref(), Some("note"));
+        assert_eq!(rows[0].document_hash, "hash");
+        assert_eq!(rows[0].paragraph_key, "key");
+        assert_eq!(rows[0].char_offset, 9);
+        assert_eq!(rows[0].snippet, "snippet");
+
+        let rewritten = crate::bookmark::BookmarkAnchor {
+            document_hash: "hash-2".to_owned(),
+            paragraph_key: "key-2".to_owned(),
+            paragraph: 4,
+            word: None,
+            char_offset: 1,
+        };
+        library
+            .rewrite_bookmark(id, 4, None, &rewritten, "new snippet")
+            .unwrap();
+        let rows = library.bookmarks(record.id).unwrap();
+        assert_eq!(rows[0].paragraph, 4);
+        assert_eq!(rows[0].word, None);
+        assert_eq!(rows[0].document_hash, "hash-2");
+
+        library.delete_bookmark(id).unwrap();
+        assert!(library.bookmarks(record.id).unwrap().is_empty());
+
+        drop(library);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn version_one_databases_gain_the_bookmark_anchor_columns() {
+        let (dir, path) = temp_db("migrate-bookmarks");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        drop(conn);
+
+        let library = Library::open(&path).unwrap();
+        assert_eq!(library.schema_version().unwrap(), 2);
+        let mut stmt = library
+            .connection()
+            .prepare("PRAGMA table_info(bookmarks)")
+            .unwrap();
+        let columns: Vec<String> = stmt
+            .query_map([], |row| row.get(1))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect();
+        for column in ["document_hash", "paragraph_key", "char_offset", "snippet"] {
+            assert!(columns.iter().any(|candidate| candidate == column));
+        }
+
+        drop(stmt);
+        drop(library);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn relinking_keeps_the_document_id_and_attached_rows() {
+        let (dir, path) = temp_db("relink");
+        let library = Library::open(&path).unwrap();
+        let record = library
+            .open_document(
+                Path::new("/tmp/old.md"),
+                "hash",
+                Format::Markdown,
+                "book",
+                10,
+            )
+            .unwrap();
+        let anchor = crate::bookmark::BookmarkAnchor {
+            document_hash: "hash".to_owned(),
+            paragraph_key: "key".to_owned(),
+            paragraph: 1,
+            word: None,
+            char_offset: 0,
+        };
+        library
+            .add_bookmark(record.id, None, 20, &anchor, "snippet")
+            .unwrap();
+
+        let relinked = library
+            .relink_document(
+                record.id,
+                Path::new("/tmp/new.md"),
+                "hash",
+                Format::Markdown,
+                "renamed",
+            )
+            .unwrap();
+
+        assert_eq!(relinked.id, record.id);
+        assert_eq!(relinked.path, "/tmp/new.md");
+        assert_eq!(relinked.title, "renamed");
+        assert_eq!(library.bookmarks(record.id).unwrap().len(), 1);
+        assert_eq!(library.recents().unwrap(), vec![relinked]);
 
         drop(library);
         fs::remove_dir_all(dir).unwrap();

@@ -292,6 +292,11 @@ impl PlaybackPlayer {
         self.output.position_seconds()
     }
 
+    /// Audio seconds per wall second for the most recent synthesis request.
+    pub fn real_time_factor(&self) -> Option<f64> {
+        self.worker.real_time_factor()
+    }
+
     fn rewind(&mut self, block: usize, offset_seconds: f64, source: Option<usize>, paused: bool) {
         self.cancel_jobs();
         self.output.clear();

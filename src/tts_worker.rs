@@ -5,9 +5,11 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use flacenc::component::BitRepr;
 use flacenc::error::Verify;
@@ -138,6 +140,7 @@ pub struct TtsWorker {
     commands: Sender<Command>,
     stopped: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    real_time_factor: Arc<Mutex<Option<f64>>>,
 }
 
 enum Command {
@@ -157,12 +160,15 @@ impl TtsWorker {
         let worker_cache = cache.clone();
         let stopped = Arc::new(AtomicBool::new(false));
         let worker_stopped = Arc::clone(&stopped);
+        let real_time_factor = Arc::new(Mutex::new(None));
+        let worker_rtf = Arc::clone(&real_time_factor);
         let thread = thread::spawn(move || {
             run(
                 receiver,
                 Box::new(synthesizer),
                 worker_cache,
                 worker_stopped,
+                worker_rtf,
             )
         });
 
@@ -171,7 +177,16 @@ impl TtsWorker {
             commands,
             stopped,
             thread: Some(thread),
+            real_time_factor,
         }
+    }
+
+    /// Audio seconds produced per wall second for the most recent cache miss.
+    pub fn real_time_factor(&self) -> Option<f64> {
+        *self
+            .real_time_factor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn request(&self, request: TtsRequest) -> TtsJob {
@@ -218,6 +233,7 @@ fn run(
     mut synthesizer: Box<dyn SpeechSynthesizer>,
     cache: AudioCache,
     stopped: Arc<AtomicBool>,
+    real_time_factor: Arc<Mutex<Option<f64>>>,
 ) {
     while !stopped.load(Ordering::SeqCst) {
         let Ok(command) = commands.recv() else {
@@ -230,7 +246,13 @@ fn run(
                 cancel,
                 reply,
             } => {
-                let _ = reply.send(process(&mut *synthesizer, &cache, &request, &cancel));
+                let _ = reply.send(process(
+                    &mut *synthesizer,
+                    &cache,
+                    &request,
+                    &cancel,
+                    &real_time_factor,
+                ));
             }
             Command::Shutdown => break,
         }
@@ -242,6 +264,7 @@ fn process(
     cache: &AudioCache,
     request: &TtsRequest,
     cancel: &CancelToken,
+    real_time_factor: &Mutex<Option<f64>>,
 ) -> Result<TtsResult, TtsError> {
     if cancel.is_cancelled() {
         return Err(TtsError::Cancelled);
@@ -252,6 +275,7 @@ fn process(
         return Ok(cached_result(block));
     }
 
+    let started = Instant::now();
     let speed = f32::from(request.speed_percent()) / 100.0;
     let synthesized = synthesizer.synthesize(request.text(), request.voice(), speed)?;
 
@@ -266,6 +290,14 @@ fn process(
     cache
         .write_block(&key, &audio, &synthesized.timing)
         .map_err(TtsError::Cache)?;
+
+    let audio_seconds = synthesized.waveform.len() as f64 / f64::from(SAMPLE_RATE);
+    let wall_seconds = started.elapsed().as_secs_f64();
+    if wall_seconds > 0.0 {
+        *real_time_factor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(audio_seconds / wall_seconds);
+    }
 
     Ok(TtsResult {
         audio,
