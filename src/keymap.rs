@@ -17,6 +17,8 @@ pub enum Action {
     LastParagraph,
     HalfPageDown,
     HalfPageUp,
+    LineStart,
+    LineEnd,
     ZoomIn,
     ZoomOut,
     ResetZoom,
@@ -48,6 +50,8 @@ impl Action {
         Action::LastParagraph,
         Action::HalfPageDown,
         Action::HalfPageUp,
+        Action::LineStart,
+        Action::LineEnd,
         Action::ZoomIn,
         Action::ZoomOut,
         Action::ResetZoom,
@@ -79,6 +83,8 @@ impl Action {
             Self::LastParagraph => "last_paragraph",
             Self::HalfPageDown => "half_page_down",
             Self::HalfPageUp => "half_page_up",
+            Self::LineStart => "line_start",
+            Self::LineEnd => "line_end",
             Self::ZoomIn => "zoom_in",
             Self::ZoomOut => "zoom_out",
             Self::ResetZoom => "reset_zoom",
@@ -115,6 +121,8 @@ impl Action {
             Self::LastParagraph => "Last paragraph",
             Self::HalfPageDown => "Half page down",
             Self::HalfPageUp => "Half page up",
+            Self::LineStart => "Start of line",
+            Self::LineEnd => "End of line",
             Self::ZoomIn => "Zoom in",
             Self::ZoomOut => "Zoom out",
             Self::ResetZoom => "Reset zoom",
@@ -147,9 +155,11 @@ impl Action {
             Self::LastParagraph => Binding::shift(Key::G),
             Self::HalfPageDown => Binding::ctrl(Key::D),
             Self::HalfPageUp => Binding::ctrl(Key::U),
+            Self::LineStart => Binding::plain(Key::Num0),
+            Self::LineEnd => Binding::shift(Key::Num4),
             Self::ZoomIn => Binding::plain(Key::Plus),
             Self::ZoomOut => Binding::plain(Key::Minus),
-            Self::ResetZoom => Binding::plain(Key::Num0),
+            Self::ResetZoom => Binding::ctrl(Key::Num0),
             Self::PreviousChapter => Binding::plain(Key::OpenBracket),
             Self::NextChapter => Binding::plain(Key::CloseBracket),
             Self::PlayPause => Binding::plain(Key::Space),
@@ -231,6 +241,9 @@ impl Binding {
         if self.shift {
             label.push_str("Shift+");
         }
+        if self.key == Key::Num4 && self.shift && !self.ctrl && !self.alt {
+            return "$".to_owned();
+        }
         label.push_str(self.key.symbol_or_name());
         label
     }
@@ -310,6 +323,9 @@ impl Keymap {
             {
                 keymap.bindings.insert(action, binding);
             }
+        }
+        if keymap.binding(Action::ResetZoom) == Binding::plain(Key::Num0) {
+            keymap.reset(Action::ResetZoom);
         }
         keymap
     }
@@ -419,6 +435,24 @@ mod tests {
 
         assert_eq!(keymap.binding(Action::PlayPause), Binding::ctrl(Key::P));
         assert_eq!(keymap.binding(Action::Theme), Binding::plain(Key::T));
+    }
+
+    #[test]
+    fn line_keys_use_zero_and_dollar_and_reset_zoom_moves_to_ctrl_zero() {
+        let keymap = Keymap::default();
+
+        assert_eq!(keymap.binding(Action::LineStart), Binding::plain(Key::Num0));
+        assert_eq!(keymap.binding(Action::LineEnd), Binding::shift(Key::Num4));
+        assert_eq!(keymap.binding(Action::ResetZoom), Binding::ctrl(Key::Num0));
+        assert_eq!(keymap.binding(Action::LineEnd).label(), "$");
+    }
+
+    #[test]
+    fn an_old_zero_reset_zoom_binding_migrates() {
+        let keymap = Keymap::from_entries([("reset_zoom".to_owned(), "Num0".to_owned())]);
+
+        assert_eq!(keymap.binding(Action::ResetZoom), Binding::ctrl(Key::Num0));
+        assert_eq!(keymap.binding(Action::LineStart), Binding::plain(Key::Num0));
     }
 
     #[test]

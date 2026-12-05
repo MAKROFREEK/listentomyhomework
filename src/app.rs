@@ -43,6 +43,12 @@ enum ScrollRequest {
     Bottom,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LineEdge {
+    Start,
+    End,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ChapterPosition {
     Paragraph(usize),
@@ -76,6 +82,8 @@ struct ReadingInput {
     last: bool,
     half_down: bool,
     half_up: bool,
+    line_start: bool,
+    line_end: bool,
     zoom_in: bool,
     zoom_out: bool,
     reset_zoom: bool,
@@ -108,7 +116,8 @@ pub struct ReaderApp {
     reading: ReadingState,
     player: Option<PlaybackPlayer>,
     scroll_offset: f32,
-    scroll_to_cursor: bool,
+    follow_direction: i8,
+    line_edge: Option<LineEdge>,
     recents: Vec<DocumentRecord>,
     error: Option<String>,
     startup: Option<Instant>,
@@ -152,7 +161,8 @@ impl Default for ReaderApp {
             reading: ReadingState::default(),
             player: None,
             scroll_offset: 0.0,
-            scroll_to_cursor: false,
+            follow_direction: 0,
+            line_edge: None,
             recents: Vec::new(),
             error: None,
             startup: None,
@@ -297,7 +307,7 @@ impl ReaderApp {
                     .map_or(0, |document| document.paragraphs().len());
                 self.reading.open(count);
                 self.scroll_offset = 0.0;
-                self.scroll_to_cursor = false;
+                self.follow_direction = 0;
                 self.show_chapters = false;
                 self.paragraph_heights.clear();
                 self.layout_font_size = 0.0;
@@ -419,7 +429,7 @@ impl ReaderApp {
         };
 
         self.reading.set_cursor(paragraph, None);
-        self.scroll_to_cursor = true;
+        self.follow_direction = 0;
         self.show_chapters = false;
     }
 
@@ -727,6 +737,7 @@ impl ReaderApp {
         let Some(target) = adjacent_paragraph(current, delta, count) else {
             return;
         };
+        self.follow_direction = if delta < 0 { -1 } else { 1 };
         self.play_from(target, None);
     }
 
@@ -762,11 +773,10 @@ impl ReaderApp {
         }
 
         let count = self.paragraph_count();
-        let scroll_request = self.perf_scroll.take().map_or_else(
+        let mut scroll_request = self.perf_scroll.take().map_or_else(
             || self.handle_reading_input(ui, count),
             |offset| Some(ScrollRequest::Offset(offset)),
         );
-        let scroll_to_cursor = std::mem::take(&mut self.scroll_to_cursor);
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
         let snap_to_spoken = !self.keys_blocked
             && self.capturing.is_none()
@@ -777,11 +787,27 @@ impl ReaderApp {
 
         let paragraphs = document.paragraphs();
         let browse_cursor = self.reading.browse_cursor();
-        let word_cursor = self.reading.word_cursor();
         let font_size = self.reading.font_size();
         let font_id = egui::FontId::proportional(font_size);
         let row_height = ui.ctx().fonts_mut(|fonts| fonts.row_height(&font_id));
         let layout_width = (ui.available_width() - 16.0).max(1.0);
+
+        if let Some(edge) = self.line_edge.take()
+            && let Some(cursor) = browse_cursor
+            && let Some(paragraph) = paragraphs.get(cursor)
+        {
+            let galley = ui.painter().layout(
+                paragraph.clone(),
+                font_id.clone(),
+                ui.visuals().text_color(),
+                (layout_width - 12.0).max(1.0),
+            );
+            let words = word_ranges(paragraph);
+            if let Some(word) = line_edge_word(&galley, &words, self.reading.word_cursor(), edge) {
+                self.reading.set_cursor(cursor, Some(word));
+            }
+        }
+        let word_cursor = self.reading.word_cursor();
 
         let mut heights = std::mem::take(&mut self.paragraph_heights);
         sync_paragraph_heights(
@@ -799,6 +825,22 @@ impl ReaderApp {
             (Some(top), Some(height)) => top + height + READING_PADDING * 2.0,
             _ => READING_PADDING * 2.0,
         };
+
+        if scroll_request.is_none()
+            && let Some(cursor) = browse_cursor
+            && let (Some(&top), Some(&height)) = (offsets.get(cursor), heights.get(cursor))
+            && let Some(offset) = follow_scroll(
+                self.scroll_offset,
+                ui.available_height(),
+                top + READING_PADDING,
+                top + READING_PADDING + height.max(row_height),
+                self.follow_direction,
+                total_height,
+            )
+        {
+            scroll_request = Some(ScrollRequest::Offset(offset));
+        }
+        self.follow_direction = 0;
 
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("reading_view")
@@ -955,17 +997,6 @@ impl ReaderApp {
                 );
                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
             }
-
-            if scroll_to_cursor
-                && let Some(cursor) = browse_cursor
-                && let Some(&top) = offsets.get(cursor)
-            {
-                let rect = egui::Rect::from_min_size(
-                    egui::pos2(left, origin + top + READING_PADDING),
-                    egui::vec2(layout_width, heights[cursor].max(row_height)),
-                );
-                ui.scroll_to_rect(rect, Some(egui::Align::Center));
-            }
         });
 
         for (index, height) in measured {
@@ -985,11 +1016,10 @@ impl ReaderApp {
 
     fn epub_reading_view(&mut self, ui: &mut egui::Ui) {
         let count = self.paragraph_count();
-        let scroll_request = self.perf_scroll.take().map_or_else(
+        let mut scroll_request = self.perf_scroll.take().map_or_else(
             || self.handle_reading_input(ui, count),
             |offset| Some(ScrollRequest::Offset(offset)),
         );
-        let scroll_to_cursor = std::mem::take(&mut self.scroll_to_cursor);
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
         let snap_to_spoken = !self.keys_blocked
             && self.capturing.is_none()
@@ -1005,12 +1035,46 @@ impl ReaderApp {
 
         let blocks = epub.blocks();
         let browse_cursor = self.reading.browse_cursor();
-        let word_cursor = self.reading.word_cursor();
         let font_size = self.reading.font_size();
         let row_height = ui
             .ctx()
             .fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(font_size)));
         let layout_width = (ui.available_width() - READING_PADDING).max(1.0);
+
+        if let Some(edge) = self.line_edge.take()
+            && let Some(cursor) = browse_cursor
+            && let Some(block) = blocks.iter().find(|block| block.paragraph == Some(cursor))
+            && let Some(text) = block.kind.display_text()
+        {
+            let size = epub_block_font_size(block, font_size);
+            let (_, _, left, right) = epub_block_padding(block);
+            let indent = epub_block_indent(block);
+            let text_width = (layout_width - left - right - indent).max(1.0);
+            let job = if let BlockKind::Code(code) = &block.kind {
+                egui::text::LayoutJob::simple(
+                    code.clone(),
+                    egui::FontId::monospace(size),
+                    ui.visuals().text_color(),
+                    text_width,
+                )
+            } else if let Some(spans) = block.kind.spans() {
+                epub_layout_job(
+                    ui,
+                    spans,
+                    size,
+                    text_width,
+                    matches!(block.kind, BlockKind::Quote(_)),
+                )
+            } else {
+                return;
+            };
+            let galley = ui.painter().layout_job(job);
+            let words = word_ranges(&text);
+            if let Some(word) = line_edge_word(&galley, &words, self.reading.word_cursor(), edge) {
+                self.reading.set_cursor(cursor, Some(word));
+            }
+        }
+        let word_cursor = self.reading.word_cursor();
 
         let mut heights = std::mem::take(&mut self.epub_block_heights);
         sync_epub_block_heights(
@@ -1028,6 +1092,25 @@ impl ReaderApp {
             (Some(top), Some(height)) => top + height + READING_PADDING * 2.0,
             _ => READING_PADDING * 2.0,
         };
+
+        if scroll_request.is_none()
+            && let Some(cursor) = browse_cursor
+            && let Some(block) = blocks
+                .iter()
+                .position(|block| block.paragraph == Some(cursor))
+            && let (Some(&top), Some(&height)) = (offsets.get(block), heights.get(block))
+            && let Some(offset) = follow_scroll(
+                self.scroll_offset,
+                ui.available_height(),
+                top + READING_PADDING,
+                top + READING_PADDING + height.max(row_height),
+                self.follow_direction,
+                total_height,
+            )
+        {
+            scroll_request = Some(ScrollRequest::Offset(offset));
+        }
+        self.follow_direction = 0;
 
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("epub_reading_view")
@@ -1129,20 +1212,6 @@ impl ReaderApp {
                 );
                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
             }
-
-            if scroll_to_cursor
-                && let Some(cursor) = browse_cursor
-                && let Some(block) = blocks
-                    .iter()
-                    .position(|block| block.paragraph == Some(cursor))
-                && let Some(&top) = offsets.get(block)
-            {
-                let rect = egui::Rect::from_min_size(
-                    egui::pos2(left, origin + top + READING_PADDING),
-                    egui::vec2(layout_width, heights[block].max(row_height)),
-                );
-                ui.scroll_to_rect(rect, Some(egui::Align::Center));
-            }
         });
 
         for (index, height) in measured {
@@ -1162,11 +1231,10 @@ impl ReaderApp {
 
     fn pdf_reading_view(&mut self, ui: &mut egui::Ui) {
         let count = self.paragraph_count();
-        let scroll_request = self.perf_scroll.take().map_or_else(
+        let mut scroll_request = self.perf_scroll.take().map_or_else(
             || self.handle_reading_input(ui, count),
             |offset| Some(ScrollRequest::Offset(offset)),
         );
-        let scroll_to_cursor = std::mem::take(&mut self.scroll_to_cursor);
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
         let snap_to_spoken = !self.keys_blocked
             && self.capturing.is_none()
@@ -1225,6 +1293,12 @@ impl ReaderApp {
         };
 
         let browse_cursor = self.reading.browse_cursor();
+        if let Some(edge) = self.line_edge.take()
+            && let Some(cursor) = browse_cursor
+            && let Some(word) = pdf_line_edge_word(pdf, cursor, self.reading.word_cursor(), edge)
+        {
+            self.reading.set_cursor(cursor, Some(word));
+        }
         let word_cursor = self.reading.word_cursor();
         let pages = pdf.pages();
         let page_heights = pdf_page_heights(pages, page_width);
@@ -1233,6 +1307,25 @@ impl ReaderApp {
             (Some(top), Some(height)) => top + height + READING_PADDING * 2.0,
             _ => READING_PADDING * 2.0,
         };
+
+        if scroll_request.is_none()
+            && let Some(cursor) = browse_cursor
+            && let Some(page_index) = pdf.page_of_paragraph(cursor)
+            && let (Some(&top), Some(&height)) =
+                (offsets.get(page_index), page_heights.get(page_index))
+            && let Some(offset) = follow_scroll(
+                self.scroll_offset,
+                viewport_height,
+                top + READING_PADDING,
+                top + READING_PADDING + height,
+                self.follow_direction,
+                total_height,
+            )
+        {
+            scroll_request = Some(ScrollRequest::Offset(offset));
+        }
+        self.follow_direction = 0;
+
         let content_width = (page_width + READING_PADDING * 2.0).max(ui.available_width());
         let page_left = ((content_width - page_width) / 2.0).max(0.0);
         let accent = ui.visuals().selection.stroke.color;
@@ -1413,21 +1506,6 @@ impl ReaderApp {
                 );
                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
             }
-
-            if scroll_to_cursor
-                && let Some(cursor) = browse_cursor
-                && let Some(page_index) = pdf.page_of_paragraph(cursor)
-                && let Some(&top) = offsets.get(page_index)
-            {
-                let rect = egui::Rect::from_min_size(
-                    egui::pos2(
-                        ui.max_rect().left() + page_left,
-                        origin + top + READING_PADDING,
-                    ),
-                    egui::vec2(page_width, page_heights[page_index]),
-                );
-                ui.scroll_to_rect(rect, Some(egui::Align::Center));
-            }
         });
 
         self.pdf_textures = textures;
@@ -1450,10 +1528,18 @@ impl ReaderApp {
         let page_height = ui.available_height();
 
         if input.next {
+            let before = self.reading.browse_cursor();
             self.reading.move_browse_cursor(1, count);
+            if self.reading.browse_cursor() != before {
+                self.follow_direction = 1;
+            }
         }
         if input.previous {
+            let before = self.reading.browse_cursor();
             self.reading.move_browse_cursor(-1, count);
+            if self.reading.browse_cursor() != before {
+                self.follow_direction = -1;
+            }
         }
         if input.previous_chapter {
             self.move_to_adjacent_chapter(-1);
@@ -1467,13 +1553,33 @@ impl ReaderApp {
             .map_or(0, |paragraph| word_ranges(paragraph).len());
 
         if input.word_forward {
+            let before = self.reading.word_cursor();
             self.reading.move_word_forward(word_count);
+            if self.reading.word_cursor() != before {
+                self.follow_direction = 1;
+            }
         }
         if input.word_back {
+            let before = self.reading.word_cursor();
             self.reading.move_word_back(word_count);
+            if self.reading.word_cursor() != before {
+                self.follow_direction = -1;
+            }
         }
         if input.word_end {
+            let before = self.reading.word_cursor();
             self.reading.move_word_end(word_count);
+            if self.reading.word_cursor() != before {
+                self.follow_direction = 0;
+            }
+        }
+        if input.line_start {
+            self.line_edge = Some(LineEdge::Start);
+            self.follow_direction = 0;
+        }
+        if input.line_end {
+            self.line_edge = Some(LineEdge::End);
+            self.follow_direction = 0;
         }
 
         if input.zoom_in {
@@ -1539,6 +1645,8 @@ impl ReadingInput {
             last: pressed(Action::LastParagraph),
             half_down: pressed(Action::HalfPageDown),
             half_up: pressed(Action::HalfPageUp),
+            line_start: pressed(Action::LineStart),
+            line_end: pressed(Action::LineEnd),
             zoom_in: pressed(Action::ZoomIn),
             zoom_out: pressed(Action::ZoomOut),
             reset_zoom: pressed(Action::ResetZoom),
@@ -1892,6 +2000,143 @@ fn epub_layout_job(
     }
     job.wrap.max_width = wrap_width;
     job
+}
+
+fn line_edge_word(
+    galley: &egui::Galley,
+    words: &[Range<usize>],
+    current: Option<usize>,
+    edge: LineEdge,
+) -> Option<usize> {
+    let anchor = current
+        .and_then(|index| words.get(index))
+        .map_or(0, |range| range.start);
+    let mut char_start = 0;
+    let mut row = None;
+
+    for placed in &galley.rows {
+        let char_end = char_start + placed.glyphs.len();
+        if anchor < char_end || (char_start == char_end && anchor == char_start) {
+            row = Some(char_start..char_end);
+            break;
+        }
+        char_start = char_end + usize::from(placed.ends_with_newline);
+    }
+    let row = row.or_else(|| {
+        galley.rows.last().map(|last| {
+            let start = galley
+                .rows
+                .iter()
+                .map(|row| row.glyphs.len())
+                .sum::<usize>();
+            start..start + last.glyphs.len()
+        })
+    })?;
+
+    let candidates = words
+        .iter()
+        .enumerate()
+        .filter(|(_, range)| range.start < row.end && range.end > row.start)
+        .map(|(index, _)| index);
+
+    match edge {
+        LineEdge::Start => candidates.min(),
+        LineEdge::End => candidates.max(),
+    }
+}
+
+fn follow_scroll(
+    current: f32,
+    viewport: f32,
+    top: f32,
+    bottom: f32,
+    direction: i8,
+    content_height: f32,
+) -> Option<f32> {
+    let visible_top = current;
+    let visible_bottom = current + viewport;
+    if top >= visible_top && bottom <= visible_bottom {
+        return None;
+    }
+
+    let direction = match direction {
+        0 => {
+            if top < visible_top {
+                -1
+            } else {
+                1
+            }
+        }
+        ..0 => -1,
+        _ => 1,
+    };
+    let margin = READING_PADDING;
+
+    let target = if direction < 0 {
+        let page = (current - viewport).max(0.0);
+        if top < page || bottom > page + viewport - margin {
+            (bottom - viewport + margin).max(0.0)
+        } else {
+            page
+        }
+    } else {
+        let page = current + viewport;
+        if top < page + margin || bottom > page + viewport {
+            (top - margin).max(0.0)
+        } else {
+            page
+        }
+    };
+
+    Some(target.clamp(0.0, (content_height - viewport).max(0.0)))
+}
+
+fn pdf_line_edge_word(
+    pdf: &PdfReaderDocument,
+    paragraph: usize,
+    current: Option<usize>,
+    edge: LineEdge,
+) -> Option<usize> {
+    let text = pdf.paragraphs().get(paragraph)?;
+    let words = word_ranges(text);
+    let sources = pdf.paragraph_sources(paragraph)?;
+    let anchor_word = current
+        .and_then(|index| words.get(index))
+        .or_else(|| words.first())?;
+    let anchor = word_source(sources, anchor_word)?;
+    let page = pdf.pages().get(anchor.page_index)?;
+    let line = page
+        .paragraphs
+        .iter()
+        .flat_map(|paragraph| &paragraph.lines)
+        .find(|line| {
+            line.page_index == anchor.page_index && line_contains_y(line.bounds, &anchor)
+        })?;
+
+    let mut edge_word = None;
+    for (index, range) in words.iter().enumerate() {
+        let Some(source) = word_source(sources, range) else {
+            continue;
+        };
+        if source.page_index == anchor.page_index && line_contains_y(line.bounds, &source) {
+            edge_word = Some(index);
+            if edge == LineEdge::Start {
+                break;
+            }
+        }
+    }
+    edge_word
+}
+
+fn word_source(sources: &[Option<PdfCharSource>], range: &Range<usize>) -> Option<PdfCharSource> {
+    range
+        .clone()
+        .find_map(|index| sources.get(index).copied().flatten())
+}
+
+fn line_contains_y(line: PdfBox, source: &PdfCharSource) -> bool {
+    let y = (source.bounds.bottom + source.bounds.top) / 2.0;
+    y >= line.bottom - 1.0 && y <= line.top + 1.0
 }
 
 fn word_at_position(
@@ -2791,6 +3036,47 @@ mod tests {
                 .iter()
                 .all(|block| block.paragraph < document.paragraphs().len())
         );
+    }
+
+    #[test]
+    fn follow_scroll_stays_put_while_the_outline_is_visible() {
+        assert_eq!(follow_scroll(0.0, 400.0, 100.0, 160.0, 1, 2_000.0), None);
+    }
+
+    #[test]
+    fn follow_scroll_advances_a_page_when_the_outline_leaves_the_view() {
+        let down = follow_scroll(0.0, 400.0, 420.0, 480.0, 1, 2_000.0).unwrap();
+        assert_eq!(down, 400.0);
+
+        let up = follow_scroll(1_000.0, 400.0, 500.0, 560.0, -1, 2_000.0).unwrap();
+        assert_eq!(up, 176.0);
+    }
+
+    #[test]
+    fn line_edges_pick_the_first_and_last_word_of_the_row() {
+        egui::__run_test_ui(|ui| {
+            let text = "one two three four";
+            let galley = ui.painter().layout(
+                text.to_owned(),
+                egui::FontId::proportional(14.0),
+                egui::Color32::WHITE,
+                1_000.0,
+            );
+            let words = word_ranges(text);
+
+            assert_eq!(
+                line_edge_word(&galley, &words, Some(1), LineEdge::Start),
+                Some(0)
+            );
+            assert_eq!(
+                line_edge_word(&galley, &words, Some(1), LineEdge::End),
+                Some(3)
+            );
+            assert_eq!(
+                line_edge_word(&galley, &words, None, LineEdge::Start),
+                Some(0)
+            );
+        });
     }
 
     #[test]

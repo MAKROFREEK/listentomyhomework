@@ -7,13 +7,30 @@ and add `0`/`$` for line start and line end.
 
 **Blocked by:** 18 (reading view and paragraph browse cursor)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] `j`/`k` scroll the view when the browse outline would leave the viewport.
 - [ ] `0` moves to the beginning of the current line.
 - [ ] `$` moves to the end of the current line.
 - [ ] The new keys are remappable and appear in the help overlay.
 - [ ] The reset-zoom binding moves off `0`.
+
+## Comments
+
+Implementation is in place. Browse movement records a follow direction; each
+reading view leaves the viewport alone while the outline is fully visible, then
+advances about one viewport page and places the outline near the top for
+downward moves or near the bottom for upward moves. The rule covers `j`/`k`,
+word moves, chapter jumps, and playbar paragraph moves. Playback highlighting is
+unchanged.
+
+`0` and `$` move the word cursor to the first or last word of the current visual
+row. TXT and EPUB use the laid-out galley rows. Text PDFs use source-box vertical
+overlap with the current `PdfLine`; scanned pages are no-ops. Reset zoom moved to
+`Ctrl+0`, and an old saved bare-`0` reset binding migrates automatically.
+
+The manual script is `.agents/docs/manual-cursor-follow.md`; it is waiting for
+the user's run.
 
 ## Problem
 

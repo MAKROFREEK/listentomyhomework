@@ -63,7 +63,8 @@ Open **Menu > Keybindings**.
 | Next / previous word | `W` / `B` |
 | First / last paragraph | `G` / `Shift+G` |
 | Half page down / up | `Ctrl+D` / `Ctrl+U` |
-| Zoom in / out / reset | `+` / `-` / `0` |
+| Zoom in / out / reset | `+` / `-` / `Ctrl+0` |
+| Start / end of line | `0` / `$` |
 | Previous / next chapter | `[` / `]` |
 | Play or pause | `Space` |
 | Restart from cursor | `Enter` |
