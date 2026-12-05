@@ -6,7 +6,7 @@ Type: task
 
 **Blocked by:** 18 (reading view and paragraph browse cursor), 44 (PDF read-aloud slice), 49 (EPUB read-aloud slice)
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] `/` opens a search overlay and highlights matches.
 - [x] `n` and `N` move to the next and previous match.
@@ -26,4 +26,5 @@ Manual run on 2026-12-05: the overlay, match painting, and Prev/Next buttons
 passed. `n`/`N` were pressed while the Search window was open and its query
 field still had focus, so the app deliberately kept those keys as text input.
 Fixed in `01fae7d`: after the query field loses focus, `n`/`N` move matches
-with the overlay still open. Retest pending.
+with the overlay still open. The user confirmed `n`/`N` work perfectly on
+2026-12-05. Ticket resolved in `5ccdb53` with the follow-up in `01fae7d`.

@@ -2,12 +2,12 @@
 
 **Date:** 2026-12-05
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** the user's retest of ticket 51 `Ctrl+C` across formats and ticket
-52 `n`/`N` with the Search window's query field unfocused. Both fixes are in
-`01fae7d`. After those pass, ticket 62 (Linux packaging) is unblocked; ticket 63
-follows ticket 62. Ticket 65's parser half is resolved but its visual heading
-weight and list chrome remain. Ticket 68 (cold audio latency) and ticket 64 (UI
-overhaul) are still open.
+**Next focus:** the user's final `Ctrl+C` retest for ticket 51
+`.agents/issues/listentomyhomework/issues/51-selection-copy.md`. The system
+clipboard fix is `80bfb47`. Ticket 52 is resolved. After ticket 51 passes, start
+ticket 62 (Linux packaging); ticket 63 follows ticket 62. Ticket 65's parser half
+is resolved but its visual heading weight and list chrome remain. Ticket 68
+(cold audio latency) and ticket 64 (UI overhaul) are still open.
 
 ## Human testing and remote access
 
@@ -26,7 +26,7 @@ manual or interactive check as passed unless the user reports the result.
 ## State
 
 Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 01, 02, 03, 05, 07–09, 16–48, 54, 57, 60, and 61 are resolved. Tickets 49, 50, 53, 55, 56, 58, 59, 66, and 67 are resolved after the user's 2026-12-05 manual run: EPUB read-aloud, chapter navigation, bookmarks, highlight settings, playback settings, re-link, error states, cursor follow, and all five ticket 67 checks passed. Ticket 67's implementation is `505d247`, so tickets 62 and 63 are unblocked.
-Tickets 51 and 52 are implemented in `5ccdb53` and claimed. Their manual runs found two defects fixed in `01fae7d`: `Ctrl+C` now handles egui's `Event::Copy` (egui-winit never emits a `Key::C` press for it), a drag surrenders text focus, and `n`/`N` work while the Search window is open after the query field loses focus. Both retests are pending.
+Tickets 51 and 52 are claimed. Ticket 52 is fixed and confirmed: `n`/`N` now work while the Search window is open after the query field loses focus. Ticket 51's drag selection passed; its `Ctrl+C` handler ran but the system clipboard never changed because `eframe` was built without its `clipboard` feature. `01fae7d` fixed the keymap event path and focus, and `80bfb47` enabled the system clipboard. Only the final `Ctrl+C` retest is pending.
 Ticket 65's parser half landed in `505d247`; only visual heading weight and list chrome remain. Ticket 65 is still claimed. Ticket 60 is resolved by automated cache-integrity tests. Ticket 61 is resolved by `.agents/docs/perf-signoff.md`, and its one budget miss is filed as ticket 68. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
@@ -249,16 +249,15 @@ Tickets 49, 50, 53, 55, 56, 58, 59, 66, and 67 are resolved after the user's
 - Ticket 67 `.agents/issues/listentomyhomework/issues/67-bug-squashing.md` is
   resolved in `505d247`; all five checks passed. Tickets 62 and 63 are unblocked.
 
-Tickets 51 and 52 are still claimed pending retest:
+Ticket 52 `.agents/issues/listentomyhomework/issues/52-search-overlay.md` is
+resolved: the overlay and Prev/Next passed, and the user confirmed `n`/`N` work
+once the query field loses focus.
 
-- Ticket 51 `.agents/issues/listentomyhomework/issues/51-selection-copy.md`:
-  drag selection passed in every format, but `Ctrl+C` worked once and then
-  failed. `01fae7d` handles `egui::Event::Copy`, which egui-winit emits instead
-  of a `Key::C` press, and drag now surrenders text focus. Retest `Ctrl+C`.
-- Ticket 52 `.agents/issues/listentomyhomework/issues/52-search-overlay.md`: the
-  overlay and Prev/Next passed. `n`/`N` failed because the Search query field
-  still owned the keyboard. `01fae7d` lets them navigate once the field loses
-  focus, with the overlay open. Retest after pressing Enter or leaving the field.
+Ticket 51 `.agents/issues/listentomyhomework/issues/51-selection-copy.md` is
+still claimed pending the final `Ctrl+C` retest. Drag selection passed in every
+format. `01fae7d` handles `egui::Event::Copy` (egui-winit never emits a `Key::C`
+press) and surrenders text focus on drag; `80bfb47` enables eframe's
+`clipboard` feature, which was missing and kept copies in an in-process buffer.
 
 Ticket 60 `.agents/issues/listentomyhomework/issues/60-cache-integrity.md` is
 resolved by automated tests: corrupt parsed entries regenerate, corrupt audio
@@ -440,7 +439,7 @@ exit code before changing the recents path. Continue with ticket 55.
 - Re-link must keep the same document id. Inserting a new row would orphan recents, positions, and bookmarks.
 - Bookmark rows written before schema version 2 have empty anchors. `bookmark::resolve` intentionally treats them as `Approximate` by ordinal; do not delete them during migration.
 - PDF selection maps through `PdfReaderDocument::char_at`, not `target_at`; `target_at` returns a word and would lose the exact drag endpoint.
-- `Ctrl+C` is a keymap action. Do not add a second copy path in the views. egui-winit sends the default `Ctrl+C` as `egui::Event::Copy` rather than a `Key::C` press, so `ReaderApp::copy_shortcut_pressed` also accepts that event when the Copy binding is the default and no text widget has focus.
+- `Ctrl+C` is a keymap action. Do not add a second copy path in the views. egui-winit sends the default `Ctrl+C` as `egui::Event::Copy` rather than a `Key::C` press, so `ReaderApp::copy_shortcut_pressed` also accepts that event when the Copy binding is the default and no text widget has focus. `eframe` must keep the `clipboard` feature enabled; without it egui-winit stores copies in an in-process buffer and the system clipboard never changes.
 - Do not re-add separate Keybindings or Help windows, or a floating Recents window. Keep the single Settings window and the nested Recents menu.
 - Keep the voice menu's `CloseOnClickOutside` behavior. Returning to `menu_button` or `CloseOnClick` reintroduces the first-click focus bug.
 - Ticket 65's visual heading weight and list chrome are still open. egui's bundled fonts have no bold face, so a bold display needs a bundled font or a styled block model. Do not fake bold by changing the text.

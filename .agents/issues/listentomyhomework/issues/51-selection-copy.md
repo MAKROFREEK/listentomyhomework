@@ -29,5 +29,8 @@ but `Ctrl+C` only copied once and then failed. Root cause: egui-winit converts
 `Ctrl+C` into `egui::Event::Copy`, not a `Key::C` press, so the keymap never saw
 it; a focused Settings text field could also keep the clipboard event. Fixed in
 `01fae7d`: the app handles `Event::Copy`, and a drag now surrenders text focus.
+A second run showed the green notice with no system clipboard change: `eframe`
+was built with `default-features = false` and omitted the `clipboard` feature,
+so copies went to an in-process buffer. Enabled in `80bfb47`.
 `Ctrl+C` copy is waiting for the user's retest. The `Esc` and playback checks
 passed.
