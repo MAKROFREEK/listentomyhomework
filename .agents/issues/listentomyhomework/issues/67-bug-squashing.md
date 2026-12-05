@@ -7,7 +7,7 @@ Markdown speech bugs before cross-platform work starts.
 
 **Blocked by:** None
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] Word-by-word movement continues into the next or previous sentence.
 - [x] Recents opens as a dropdown, not a separate window.
@@ -116,3 +116,8 @@ weight and list chrome remain separate.
 Automated checks pass: `cargo test`, `cargo clippy --all-targets -- -D
 warnings`, and `cargo build`. The manual script is
 `.agents/docs/manual-bug-squashing.md`; it is waiting for the user's run.
+
+Manual check passed on 2026-12-05: word flow across paragraphs, the Recents
+menu, Settings tabs and window overlap, one-click voice-blend focus, and
+Markdown speech all worked. Ticket resolved in `505d247`; tickets 62 and 63 are
+unblocked.

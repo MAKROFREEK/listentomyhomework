@@ -23,3 +23,11 @@ uses the laid-out galley cursor position; PDF drag maps page coordinates through
 `PdfReaderDocument::char_at` to the exact source character box. The manual
 script is `.agents/docs/manual-selection-copy.md`; it is waiting for the user's
 run. Implementation commit: `5ccdb53`.
+
+Manual run on 2026-12-05: drag selection passed in TXT, Markdown, EPUB, and PDF,
+but `Ctrl+C` only copied once and then failed. Root cause: egui-winit converts
+`Ctrl+C` into `egui::Event::Copy`, not a `Key::C` press, so the keymap never saw
+it; a focused Settings text field could also keep the clipboard event. Fixed in
+`01fae7d`: the app handles `Event::Copy`, and a drag now surrenders text focus.
+`Ctrl+C` copy is waiting for the user's retest. The `Esc` and playback checks
+passed.

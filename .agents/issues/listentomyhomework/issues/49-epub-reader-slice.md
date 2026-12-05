@@ -6,7 +6,7 @@ Type: task
 
 **Blocked by:** 28 (playback paragraph and word highlights), 48 (EPUB block renderer)
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] An EPUB opens and speaks from the active paragraph.
 - [x] Paragraph and word highlights align to EPUB text.
@@ -32,3 +32,8 @@ word boundary, synthesizes both halves, and stitches waveform plus timing with
 the correct sample and source offsets. The real-model smoke now covers a long
 block. The other known first-Play hazard remains: a debug build loads the model
 synchronously and can lose the window; use a release build for playback checks.
+
+Manual check passed on 2026-12-05 for `multi.epub` and `rich.epub`: cursor
+start, paragraph and word highlights, chapter-boundary playback, click-to-seek,
+`z` snap, and non-speech image/rule blocks all behaved as specified. Ticket
+resolved in `48659ff`.

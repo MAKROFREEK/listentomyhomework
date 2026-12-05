@@ -2,13 +2,12 @@
 
 **Date:** 2026-12-05
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** the user's manual run of ticket 67
-`.agents/issues/listentomyhomework/issues/67-bug-squashing.md` using
-`.agents/docs/manual-bug-squashing.md`, plus the new manual scripts for tickets
-51, 52, 53, 55, 56, 58, and 59. Ticket 63 still waits on the ticket 67
-confirmation. The parser part of ticket 65 landed with ticket 67; ticket 65's
-visual heading/list styling remains open. Tickets 49, 50, and 66 are waiting
-only on the user's manual runs.
+**Next focus:** the user's retest of ticket 51 `Ctrl+C` across formats and ticket
+52 `n`/`N` with the Search window's query field unfocused. Both fixes are in
+`01fae7d`. After those pass, ticket 62 (Linux packaging) is unblocked; ticket 63
+follows ticket 62. Ticket 65's parser half is resolved but its visual heading
+weight and list chrome remain. Ticket 68 (cold audio latency) and ticket 64 (UI
+overhaul) are still open.
 
 ## Human testing and remote access
 
@@ -26,16 +25,9 @@ manual or interactive check as passed unless the user reports the result.
 
 ## State
 
-Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 01, 02, 03, 05, 07–09, 16–48, 54, 57, 60, and 61 are resolved. Ticket 49 and 50 are implemented and claimed but their manual checks are still pending. Ticket 66 is implemented and claimed but its manual check is still pending. Ticket 67 is implemented and claimed in `505d247`: word flow crosses paragraphs, Recents is
-a nested menu, Settings owns Keybinds and Help tabs, the voice popup keeps
-blend-field focus, and Markdown inline markup is parsed away before display and
-speech. Its manual check is pending. Ticket 65's parser half landed in `505d247`;
-only visual heading weight and list chrome remain. Ticket 65 is claimed. Tickets
-51, 52, 53, 55, 56, 58, and 59 are implemented and claimed in `5ccdb53`; their
-manual scripts are pending. Ticket 60 is resolved by automated cache-integrity
-tests. Ticket 61 is resolved by `.agents/docs/perf-signoff.md`, and its one
-budget miss is filed as ticket 68. `cargo test`, `cargo clippy --all-targets --
--D warnings`, `cargo build`, and `cargo build --release` are clean.
+Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 01, 02, 03, 05, 07–09, 16–48, 54, 57, 60, and 61 are resolved. Tickets 49, 50, 53, 55, 56, 58, 59, 66, and 67 are resolved after the user's 2026-12-05 manual run: EPUB read-aloud, chapter navigation, bookmarks, highlight settings, playback settings, re-link, error states, cursor follow, and all five ticket 67 checks passed. Ticket 67's implementation is `505d247`, so tickets 62 and 63 are unblocked.
+Tickets 51 and 52 are implemented in `5ccdb53` and claimed. Their manual runs found two defects fixed in `01fae7d`: `Ctrl+C` now handles egui's `Event::Copy` (egui-winit never emits a `Key::C` press for it), a drag surrenders text focus, and `n`/`N` work while the Search window is open after the query field loses focus. Both retests are pending.
+Ticket 65's parser half landed in `505d247`; only visual heading weight and list chrome remain. Ticket 65 is still claimed. Ticket 60 is resolved by automated cache-integrity tests. Ticket 61 is resolved by `.agents/docs/perf-signoff.md`, and its one budget miss is filed as ticket 68. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -239,62 +231,34 @@ or unavailable. The spike is on branch `prototype/09-bookmark-anchor` at
 
 ## Current tickets and pending manual checks
 
-Ticket 49 `.agents/issues/listentomyhomework/issues/49-epub-reader-slice.md` is
-implemented in `48659ff`. It fixed the missing EPUB playback paragraph
-highlight and added alignment/schedule tests. The manual script is
-`.agents/docs/manual-epub-reader.md`; the user has not reported its result yet.
+Tickets 49, 50, 53, 55, 56, 58, 59, 66, and 67 are resolved after the user's
+2026-12-05 manual run.
 
-Ticket 50 `.agents/issues/listentomyhomework/issues/50-epub-chapters-toc.md` is
-implemented in `57dc6c9`. It adds the shared chapter model, EPUB/PDF/Markdown/TXT
-chapter detection, `[`/`]`, the Contents overlay, and menu chapter moves. The
-manual script is `.agents/docs/manual-chapters.md`; the user has not reported
-its result yet.
+- Ticket 49 `.agents/issues/listentomyhomework/issues/49-epub-reader-slice.md`
+  is resolved in `48659ff`; the EPUB read-aloud script passed.
+- Ticket 50 `.agents/issues/listentomyhomework/issues/50-epub-chapters-toc.md`
+  is resolved in `57dc6c9`; chapter navigation and Contents passed.
+- Ticket 53 `.agents/issues/listentomyhomework/issues/53-bookmarks.md`,
+  ticket 55 `.agents/issues/listentomyhomework/issues/55-highlight-settings.md`,
+  ticket 56 `.agents/issues/listentomyhomework/issues/56-voice-cache-settings.md`,
+  ticket 58 `.agents/issues/listentomyhomework/issues/58-file-relink.md`, and
+  ticket 59 `.agents/issues/listentomyhomework/issues/59-error-states.md` are
+  resolved in `5ccdb53`; their manual scripts passed.
+- Ticket 66 `.agents/issues/listentomyhomework/issues/66-cursor-follow-line-keys.md`
+  is resolved in `01bf6ea`; cursor follow, line keys, and remapping passed.
+- Ticket 67 `.agents/issues/listentomyhomework/issues/67-bug-squashing.md` is
+  resolved in `505d247`; all five checks passed. Tickets 62 and 63 are unblocked.
 
-Ticket 54 `.agents/issues/listentomyhomework/issues/54-keybind-editor.md` is
-resolved in `51bcdc9`. The keymap/capture/conflict/persistence work is in
-`bc39773`; the grid alignment follow-up is in `a646529`. The user reported
-"key map is good works well".
+Tickets 51 and 52 are still claimed pending retest:
 
-Ticket 66 `.agents/issues/listentomyhomework/issues/66-cursor-follow-line-keys.md`
-is implemented in `01bf6ea`. It adds viewport follow, `0`/`$` visual-row
-edges, and the `Ctrl+0` reset-zoom migration. The manual script is
-`.agents/docs/manual-cursor-follow.md`; the user has not reported its result.
-
-Ticket 57 `.agents/issues/listentomyhomework/issues/57-about-license.md` is
-resolved in `effdacc`. The About window shows the app version, model pin,
-ONNX Runtime, and PDFium versions; the Licenses and notices window has
-Application, Third-party, Kokoro model, and PDFium tabs. The user reported the
-`.agents/docs/manual-about.md` check as "perfect".
-
-Ticket 67 `.agents/issues/listentomyhomework/issues/67-bug-squashing.md` is
-implemented and claimed. It fixes word flow, the Recents dropdown, Settings-tab
-overlap, voice-blend focus, and Markdown speech. The manual script is
-`.agents/docs/manual-bug-squashing.md`; it is waiting for the user's run. Do not
-start tickets 62 or 63 until that run passes.
-
-Ticket 51 `.agents/issues/listentomyhomework/issues/51-selection-copy.md` is
-implemented and claimed. Drag selection, `Ctrl+C`, and `Esc` work across TXT,
-Markdown, EPUB, and PDF; PDF uses `PdfReaderDocument::char_at`. Manual script:
-`.agents/docs/manual-selection-copy.md`.
-
-Ticket 52 `.agents/issues/listentomyhomework/issues/52-search-overlay.md` is
-implemented and claimed. Manual script: `.agents/docs/manual-search.md`.
-
-Ticket 53 `.agents/issues/listentomyhomework/issues/53-bookmarks.md` is
-implemented and claimed. Manual script: `.agents/docs/manual-bookmarks.md`.
-
-Ticket 55 `.agents/issues/listentomyhomework/issues/55-highlight-settings.md` is
-implemented and claimed. Manual script: `.agents/docs/manual-highlights.md`.
-
-Ticket 56 `.agents/issues/listentomyhomework/issues/56-voice-cache-settings.md`
-is implemented and claimed. Manual script:
-`.agents/docs/manual-playback-settings.md`.
-
-Ticket 58 `.agents/issues/listentomyhomework/issues/58-file-relink.md` is
-implemented and claimed. Manual script: `.agents/docs/manual-relink.md`.
-
-Ticket 59 `.agents/issues/listentomyhomework/issues/59-error-states.md` is
-implemented and claimed. Manual script: `.agents/docs/manual-error-states.md`.
+- Ticket 51 `.agents/issues/listentomyhomework/issues/51-selection-copy.md`:
+  drag selection passed in every format, but `Ctrl+C` worked once and then
+  failed. `01fae7d` handles `egui::Event::Copy`, which egui-winit emits instead
+  of a `Key::C` press, and drag now surrenders text focus. Retest `Ctrl+C`.
+- Ticket 52 `.agents/issues/listentomyhomework/issues/52-search-overlay.md`: the
+  overlay and Prev/Next passed. `n`/`N` failed because the Search query field
+  still owned the keyboard. `01fae7d` lets them navigate once the field loses
+  focus, with the overlay open. Retest after pressing Enter or leaving the field.
 
 Ticket 60 `.agents/issues/listentomyhomework/issues/60-cache-integrity.md` is
 resolved by automated tests: corrupt parsed entries regenerate, corrupt audio
@@ -312,6 +276,12 @@ is claimed. Its parser half landed with ticket 67: `pulldown-cmark` removes
 inline markup before display and speech, and heading chapters use the parsed
 text. Visual heading weight and list chrome are still open; egui's bundled fonts
 have no bold face.
+
+Ticket 62 `.agents/issues/listentomyhomework/issues/62-linux-package.md` is the
+next ready issue. Ticket 63
+`.agents/issues/listentomyhomework/issues/63-macos-windows-ci.md` follows it.
+Ticket 64 `.agents/issues/listentomyhomework/issues/64-reference-layout.md`
+remains a large UI overhaul and overlaps ticket 65's visual work.
 
 ## Recents-open crash report
 
@@ -454,7 +424,7 @@ exit code before changing the recents path. Continue with ticket 55.
 - Only an explicit bookmark jump rewrites a rekeyed or approximate anchor. Loading a document resolves read-only; stale and unavailable rows stay visible but cannot be jumped to.
 - `Library::relink_document` updates the path/hash/title on the same document id, so recents, bookmarks, and positions survive a move. A replacement whose SHA-256 differs from the stored content hash is refused.
 - Selection uses character offsets, not bytes. `TextSelection::text` joins multi-paragraph selections with a blank line; PDF selection is copied from the reconstructed paragraph text, preserving the reader's line order rather than re-running de-hyphenation.
-- The search overlay blocks reading shortcuts while its text field is open. `n`/`N` operate when the overlay is closed; Enter and the Prev/Next buttons jump while it is open.
+- The search overlay blocks reading shortcuts while its text field has focus. Enter and the Prev/Next buttons jump while it is open; `n`/`N` navigate once the field loses focus, with the window still open. `ReaderApp::search_text_focused` tracks that distinction.
 - Highlight opacity is one shared value; the paragraph layer uses 45% of it so the word and cursor layers stay readable on top. Colours and opacity persist as `highlight.paragraph`, `highlight.word`, `highlight.cursor`, and `highlight.opacity`.
 - Settings tabs are Keybinds, Help, Playback, Highlights, and Model. Playback persists `voice` and `speed_percent`; the RTF row reads the worker's most recent cache-miss synthesis.
 - `TtsWorker::real_time_factor` is measured around synthesis plus FLAC encode on a cache miss; cache hits do not update it. A running player exposes it through `PlaybackPlayer::real_time_factor`.
@@ -465,12 +435,12 @@ exit code before changing the recents path. Continue with ticket 55.
 - `AudioOutput::open` requests a f32 default output config and returns an error otherwise.
 - The playback example needs a real audio device; do not add it to the default test run.
 - The recents-open crash did not reproduce on the 2026-12-04 retest. Loading every existing recent headlessly succeeds; no core dump exists. Do not change the recents path until the user reports a terminal panic with `RUST_BACKTRACE=1` or a reproducible item.
-- Ticket 67 blocks cross-platform work until the user's manual run passes. Do not start tickets 62 or 63 before that.
-- Search sets `keys_blocked` while its window is open so typing cannot move the cursor. Do not route `n`/`N` around that guard while the query field has focus.
+- Ticket 67 is resolved; tickets 62 and 63 are unblocked.
+- Search still sets `keys_blocked` while its window is open so typing cannot move the cursor. `n`/`N` are routed only when the query field does not own focus; do not move them into the general shortcut block while the field is focused.
 - Re-link must keep the same document id. Inserting a new row would orphan recents, positions, and bookmarks.
 - Bookmark rows written before schema version 2 have empty anchors. `bookmark::resolve` intentionally treats them as `Approximate` by ordinal; do not delete them during migration.
 - PDF selection maps through `PdfReaderDocument::char_at`, not `target_at`; `target_at` returns a word and would lose the exact drag endpoint.
-- `Ctrl+C` is a keymap action. Do not hard-code a second copy path in the views.
+- `Ctrl+C` is a keymap action. Do not add a second copy path in the views. egui-winit sends the default `Ctrl+C` as `egui::Event::Copy` rather than a `Key::C` press, so `ReaderApp::copy_shortcut_pressed` also accepts that event when the Copy binding is the default and no text widget has focus.
 - Do not re-add separate Keybindings or Help windows, or a floating Recents window. Keep the single Settings window and the nested Recents menu.
 - Keep the voice menu's `CloseOnClickOutside` behavior. Returning to `menu_button` or `CloseOnClick` reintroduces the first-click focus bug.
 - Ticket 65's visual heading weight and list chrome are still open. egui's bundled fonts have no bold face, so a bold display needs a bundled font or a styled block model. Do not fake bold by changing the text.

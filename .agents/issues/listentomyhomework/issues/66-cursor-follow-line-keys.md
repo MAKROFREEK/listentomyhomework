@@ -7,7 +7,7 @@ and add `0`/`$` for line start and line end.
 
 **Blocked by:** 18 (reading view and paragraph browse cursor)
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] `j`/`k` scroll the view when the browse outline would leave the viewport.
 - [x] `0` moves to the beginning of the current line.
@@ -125,3 +125,7 @@ Created from the user's manual check of the keybind editor:
 > like the program to scroll to follow the outline.
 
 > 0 and $ should be there to jump to beginning and end of line.
+
+Manual check passed on 2026-12-05: cursor follow, directional page advance,
+line-edge keys, remapping, and the `Ctrl+0` reset migration all worked. Ticket
+resolved in `01bf6ea`.

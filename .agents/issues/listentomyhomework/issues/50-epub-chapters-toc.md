@@ -6,7 +6,7 @@ Type: task
 
 **Blocked by:** 04 (chapter detection per format), 49 (EPUB read-aloud slice)
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] `[` and `]` move to the previous and next chapter.
 - [x] The TOC overlay lists chapters and jumps on selection.
@@ -35,3 +35,7 @@ Markdown and TXT detection, navigation edges, and duplicate-target collapse.
 Manual script: `.agents/docs/manual-chapters.md`. It is waiting for the user's
 run. Ticket 49's manual script is also still pending, so ticket 50 is not marked
 resolved yet.
+
+Manual check passed on 2026-12-05 for EPUB, PDF outline, Markdown, and TXT
+chapter navigation, nested Contents, no-wrap edges, and no-chapter documents.
+Ticket resolved in `57dc6c9`.
