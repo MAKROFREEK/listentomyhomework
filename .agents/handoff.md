@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 55
-`.agents/issues/listentomyhomework/issues/55-highlight-settings.md`, the first
-open unblocked ticket. The recents-open crash did not reproduce on the
-2026-12-04 retest; see that section below. Tickets 49, 50, and 66 are waiting
-only on the user's manual runs.
+**Next focus:** ticket 67
+`.agents/issues/listentomyhomework/issues/67-bug-squashing.md`. The user wants
+these bugs resolved before cross-platform work; ticket 63 waits on it. The
+recents-open crash did not reproduce on the 2026-12-04 retest; see that section
+below. Tickets 49, 50, and 66 are waiting only on the user's manual runs.
 
 ## Human testing and remote access
 
@@ -20,7 +20,7 @@ manual or interactive check as passed unless the user reports the result.
 
 ## State
 
-Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 02, 03, 05, 07–09, 16–48, 54, and 57 are resolved. Ticket 49 and 50 are implemented and claimed but their manual checks are still pending. Ticket 66 is implemented and claimed but its manual check is still pending. Ticket 65 is a new open Markdown inline-rendering ticket. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
+Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 02, 03, 05, 07–09, 16–48, 54, and 57 are resolved. Ticket 49 and 50 are implemented and claimed but their manual checks are still pending. Ticket 66 is implemented and claimed but its manual check is still pending. Ticket 67 is a new open bug-squashing ticket covering word flow, recents, window overlap, voice-blend focus, and Markdown speech. Ticket 65 is a new open Markdown inline-rendering ticket. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -230,6 +230,12 @@ ONNX Runtime, and PDFium versions; the Licenses and notices window has
 Application, Third-party, Kokoro model, and PDFium tabs. The user reported the
 `.agents/docs/manual-about.md` check as "perfect".
 
+Ticket 67 `.agents/issues/listentomyhomework/issues/67-bug-squashing.md` is
+open and is the next focus. It collects the reported word-flow, Recents
+dropdown, Settings-tab overlap, voice-blend focus, and Markdown speech defects.
+Its Markdown item is the user-visible symptom of ticket 65; do not duplicate the
+parser fix.
+
 Ticket 65 `.agents/issues/listentomyhomework/issues/65-markdown-inline-speech.md`
 is open. Markdown loading still leaves inline syntax (`**`, `*`, `` ` ``,
 links) in the visual paragraphs and TTS blocks. It records parser options and
@@ -371,6 +377,7 @@ exit code before changing the recents path. Continue with ticket 55.
 - `AudioOutput::open` requests a f32 default output config and returns an error otherwise.
 - The playback example needs a real audio device; do not add it to the default test run.
 - The recents-open crash did not reproduce on the 2026-12-04 retest. Loading every existing recent headlessly succeeds; no core dump exists. Do not change the recents path until the user reports a terminal panic with `RUST_BACKTRACE=1` or a reproducible item.
+- Ticket 67 blocks cross-platform work. Do not start tickets 62 or 63 until its five reported defects are resolved; its Markdown item depends on ticket 65.
 - Ticket 64's file and `references/current-bad-ui.png` are uncommitted user edits. Do not overwrite or delete them.
 - Keymap defaults now include `LineStart = 0`, `LineEnd = $` (`Shift+Num4`), and `ResetZoom = Ctrl+0`. The `from_entries` migration must keep moving an old bare-`0` reset-zoom row.
 - `keymap` actions are the source of truth for shortcuts. Do not add another hard-coded key check; add an `Action`, default, label, help row, and route it through the keymap.
