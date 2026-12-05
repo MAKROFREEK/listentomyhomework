@@ -2,10 +2,11 @@
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** the recents-open crash report below. If it is a compositor
-close rather than a panic, continue with ticket 57
-`.agents/issues/listentomyhomework/issues/57-about-license.md`. Tickets 49, 50,
-and 66 are waiting only on the user's manual runs.
+**Next focus:** ticket 55
+`.agents/issues/listentomyhomework/issues/55-highlight-settings.md`, the first
+open unblocked ticket. The recents-open crash did not reproduce on the
+2026-12-04 retest; see that section below. Tickets 49, 50, and 66 are waiting
+only on the user's manual runs.
 
 ## Human testing and remote access
 
@@ -19,7 +20,7 @@ manual or interactive check as passed unless the user reports the result.
 
 ## State
 
-Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, and ticket 54 in `51bcdc9`. Tickets 02, 03, 05, 07–09, 16–48, and 54 are resolved. Ticket 49 and 50 are implemented and claimed but their manual checks are still pending. Ticket 66 is implemented and claimed but its manual check is still pending. Ticket 65 is a new open Markdown inline-rendering ticket. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
+Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 02, 03, 05, 07–09, 16–48, 54, and 57 are resolved. Ticket 49 and 50 are implemented and claimed but their manual checks are still pending. Ticket 66 is implemented and claimed but its manual check is still pending. Ticket 65 is a new open Markdown inline-rendering ticket. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -128,6 +129,7 @@ or unwired.
 25. `.agents/docs/manual-chapters.md` — chapter navigation, nested Contents, and no-chapter checks from ticket 50.
 26. `.agents/docs/manual-keybinds.md` — capture, conflict, reset, persistence, and help-overlay checks from ticket 54.
 27. `.agents/docs/manual-cursor-follow.md` — viewport follow and `0`/`$` line-edge checks from ticket 66.
+28. `.agents/docs/manual-about.md` — version, runtime rows, and license-tab checks from ticket 57.
 
 ## Completed ticket: scanned and mixed PDF states
 
@@ -222,6 +224,12 @@ is implemented in `01bf6ea`. It adds viewport follow, `0`/`$` visual-row
 edges, and the `Ctrl+0` reset-zoom migration. The manual script is
 `.agents/docs/manual-cursor-follow.md`; the user has not reported its result.
 
+Ticket 57 `.agents/issues/listentomyhomework/issues/57-about-license.md` is
+resolved in `effdacc`. The About window shows the app version, model pin,
+ONNX Runtime, and PDFium versions; the Licenses and notices window has
+Application, Third-party, Kokoro model, and PDFium tabs. The user reported the
+`.agents/docs/manual-about.md` check as "perfect".
+
 Ticket 65 `.agents/issues/listentomyhomework/issues/65-markdown-inline-speech.md`
 is open. Markdown loading still leaves inline syntax (`**`, `*`, `` ` ``,
 links) in the visual paragraphs and TTS blocks. It records parser options and
@@ -246,6 +254,11 @@ panic. If the window disappears with no terminal text, treat it as a compositor
 or memory close and record which recent item, whether the model/audio was
 loaded, and whether it was the 88 MB `AbletonLive11.pdf`. Do not guess at a fix
 without the panic or a reproducible item.
+
+2026-12-04 retest: the user opened a recent item and it opened normally;
+keybindings worked. The crash did not reproduce and no panic was captured. Keep
+this as an intermittent report; if it returns, get the terminal backtrace and
+exit code before changing the recents path. Continue with ticket 55.
 
 ## Decisions recorded in code and tickets
 
@@ -349,13 +362,15 @@ without the panic or a reproducible item.
 - Viewport follow uses `follow_scroll`: visible outlines do not move the view; an out-of-frame outline advances one viewport page and lands near the top when moving down or bottom when moving up. It tracks the browse cursor, never the spoken word.
 - `0`/`$` use `line_edge_word` for text/EPUB galleys and source-box vertical overlap with `PdfLine` for PDFs. Scanned PDF pages are no-ops. Reset zoom is `Ctrl+0`; bare `0` is line start.
 - `KokoroSynthesizer` splits text above the 510-row voice limit at a word boundary, then concatenates waveform and timing with sample/source offsets. Do not reintroduce a hard error at that limit.
+- `about::APPLICATION_LICENSE` and `about::THIRD_PARTY_NOTICES` embed the top-level files with `include_str!`; the About window also shows the pinned model SHA-256 prefix and the ONNX Runtime 1.22.0 / PDFium 158.0.8125.0 versions. Keep those constants in step with `Cargo.lock`, `scripts/install-pdfium.sh`, and `THIRD_PARTY_NOTICES.md` when a runtime moves.
+- The About window opens the Licenses and notices window; its text tabs use selectable monospace labels inside a 480 px scroll area. PDFium and Kokoro full license text stays upstream, linked from their tabs.
 
 ## Watch out
 
 - cpal 0.18 streams start paused; `stream.play()` is required.
 - `AudioOutput::open` requests a f32 default output config and returns an error otherwise.
 - The playback example needs a real audio device; do not add it to the default test run.
-- The recents-open crash is unresolved. Loading every existing recent headlessly succeeds; no core dump exists. Do not change the recents path again until the user reports a terminal panic with `RUST_BACKTRACE=1` or a reproducible item.
+- The recents-open crash did not reproduce on the 2026-12-04 retest. Loading every existing recent headlessly succeeds; no core dump exists. Do not change the recents path until the user reports a terminal panic with `RUST_BACKTRACE=1` or a reproducible item.
 - Ticket 64's file and `references/current-bad-ui.png` are uncommitted user edits. Do not overwrite or delete them.
 - Keymap defaults now include `LineStart = 0`, `LineEnd = $` (`Shift+Num4`), and `ResetZoom = Ctrl+0`. The `from_entries` migration must keep moving an old bare-`0` reset-zoom row.
 - `keymap` actions are the source of truth for shortcuts. Do not add another hard-coded key check; add an `Action`, default, label, help row, and route it through the keymap.
