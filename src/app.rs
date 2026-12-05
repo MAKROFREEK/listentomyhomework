@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
 
+use crate::about;
 use crate::app_data::{AppData, content_hash};
 use crate::audio_cache::AudioCache;
 use crate::audio_output::AudioOutput;
@@ -47,6 +48,14 @@ enum ScrollRequest {
 enum LineEdge {
     Start,
     End,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LicenseView {
+    Application,
+    ThirdParty,
+    Model,
+    Pdfium,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -93,6 +102,8 @@ struct ReadingInput {
 pub struct ReaderApp {
     fullscreen: bool,
     show_about: bool,
+    show_licenses: bool,
+    license_view: LicenseView,
     show_recents: bool,
     show_models: bool,
     show_chapters: bool,
@@ -138,6 +149,8 @@ impl Default for ReaderApp {
         Self {
             fullscreen: false,
             show_about: false,
+            show_licenses: false,
+            license_view: LicenseView::Application,
             show_recents: false,
             show_models: false,
             show_chapters: false,
@@ -187,10 +200,7 @@ impl ReaderApp {
 
     /// `startup` is set only by the startup benchmark. The first frame then
     /// records its elapsed time and closes the window so the run is scriptable.
-    pub fn new_with_startup(
-        _cc: &eframe::CreationContext<'_>,
-        startup: Option<Instant>,
-    ) -> Self {
+    pub fn new_with_startup(_cc: &eframe::CreationContext<'_>, startup: Option<Instant>) -> Self {
         let mut app = Self {
             startup,
             ..Self::default()
@@ -2666,12 +2676,55 @@ impl eframe::App for ReaderApp {
         });
 
         if self.show_about {
+            let mut open_licenses = false;
             egui::Window::new("About")
                 .open(&mut self.show_about)
+                .resizable(false)
+                .default_width(480.0)
                 .show(&ctx, |ui| {
-                    ui.label("listentomyhomework");
-                    ui.label(env!("CARGO_PKG_VERSION"));
+                    ui.heading("listentomyhomework");
+                    ui.label(format!("Version {} · GPL-3.0-or-later", about::APP_VERSION));
+                    ui.separator();
+                    egui::Grid::new("about_versions")
+                        .num_columns(2)
+                        .spacing([16.0, 4.0])
+                        .show(ui, |ui| {
+                            ui.label("Model");
+                            ui.label(about::MODEL_NAME);
+                            ui.end_row();
+                            ui.label("Source");
+                            ui.label(about::MODEL_SOURCE);
+                            ui.end_row();
+                            ui.label("Model pin");
+                            ui.monospace(about::model_digest_short());
+                            ui.end_row();
+                            ui.label("ONNX Runtime");
+                            ui.label(format!(
+                                "{} (ort {})",
+                                about::ONNX_RUNTIME_VERSION,
+                                about::ORT_VERSION
+                            ));
+                            ui.end_row();
+                            ui.label("PDFium");
+                            ui.label(format!(
+                                "{} ({})",
+                                about::PDFIUM_VERSION,
+                                about::PDFIUM_RELEASE
+                            ));
+                            ui.end_row();
+                        });
+                    ui.separator();
+                    if ui.button("Licenses and notices").clicked() {
+                        open_licenses = true;
+                    }
                 });
+            if open_licenses {
+                self.show_licenses = true;
+            }
+        }
+
+        if self.show_licenses {
+            self.license_window(&ctx);
         }
 
         if self.show_recents {
@@ -2745,6 +2798,42 @@ impl ReaderApp {
             self.player.is_some()
         );
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    fn license_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_licenses;
+        let mut view = self.license_view;
+
+        egui::Window::new("Licenses and notices")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(720.0)
+            .default_height(560.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    for (candidate, label) in [
+                        (LicenseView::Application, "Application"),
+                        (LicenseView::ThirdParty, "Third-party notices"),
+                        (LicenseView::Model, "Kokoro model"),
+                        (LicenseView::Pdfium, "PDFium"),
+                    ] {
+                        if ui.selectable_label(view == candidate, label).clicked() {
+                            view = candidate;
+                        }
+                    }
+                });
+                ui.separator();
+
+                match view {
+                    LicenseView::Application => license_text(ui, about::APPLICATION_LICENSE),
+                    LicenseView::ThirdParty => license_text(ui, about::THIRD_PARTY_NOTICES),
+                    LicenseView::Model => model_license(ui),
+                    LicenseView::Pdfium => pdfium_license(ui),
+                }
+            });
+
+        self.license_view = view;
+        self.show_licenses = open;
     }
 }
 
@@ -2893,6 +2982,45 @@ impl ReaderApp {
 
         self.show_models = open && !close;
     }
+}
+
+fn license_text(ui: &mut egui::Ui, text: &str) {
+    egui::ScrollArea::vertical()
+        .max_height(480.0)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add(
+                egui::Label::new(egui::RichText::new(text).monospace())
+                    .selectable(true)
+                    .wrap(),
+            );
+        });
+}
+
+fn model_license(ui: &mut egui::Ui) {
+    ui.heading(about::MODEL_NAME);
+    ui.label(format!("License: {MODEL_LICENSE}"));
+    ui.hyperlink_to("Upstream license and provenance", MODEL_LICENSE_URL);
+    ui.separator();
+    ui.label(format!("Source: {}", about::MODEL_SOURCE));
+    ui.label(
+        "The ONNX model and eight voice packs are downloaded on request and pinned by \
+         URL, byte size, and SHA-256 in src/model_assets.rs.",
+    );
+    ui.label("Model SHA-256:");
+    ui.monospace(about::model_digest());
+}
+
+fn pdfium_license(ui: &mut egui::Ui) {
+    ui.heading(format!("PDFium {}", about::PDFIUM_VERSION));
+    ui.label(format!("Release: {}", about::PDFIUM_RELEASE));
+    ui.label(format!("License: {}", about::PDFIUM_LICENSE));
+    ui.hyperlink_to("Upstream license", about::PDFIUM_LICENSE_URL);
+    ui.separator();
+    ui.label(
+        "The install script copies the PDFium license and its bundled-dependency licenses \
+         beside the library.",
+    );
 }
 
 fn megabytes(bytes: u64) -> String {

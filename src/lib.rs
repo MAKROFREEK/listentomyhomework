@@ -1,3 +1,4 @@
+pub mod about;
 pub mod app;
 pub mod app_data;
 pub mod audio_cache;
