@@ -582,23 +582,30 @@ impl ReaderApp {
                 egui::ScrollArea::vertical()
                     .max_height(420.0)
                     .show(ui, |ui| {
-                        for action in Action::ALL {
-                            ui.horizontal(|ui| {
-                                ui.set_min_width(240.0);
-                                ui.label(action.label());
-                                let label = if self.capturing == Some(*action) {
-                                    "Press a key...".to_owned()
-                                } else {
-                                    self.keymap.binding(*action).label()
-                                };
-                                if ui.button(label).clicked() {
-                                    capture = Some(*action);
-                                }
-                                if ui.small_button("Reset").clicked() {
-                                    reset = Some(*action);
+                        egui::Grid::new("keybind_rows")
+                            .num_columns(3)
+                            .spacing([16.0, 5.0])
+                            .striped(true)
+                            .show(ui, |ui| {
+                                for action in Action::ALL {
+                                    ui.label(action.label());
+                                    let label = if self.capturing == Some(*action) {
+                                        "Press a key...".to_owned()
+                                    } else {
+                                        self.keymap.binding(*action).label()
+                                    };
+                                    if ui
+                                        .add_sized([160.0, 22.0], egui::Button::new(label))
+                                        .clicked()
+                                    {
+                                        capture = Some(*action);
+                                    }
+                                    if ui.small_button("Reset").clicked() {
+                                        reset = Some(*action);
+                                    }
+                                    ui.end_row();
                                 }
                             });
-                        }
                     });
                 if ui.button("Reset all").clicked() {
                     reset_all = true;

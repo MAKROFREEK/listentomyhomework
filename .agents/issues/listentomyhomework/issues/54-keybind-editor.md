@@ -6,13 +6,13 @@ Type: task
 
 **Blocked by:** 13 (egui application shell)
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] A key can be captured and bound to an action.
-- [ ] Conflicting bindings are reported before saving.
-- [ ] One binding or all bindings can be reset.
-- [ ] Bindings persist in SQLite.
-- [ ] `?` shows a help overlay that reflects the active bindings.
+- [x] A key can be captured and bound to an action.
+- [x] Conflicting bindings are reported before saving.
+- [x] One binding or all bindings can be reset.
+- [x] Bindings persist in SQLite.
+- [x] `?` shows a help overlay that reflects the active bindings.
 
 ## Comments
 
@@ -27,4 +27,12 @@ Capture accepts Escape to cancel and blocks normal shortcuts while active.
 
 `cargo test` covers default conflict freedom, encoding round trips, unknown
 saved rows, conflict rejection, and reset. The manual script is
-`.agents/docs/manual-keybinds.md`; it is waiting for the user's run.
+`.agents/docs/manual-keybinds.md`.
+
+The user ran the keybind editor and reported: "key map is good works well". The
+same review asked for aligned rows; the keybind list now uses an egui grid with
+fixed-width binding buttons and a dedicated Reset column, so action labels,
+bindings, and reset buttons line up. Follow-up cursor-follow and `0`/`$`
+requests are recorded in ticket 66.
+
+Resolved in the commit that follows this comment.
