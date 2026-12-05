@@ -1,10 +1,11 @@
-# Handoff: reading, segmentation, cache, playback, and speech seams
+# Handoff: reading, chapters, keymaps, cache, playback, and speech seams
 
 **Date:** 2026-12-04
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 49,
-`.agents/issues/listentomyhomework/issues/49-epub-reader-slice.md` (EPUB
-read-aloud slice). Ticket 48 is resolved; 49 is unblocked by 28 and 48.
+**Next focus:** the recents-open crash report below. If it is a compositor
+close rather than a panic, continue with ticket 57
+`.agents/issues/listentomyhomework/issues/57-about-license.md`. Tickets 49, 50,
+and 66 are waiting only on the user's manual runs.
 
 ## Human testing and remote access
 
@@ -18,7 +19,7 @@ manual or interactive check as passed unless the user reports the result.
 
 ## State
 
-Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, and ticket 48 in `eaf3fa7`; tickets 02, 03, 05, 07–09, and 16–48 are resolved. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
+Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, and ticket 54 in `51bcdc9`. Tickets 02, 03, 05, 07–09, 16–48, and 54 are resolved. Ticket 49 and 50 are implemented and claimed but their manual checks are still pending. Ticket 66 is implemented and claimed but its manual check is still pending. Ticket 65 is a new open Markdown inline-rendering ticket. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -83,8 +84,20 @@ Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 4
 - `epub_reader::EpubReaderDocument` owns display blocks, flattened speech paragraphs, and chapter paragraph starts. Images and rules render but do not speak. The `Document` seam opens EPUB through it.
 - `ReaderApp::epub_reading_view` renders the blocks in a virtualized scroll view with browse/word outlines, playback highlights, click-to-play, zoom, and theme. Block layout is cached by font size and width.
 - `tests/fixtures/epub/rich.epub` covers the block model and `rich.snap` pins the block output plus speech paragraphs.
+- `ReaderApp::epub_reading_view` now paints the playback paragraph highlight as well as word highlights; ticket 49 fixed the missing paragraph fill.
+- `chapters::Chapter` / `ChapterTarget` is the shared chapter model. `Document::chapters()` exposes paragraph targets for TXT/Markdown/EPUB and lazy PDF page targets.
+- EPUB chapters flatten the nested TOC and fall back to linear spine chapters. PDF chapters come from `PdfEngine::outline` and stay as page targets until a jump calls `ensure_through`.
+- Markdown chapter detection handles ATX and setext headings before paragraph grouping; TXT uses conservative `Chapter`/`Part`/`Book`/`Volume`/`Section` labels.
+- `[` / `]` move chapters without wrapping. Menu has Previous chapter, Next chapter, and Contents. The Contents overlay lists nested chapters and jumps on selection.
+- `keymap::Action` / `Keymap` / `Binding` own remappable shortcuts, defaults, conflict checks, capture, reset, and persistence encoding. `Library` stores rows in the existing `keybinds` table.
+- Menu > Keybindings captures a key, rejects conflicts, and resets one or all actions. Menu > Help and `Shift+?` show active bindings. Capture blocks normal shortcuts and Escape cancels.
+- Browse movement now follows the outline: the viewport stays still while the outline is visible, then advances about one viewport page and places it near the top (down) or bottom (up).
+- `0` and `$` move the word cursor to the first/last word of the current visual row. Reset zoom moved to `Ctrl+0`; old saved bare-`0` reset bindings migrate.
+- `KokoroSynthesizer` splits a span that exceeds the 510-row voice pack at a word boundary and stitches waveform plus timing. This fixed the long-block failure in `manual-epub-reader.md`.
 
-Kokoro throughput and thread settings are wired. General settings work is not wired yet.
+Kokoro throughput and thread settings are wired. Keybindings are persisted and
+editable; voice, speed, highlight, and general settings are still session-only
+or unwired.
 
 ## Read first
 
@@ -111,6 +124,10 @@ Kokoro throughput and thread settings are wired. General settings work is not wi
 21. `.agents/docs/manual-pdf-scanned.md` — scanned-page image, mixed-document playback, and zero-text state from ticket 45.
 22. `.agents/docs/manual-pdf-first-page.md` — lazy page extraction and the 100 MB first-page measurement from ticket 46.
 23. `.agents/docs/manual-epub-renderer.md` — block rendering, scrolling, cursor, zoom, and theme checks from ticket 48.
+24. `.agents/docs/manual-epub-reader.md` — EPUB read-aloud, highlight alignment, click-to-seek, and chapter-boundary checks from ticket 49.
+25. `.agents/docs/manual-chapters.md` — chapter navigation, nested Contents, and no-chapter checks from ticket 50.
+26. `.agents/docs/manual-keybinds.md` — capture, conflict, reset, persistence, and help-overlay checks from ticket 54.
+27. `.agents/docs/manual-cursor-follow.md` — viewport follow and `0`/`$` line-edge checks from ticket 66.
 
 ## Completed ticket: scanned and mixed PDF states
 
@@ -182,13 +199,53 @@ word, and character offset. Resolution is exact, rekeyed, approximate, stale,
 or unavailable. The spike is on branch `prototype/09-bookmark-anchor` at
 `7028b0b` as `examples/bookmark_anchor_spike.rs`.
 
-## Next ticket: EPUB read-aloud slice
+## Current tickets and pending manual checks
 
 Ticket 49 `.agents/issues/listentomyhomework/issues/49-epub-reader-slice.md` is
-unblocked by 28 and 48. Ticket 48 already wires EPUB into `Document` and the
-reading view, including paragraph/word highlights and click-to-play. Ticket 49
-owns the read-aloud verification on the multi-chapter fixture, any highlight
-alignment fixes that surface, and the manual script.
+implemented in `48659ff`. It fixed the missing EPUB playback paragraph
+highlight and added alignment/schedule tests. The manual script is
+`.agents/docs/manual-epub-reader.md`; the user has not reported its result yet.
+
+Ticket 50 `.agents/issues/listentomyhomework/issues/50-epub-chapters-toc.md` is
+implemented in `57dc6c9`. It adds the shared chapter model, EPUB/PDF/Markdown/TXT
+chapter detection, `[`/`]`, the Contents overlay, and menu chapter moves. The
+manual script is `.agents/docs/manual-chapters.md`; the user has not reported
+its result yet.
+
+Ticket 54 `.agents/issues/listentomyhomework/issues/54-keybind-editor.md` is
+resolved in `51bcdc9`. The keymap/capture/conflict/persistence work is in
+`bc39773`; the grid alignment follow-up is in `a646529`. The user reported
+"key map is good works well".
+
+Ticket 66 `.agents/issues/listentomyhomework/issues/66-cursor-follow-line-keys.md`
+is implemented in `01bf6ea`. It adds viewport follow, `0`/`$` visual-row
+edges, and the `Ctrl+0` reset-zoom migration. The manual script is
+`.agents/docs/manual-cursor-follow.md`; the user has not reported its result.
+
+Ticket 65 `.agents/issues/listentomyhomework/issues/65-markdown-inline-speech.md`
+is open. Markdown loading still leaves inline syntax (`**`, `*`, `` ` ``,
+links) in the visual paragraphs and TTS blocks. It records parser options and
+edge cases; do not implement it incidentally.
+
+## Recents-open crash report
+
+The user reports the app crashes when opening a recent item. The screenshot
+hovered `manual-keybinds.md`; the recents list also includes several PDFs, EPUBs,
+TXT, and missing `/tmp` paths.
+
+Headless verification: `document::load` succeeded for every existing recent
+path, including `manual-keybinds.md`, `Getting Things Done.pdf`,
+`AbletonLive11.pdf` (712 chapters), `Atomic Habits.pdf`, the EPUB fixtures, and
+the text fixtures. Only `/tmp/ltmh-pdf-100mb.pdf` and
+`/tmp/ltmh-perf/large-book.txt` failed because those files no longer exist.
+`manual-keybinds.md` also rendered through a text-reading-view egui test without
+panicking. No core dump was recorded for `listentomyhomework`.
+
+Next step: reproduce from a terminal with `RUST_BACKTRACE=1` and capture the
+panic. If the window disappears with no terminal text, treat it as a compositor
+or memory close and record which recent item, whether the model/audio was
+loaded, and whether it was the 88 MB `AbletonLive11.pdf`. Do not guess at a fix
+without the panic or a reproducible item.
 
 ## Decisions recorded in code and tickets
 
@@ -281,12 +338,31 @@ alignment fixes that surface, and the manual script.
 - Bookmark anchors store the document content hash, a normalized paragraph text key, the paragraph ordinal as a hint, the word index, and a character offset. Order: exact hash/key, rekey by paragraph key, approximate by ordinal, then stale.
 - A moved file with the same hash re-links without touching anchors. Missing files keep anchors as unavailable. A changed hash resolves read-only; only an explicit jump rewrites the anchor to the current values.
 - The bookmark schema needs `document_hash`, `paragraph_key`, `char_offset`, and a display-only `snippet`; `positions` should use the same resolver.
+- Chapters are ordered by reading position; `[`/`]` collapse duplicate targets, while the Contents overlay keeps nested rows. The model is `Chapter { title, depth, target }` with `ChapterTarget::Paragraph` or `ChapterTarget::PdfPage`.
+- PDF chapter jumps must stay lazy: `ensure_through(page)` only when the user selects the chapter. Do not call `ensure_all` during open or outline parsing.
+- PDF outlines are read through `PdfBookmark::destination()` then a local GoTo action fallback. Depth is capped at 64 and top-level siblings at 10,000 to bound malformed outlines.
+- Markdown/TXT chapter detection happens after the raw parsed cache is read. The parsed cache stores source text, so no cache version bump is needed for chapter splitting. ATX headings may have at most three leading spaces; fenced code suppresses heading detection.
+- Keybindings persist as action-id/binding-string rows in `keybinds`. Binding strings use `Ctrl+`, `Alt+`, `Shift+`, and `Key::name()`; `$` is displayed for the default `Shift+Num4` line-end binding.
+- `keymap::Keymap::from_entries` starts from defaults, applies saved rows, then migrates an old `reset_zoom = Num0` row to `Ctrl+0`. Unknown rows are ignored.
+- While `capturing` is active, normal shortcuts are blocked. Escape cancels capture. Closing the keybind window clears capture so the keyboard cannot stay blocked.
+- The keybind editor uses a three-column egui grid: action label, fixed-width binding button, Reset button. Preserve that alignment when adding actions.
+- Viewport follow uses `follow_scroll`: visible outlines do not move the view; an out-of-frame outline advances one viewport page and lands near the top when moving down or bottom when moving up. It tracks the browse cursor, never the spoken word.
+- `0`/`$` use `line_edge_word` for text/EPUB galleys and source-box vertical overlap with `PdfLine` for PDFs. Scanned PDF pages are no-ops. Reset zoom is `Ctrl+0`; bare `0` is line start.
+- `KokoroSynthesizer` splits text above the 510-row voice limit at a word boundary, then concatenates waveform and timing with sample/source offsets. Do not reintroduce a hard error at that limit.
 
 ## Watch out
 
 - cpal 0.18 streams start paused; `stream.play()` is required.
 - `AudioOutput::open` requests a f32 default output config and returns an error otherwise.
 - The playback example needs a real audio device; do not add it to the default test run.
+- The recents-open crash is unresolved. Loading every existing recent headlessly succeeds; no core dump exists. Do not change the recents path again until the user reports a terminal panic with `RUST_BACKTRACE=1` or a reproducible item.
+- Ticket 64's file and `references/current-bad-ui.png` are uncommitted user edits. Do not overwrite or delete them.
+- Keymap defaults now include `LineStart = 0`, `LineEnd = $` (`Shift+Num4`), and `ResetZoom = Ctrl+0`. The `from_entries` migration must keep moving an old bare-`0` reset-zoom row.
+- `keymap` actions are the source of truth for shortcuts. Do not add another hard-coded key check; add an `Action`, default, label, help row, and route it through the keymap.
+- Capture mode must remain isolated: block shortcuts, accept Escape to cancel, and clear capture when the window closes.
+- `follow_scroll` deliberately does not recenter a visible outline. It follows the browse cursor, not playback, and must stay independent of the `z` snap-to-spoken path.
+- `0`/`$` are visual-row edges, not paragraph edges. Keep the text/EPUB galley row mapping and the PDF `PdfLine` y-overlap mapping aligned; scanned pages stay no-ops.
+- Ticket 65 is the place for Markdown inline rendering/speech cleanup. Do not silently strip Markdown in `chapters` or TTS; change the display and speech model together with a source map if needed.
 - Playback is wired document-wide. `PlaybackPlayer` owns the generation/decode windows and cancellation; do not add a second queue for speed or voice.
 - Default tests must stay offline and use temporary app-data directories.
 - PDF fixture tests need `scripts/install-pdfium.sh` or `LISTENTOMYHOMEWORK_PDFIUM`; without a library they skip. Do not commit the 7.7 MB `libpdfium.so` or download it at test time.
@@ -315,7 +391,7 @@ alignment fixes that surface, and the manual script.
 - A debug-build Kokoro load measured 15.6 s on the 8-core baseline; latency work belongs to tickets 34/35/36, not the G2P seam.
 - Keep `ort` out of G2P unit tests so `cargo test` needs no model or runtime device.
 - Keep the crate and binary name `listentomyhomework`. Tooling has rewritten it to the directory name once; check `Cargo.toml` after dependency commands.
-- Real-model checks can reuse the verified assets at `/tmp/ltmh-kokoro-smoke`.
+- Real-model checks can reuse the verified assets at `/home/jonesjc/.cache/ltmh-kokoro-bench`; `/tmp/ltmh-kokoro-smoke` was removed on this host.
 - `tts::segment` currently caps strictly at 450 chars and lacks OpenReader's quote merge, citation filter, and overflow-to-punctuation rule. A segmentation change must bump `SEGMENTATION_VERSION`; do not hide it inside the TTS worker ticket.
 - `timing::word_timings` expects one duration per encoded phoneme plus the two pad tokens. Keep `G2p::tokenize` and `KokoroModel::synthesize` on the same phoneme string or the counts diverge.
 - Word timing is cached and rendered. Highlighting uses the queue position against a timeline rebuilt at each start or seek; every appended block must keep audio order and timeline order identical.
@@ -335,13 +411,14 @@ alignment fixes that surface, and the manual script.
 - Speed changes while paused only record the value; the next Play starts from the browse cursor. Do not add a label to the playbar; keep it minimal for ticket 33.
 - The current `strip_bracketed_citations` removes every square-bracket group and runs after block hashing. Replace it with the exact citation/bracket filter when that change is scheduled.
 - `TtsJob::wait` blocks; the UI should poll or move it off the frame thread, and ticket 29 cancels stale jobs instead of letting their results play.
-- The real-model worker smoke `tests/tts_worker_smoke.rs` is `#[ignore]`d; ticket 32 ran it against `/tmp/ltmh-kokoro-smoke` after adding the default blend.
+- The real-model worker smoke `tests/tts_worker_smoke.rs` is `#[ignore]`d and includes the long-block split check; run it against `/home/jonesjc/.cache/ltmh-kokoro-bench`.
 
 ## Suggested skills
 
-- `tdd` — ticket 48 EPUB block extraction and fixture snapshots.
+- `tdd` — chapter detection and keymap persistence tests.
 - `code-review` — Standards and Spec review before resolving each ticket.
-- `domain-modeling` — only if G2P terminology settles into new glossary terms.
+- `domain-modeling` — only if chapter/keymap terminology settles into new glossary terms.
+- `grilling` — design branches for ambiguous reading-cursor and line-edge work.
 
 ## Verification
 
@@ -349,14 +426,18 @@ alignment fixes that surface, and the manual script.
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo build
+cargo build --release
 ```
 
 Real-model smoke, only after ticket 23 assets are present:
 
 ```
-LISTENTOMYHOMEWORK_DATA_DIR=/tmp/ltmh-kokoro-smoke cargo test --test kokoro_smoke -- --ignored --nocapture
-LISTENTOMYHOMEWORK_DATA_DIR=/tmp/ltmh-kokoro-smoke cargo test --test tts_worker_smoke -- --ignored --nocapture
+LISTENTOMYHOMEWORK_DATA_DIR=/home/jonesjc/.cache/ltmh-kokoro-bench cargo test --test kokoro_smoke -- --ignored --nocapture
+LISTENTOMYHOMEWORK_DATA_DIR=/home/jonesjc/.cache/ltmh-kokoro-bench cargo test --test tts_worker_smoke -- --ignored --nocapture
 ```
+
+The worker smoke includes a long block above the 510-row voice limit; it must
+split and stitch rather than fail.
 
 Latency benchmark on disk-backed assets:
 
