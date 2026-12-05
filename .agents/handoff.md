@@ -14,6 +14,10 @@ The user does not permit remote control of their computer, desktop, screen,
 keyboard, mouse, audio device, or session. Never request or take that access.
 Do not drive the GUI or interactive hardware to finish a check.
 
+Screenshots are permitted, but only of the application or tool window under
+test. Never capture the wider desktop, other windows, or unrelated content; crop
+to the target window.
+
 When a ticket needs a human at the machine, stop and ask the user. Give the
 exact commands, fixture path, steps, and values to record. Do not report a
 manual or interactive check as passed unless the user reports the result.

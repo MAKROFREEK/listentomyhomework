@@ -15,6 +15,7 @@ Single-context: `.agents/glossary.md` + `.agents/adr/`; other docs in `.agents/d
 ### Testing and remote access
 
 - Never request or take remote control of the user's computer, desktop, screen, keyboard, mouse, or session.
+- Screenshots are permitted only of the application or tool window under test. Never capture the wider desktop, other windows, or unrelated content.
 - Do not drive the user's GUI, audio device, or other interactive hardware to complete a test.
 - If a check needs a human, stop and tell the user exactly what to run and what to record. Do not claim the check passed.
 - Run only local automated tests, builds, and benchmarks that do not take control of the user's machine.
