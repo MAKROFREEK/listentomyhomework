@@ -1,6 +1,6 @@
 # Handoff: reading, chapters, keymaps, cache, playback, and speech seams
 
-**Date:** 2026-12-04
+**Date:** 2026-12-05
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
 **Next focus:** the user's manual run of ticket 67
 `.agents/issues/listentomyhomework/issues/67-bug-squashing.md` using
@@ -25,10 +25,10 @@ manual or interactive check as passed unless the user reports the result.
 
 ## State
 
-Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 02, 03, 05, 07–09, 16–48, 54, and 57 are resolved. Ticket 49 and 50 are implemented and claimed but their manual checks are still pending. Ticket 66 is implemented and claimed but its manual check is still pending. Ticket 67 is implemented and claimed in `5f44c78`: word flow crosses paragraphs, Recents is
+Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 02, 03, 05, 07–09, 16–48, 54, and 57 are resolved. Ticket 49 and 50 are implemented and claimed but their manual checks are still pending. Ticket 66 is implemented and claimed but its manual check is still pending. Ticket 67 is implemented and claimed in `505d247`: word flow crosses paragraphs, Recents is
 a nested menu, Settings owns Keybinds and Help tabs, the voice popup keeps
 blend-field focus, and Markdown inline markup is parsed away before display and
-speech. Its manual check is pending. Ticket 65's parser half landed in `5f44c78`;
+speech. Its manual check is pending. Ticket 65's parser half landed in `505d247`;
 only visual heading weight and list chrome remain. Ticket 65 is claimed. `cargo
 test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo
 build --release` are clean.

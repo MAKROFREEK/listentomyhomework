@@ -99,7 +99,7 @@ Acceptance:
 
 Reported by the user on 2026-12-04. Keep this ahead of tickets 62 and 63.
 
-Implementation is in place in `5f44c78`. Word movement now steps through the
+Implementation is in place in `505d247`. Word movement now steps through the
 whole paragraph stream, skips empty paragraphs, and stays put only at the true
 document edges.
 Recents is a nested menu instead of an `egui::Window`. Keybindings and Help are

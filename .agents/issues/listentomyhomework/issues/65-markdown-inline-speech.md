@@ -123,7 +123,7 @@ Created from the user's manual check of `.agents/docs/manual-epub-reader.md`.
 The TTS crash fix in `a51db33` made playback stable; this ticket covers the
 remaining markup-in-speech and raw-markup display problem.
 
-The parser half landed with ticket 67 in `5f44c78`. `chapters::markdown` now uses
+The parser half landed with ticket 67 in `505d247`. `chapters::markdown` now uses
 `pulldown-cmark` (tables, strikethrough, footnotes, task lists) and emits plain
 visible paragraphs plus heading chapters. Emphasis, inline code, links, images,
 HTML, escapes, intraword underscores, unclosed delimiters, and hard breaks are
