@@ -91,11 +91,14 @@ highlight check in both themes.
 
 ## Transport and voice
 
-- [ ] The voice trigger reads exactly `Voice`; the selected voice appears inside
-      the dropdown.
+- [ ] The transport bar has no voice control.
+- [ ] Settings > Playback lists `Default`, the single voices, and the custom
+      blend field; the selected voice appears on its `Active:` line.
 - [ ] The default blend choice reads exactly `Default`.
 - [ ] A single voice choice shows that voice name.
 - [ ] The custom blend field still accepts typing on the first click.
+- [ ] The seek track starts to the right of the transport icons and ends before
+      the speaker icon; elapsed and total time sit above it.
 - [ ] Play/Pause changes icon while playing and paused.
 - [ ] Previous/Next move one paragraph and stop at the document edges.
 

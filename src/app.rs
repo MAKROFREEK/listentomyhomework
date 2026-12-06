@@ -45,13 +45,22 @@ const EPUB_RULE_HEIGHT: f32 = 9.0;
 const READER_LINE_HEIGHT: f32 = 1.55;
 const PAGE_PADDING_Y: f32 = 56.0;
 const TRANSPORT_HEIGHT: f32 = 56.0;
+const TRANSPORT_MARGIN: f32 = 24.0;
+const TRANSPORT_ICON_SPACING: f32 = 58.0;
+const TRANSPORT_VOLUME_WIDTH: f32 = 160.0;
+const TRANSPORT_VOLUME_GAP: f32 = 20.0;
+const TRANSPORT_TRACK_GAP: f32 = 10.0;
+const TRANSPORT_TRACK_HEIGHT: f32 = 14.0;
+const SEARCH_STRIP_WIDTH: f32 = 420.0;
+const SEARCH_STRIP_HEIGHT: f32 = 88.0;
+const SEARCH_STRIP_MARGIN: f32 = 16.0;
+const SEARCH_STRIP_GAP: f32 = 12.0;
 const SURROUND: egui::Color32 = egui::Color32::from_rgb(0x11, 0x11, 0x11);
 const CHROME: egui::Color32 = egui::Color32::from_rgb(0x17, 0x17, 0x17);
 const CHROME_TEXT: egui::Color32 = egui::Color32::from_rgb(0xc8, 0xc8, 0xc8);
 const CHROME_WEAK: egui::Color32 = egui::Color32::from_rgb(0x80, 0x80, 0x80);
 const READER_SERIF: &str = "reader-serif";
 const READER_SERIF_BOLD: &str = "reader-serif-bold";
-const VOICE_TRIGGER: &str = "Voice";
 const SPEECH_CHARS_PER_SECOND: f64 = 13.75;
 
 enum ScrollRequest {
@@ -863,83 +872,94 @@ impl ReaderApp {
         self.selection = None;
     }
 
-    fn search_overlay(&mut self, ctx: &egui::Context) {
+    fn search_strip(&mut self, ctx: &egui::Context) {
         let paragraphs = self
             .current
             .as_ref()
             .and_then(|open| open.content.as_ref())
             .map(|document| document.paragraphs().to_vec())
             .unwrap_or_default();
-        let mut open = self.search.is_open();
         let mut close_requested = false;
         let mut jump = None;
         let mut query = self.search.query().to_owned();
-        let matches = self.search.matches().len();
-        let active = self.search.active_index();
+        let rect = search_strip_rect(ctx.content_rect());
 
-        egui::Window::new("Search")
-            .open(&mut open)
-            .resizable(false)
-            .default_width(420.0)
+        egui::Area::new(egui::Id::unique("search_strip"))
+            .fixed_pos(rect.min)
+            .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let response = ui.add(
-                        egui::TextEdit::singleline(&mut query)
-                            .hint_text("Search this document")
-                            .desired_width(280.0),
-                    );
-                    self.search_text_focused = response.has_focus();
-                    if self.search_focus {
-                        response.request_focus();
-                        self.search_focus = false;
-                    }
-                    let enter = response.lost_focus()
-                        && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                    let shift = ui.input(|input| input.modifiers.shift);
-                    if enter {
-                        if shift {
-                            self.search.previous();
-                        } else {
-                            self.search.next();
+                let inner_width = rect.width() - 20.0;
+                egui::Frame::new()
+                    .fill(CHROME)
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        egui::Color32::from_rgb(0x3a, 0x3a, 0x3a),
+                    ))
+                    .corner_radius(6.0)
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_width(inner_width);
+                        ui.set_min_height(SEARCH_STRIP_HEIGHT - 20.0);
+                        ui.horizontal(|ui| {
+                            let field_width =
+                                (inner_width - 34.0 - ui.spacing().item_spacing.x).max(140.0);
+                            let response = ui.add_sized(
+                                [field_width, 24.0],
+                                egui::TextEdit::singleline(&mut query)
+                                    .hint_text("Search this document"),
+                            );
+                            self.search_text_focused = response.has_focus();
+                            if self.search_focus {
+                                response.request_focus();
+                                self.search_focus = false;
+                                self.search_text_focused = true;
+                            }
+                            if ui.button("×").on_hover_text("Close search").clicked() {
+                                close_requested = true;
+                            }
+                        });
+                        if query != self.search.query() {
+                            self.search.set_query(query, &paragraphs);
+                            jump = self.search.active_index();
                         }
-                        jump = self.search.active_index();
-                    }
-                });
-                if query != self.search.query() {
-                    self.search.set_query(query, &paragraphs);
-                    jump = self.search.active_index();
-                }
-                if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-                    close_requested = true;
-                }
-                ui.horizontal(|ui| {
-                    ui.label(format!(
-                        "{} match{}",
-                        matches,
-                        if matches == 1 { "" } else { "es" }
-                    ));
-                    if let Some(index) = active {
-                        ui.label(format!("{} of {matches}", index + 1));
-                    }
-                    if ui.button("Previous").clicked() {
-                        self.search.previous();
-                        jump = self.search.active_index();
-                    }
-                    if ui.button("Next").clicked() {
-                        self.search.next();
-                        jump = self.search.active_index();
-                    }
-                });
-                if self.search_text_focused {
-                    ui.small("Press Enter to jump; n / N work after leaving the query field.");
-                }
+                        if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                            if ui.input(|input| input.modifiers.shift) {
+                                self.search.previous();
+                            } else {
+                                self.search.next();
+                            }
+                            jump = self.search.active_index();
+                        }
+                        if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                            close_requested = true;
+                        }
+                        ui.horizontal(|ui| {
+                            let matches = self.search.matches().len();
+                            ui.label(format!(
+                                "{} match{}",
+                                matches,
+                                if matches == 1 { "" } else { "es" }
+                            ));
+                            if let Some(index) = self.search.active_index() {
+                                ui.label(format!("{} of {matches}", index + 1));
+                            }
+                            if ui.button("Previous").clicked() {
+                                self.search.previous();
+                                jump = self.search.active_index();
+                            }
+                            if ui.button("Next").clicked() {
+                                self.search.next();
+                                jump = self.search.active_index();
+                            }
+                        });
+                        if close_requested {
+                            surrender_text_focus(ui);
+                        }
+                    });
             });
 
         self.search_focus = false;
         if close_requested {
-            open = false;
-        }
-        if !open {
             self.search.close();
             self.search_text_focused = false;
         }
@@ -1606,11 +1626,10 @@ impl ReaderApp {
                             }
                             SettingsTab::Playback => {
                                 ui.heading("Voice");
+                                ui.label(format!("Active: {}", voice_label(&voice)));
                                 if ui
-                                    .selectable_label(
-                                        voice == DEFAULT_VOICE_BLEND,
-                                        "Default blend (eight voices)",
-                                    )
+                                    .selectable_label(voice == DEFAULT_VOICE_BLEND, "Default")
+                                    .on_hover_text("Eight-voice default blend")
                                     .clicked()
                                 {
                                     voice = DEFAULT_VOICE_BLEND.to_owned();
@@ -1964,58 +1983,6 @@ impl ReaderApp {
         if running {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-    }
-
-    fn voice_menu(&mut self, ui: &mut egui::Ui) {
-        let active = self.voice.clone();
-        let response = ui.button(VOICE_TRIGGER);
-        egui::Popup::menu(&response)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                ui.label(format!("Active: {}", voice_label(&active)));
-                ui.separator();
-
-                if ui
-                    .selectable_label(active == DEFAULT_VOICE_BLEND, "Default")
-                    .clicked()
-                {
-                    self.set_voice(DEFAULT_VOICE_BLEND);
-                    ui.close();
-                }
-
-                for voice in AVAILABLE_VOICES {
-                    if ui.selectable_label(active == voice, voice).clicked() {
-                        self.set_voice(voice);
-                        ui.close();
-                    }
-                }
-
-                ui.separator();
-                ui.label("Custom blend");
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut self.voice_blend_input)
-                        .hint_text("af_heart(0.5)+am_onyx(0.5)"),
-                );
-                if response.clicked() {
-                    response.request_focus();
-                }
-                let apply = ui.button("Apply blend").clicked()
-                    || (response.lost_focus()
-                        && ui.input(|input| input.key_pressed(egui::Key::Enter)));
-                if apply {
-                    let candidate = self.voice_blend_input.trim().to_owned();
-                    match VoiceMix::parse(&candidate) {
-                        Ok(_) => {
-                            self.set_voice(candidate);
-                            self.voice_blend_input.clear();
-                            ui.close();
-                        }
-                        Err(error) => {
-                            self.error = Some(format!("Invalid voice blend: {error}"));
-                        }
-                    }
-                }
-            });
     }
 
     /// Click-to-play target: move the browse cursor to the clicked paragraph or
@@ -3723,6 +3690,43 @@ fn burger_button(ui: &mut egui::Ui) -> egui::Response {
     response
 }
 
+struct TransportLayout {
+    prev_center: egui::Pos2,
+    play_center: egui::Pos2,
+    next_center: egui::Pos2,
+    time_pos: egui::Pos2,
+    track_rect: egui::Rect,
+    volume_rect: egui::Rect,
+    volume_icon_center: egui::Pos2,
+}
+
+fn transport_layout(rect: egui::Rect) -> TransportLayout {
+    let center = rect.center();
+    let volume_rect = egui::Rect::from_min_size(
+        egui::pos2(
+            rect.right() - TRANSPORT_MARGIN - TRANSPORT_VOLUME_WIDTH,
+            center.y - 10.0,
+        ),
+        egui::vec2(TRANSPORT_VOLUME_WIDTH, 20.0),
+    );
+    let volume_icon_center = egui::pos2(volume_rect.left() - TRANSPORT_VOLUME_GAP, center.y);
+    let track_left = center.x + TRANSPORT_ICON_SPACING + 17.0 + TRANSPORT_TRACK_GAP;
+    let track_right = volume_icon_center.x - 11.0 - TRANSPORT_TRACK_GAP;
+    let track_rect = egui::Rect::from_min_size(
+        egui::pos2(track_left, center.y + 1.0),
+        egui::vec2((track_right - track_left).max(40.0), TRANSPORT_TRACK_HEIGHT),
+    );
+    TransportLayout {
+        prev_center: egui::pos2(center.x - TRANSPORT_ICON_SPACING, center.y),
+        play_center: center,
+        next_center: egui::pos2(center.x + TRANSPORT_ICON_SPACING, center.y),
+        time_pos: egui::pos2(track_rect.left(), center.y - 14.0),
+        track_rect,
+        volume_rect,
+        volume_icon_center,
+    }
+}
+
 #[derive(Clone, Copy)]
 enum TransportIcon {
     Prev,
@@ -4103,6 +4107,16 @@ fn snippet(text: &str) -> String {
     snippet
 }
 
+fn search_strip_rect(screen: egui::Rect) -> egui::Rect {
+    let width = SEARCH_STRIP_WIDTH.min((screen.width() - 2.0 * SEARCH_STRIP_MARGIN).max(280.0));
+    let bottom = screen.bottom() - TRANSPORT_HEIGHT - SEARCH_STRIP_GAP;
+    let top = (bottom - SEARCH_STRIP_HEIGHT).max(screen.top());
+    egui::Rect::from_min_size(
+        egui::pos2(screen.left() + SEARCH_STRIP_MARGIN, top),
+        egui::vec2(width, bottom - top),
+    )
+}
+
 fn first_visible_paragraph(offsets: &[f32], heights: &[f32], view_min: f32) -> usize {
     let first = offsets.partition_point(|&top| top < view_min);
     first.saturating_sub(1).min(heights.len())
@@ -4372,15 +4386,6 @@ impl ReaderApp {
                 self.show_bookmarks = true;
                 ui.close();
             }
-            ui.separator();
-            if ui.button("Keybindings").clicked() {
-                self.open_settings(SettingsTab::Keybinds);
-                ui.close();
-            }
-            if ui.button("Help").clicked() {
-                self.open_settings(SettingsTab::Help);
-                ui.close();
-            }
         });
         if ui.button("Settings").clicked() {
             self.open_settings(SettingsTab::Model);
@@ -4434,12 +4439,12 @@ impl ReaderApp {
 
     fn transport_bar(&mut self, ui: &mut egui::Ui) {
         let rect = ui.max_rect();
+        let layout = transport_layout(rect);
         let painter = ui.painter().clone();
-        let center = rect.center();
 
         if let Some((page, total)) = self.pdf_page_counter() {
             painter.text(
-                egui::pos2(rect.left() + 24.0, center.y),
+                egui::pos2(rect.left() + 24.0, layout.play_center.y),
                 egui::Align2::LEFT_CENTER,
                 format!("{page} / {total}"),
                 egui::FontId::monospace(13.0),
@@ -4449,18 +4454,12 @@ impl ReaderApp {
 
         let playing = self.player.as_ref().is_some_and(PlaybackPlayer::is_playing);
         let generating = self.player.as_ref().is_some_and(PlaybackPlayer::is_busy);
-        if transport_icon(
-            ui,
-            egui::pos2(center.x - 58.0, center.y),
-            TransportIcon::Prev,
-        )
-        .clicked()
-        {
+        if transport_icon(ui, layout.prev_center, TransportIcon::Prev).clicked() {
             self.move_playback_to_adjacent_paragraph(-1);
         }
         if transport_icon(
             ui,
-            egui::pos2(center.x, center.y),
+            layout.play_center,
             if playing {
                 TransportIcon::Pause
             } else {
@@ -4471,68 +4470,41 @@ impl ReaderApp {
         {
             self.toggle_playback();
         }
-        if transport_icon(
-            ui,
-            egui::pos2(center.x + 58.0, center.y),
-            TransportIcon::Next,
-        )
-        .clicked()
-        {
+        if transport_icon(ui, layout.next_center, TransportIcon::Next).clicked() {
             self.move_playback_to_adjacent_paragraph(1);
         }
 
         let (elapsed, total) = self.playback_times();
         let time = format!("{} / {}", format_duration(elapsed), format_duration(total));
-        let time_pos = egui::pos2(center.x + 112.0, center.y - 11.0);
         painter.text(
-            time_pos,
+            layout.time_pos,
             egui::Align2::LEFT_CENTER,
             &time,
             egui::FontId::monospace(12.0),
             if generating { CHROME_TEXT } else { CHROME_WEAK },
         );
 
-        let seek_rect = egui::Rect::from_min_size(
-            egui::pos2(center.x + 112.0, center.y + 8.0),
-            egui::vec2(190.0, 14.0),
-        );
         let fraction = if total > 0.0 {
             (elapsed / total).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        if let Some(fraction) = seek_track(ui, seek_rect, fraction as f32)
+        if let Some(fraction) = seek_track(ui, layout.track_rect, fraction as f32)
             && let Some(player) = self.player.as_mut()
         {
             player.seek_fraction(fraction as f64);
         }
 
-        let voice_rect = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - 360.0, center.y - 14.0),
-            egui::vec2(72.0, 28.0),
-        );
-        ui.scope_builder(egui::UiBuilder::new().max_rect(voice_rect), |ui| {
-            self.voice_menu(ui);
-        });
-
-        let volume_rect = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - 256.0, center.y - 10.0),
-            egui::vec2(160.0, 20.0),
-        );
-        ui.scope_builder(egui::UiBuilder::new().max_rect(volume_rect), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(layout.volume_rect), |ui| {
             ui.spacing_mut().slider_width = 108.0;
             ui.add_sized(
-                volume_rect.size(),
+                layout.volume_rect.size(),
                 egui::Slider::new(&mut self.volume, 0.0..=1.0)
                     .show_value(false)
                     .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
             );
         });
-        volume_icon(
-            ui.painter(),
-            egui::pos2(rect.right() - 276.0, center.y),
-            self.volume,
-        );
+        volume_icon(ui.painter(), layout.volume_icon_center, self.volume);
     }
 }
 
@@ -4828,7 +4800,7 @@ impl eframe::App for ReaderApp {
             self.settings_window(&ctx);
         }
         if self.search.is_open() {
-            self.search_overlay(&ctx);
+            self.search_strip(&ctx);
         }
         if self.show_bookmarks {
             self.bookmark_overlay(&ctx);
@@ -5009,10 +4981,46 @@ mod tests {
     }
 
     #[test]
-    fn the_voice_menu_labels_default_single_and_custom_choices() {
-        assert_eq!(VOICE_TRIGGER, "Voice");
+    fn voice_labels_show_default_and_custom_blends() {
         assert_eq!(voice_label(DEFAULT_VOICE_BLEND), "Default");
         assert_eq!(voice_label("af_heart"), "af_heart");
+    }
+
+    #[test]
+    fn search_strip_is_left_anchored_above_the_transport_bar() {
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 700.0));
+        let strip = search_strip_rect(screen);
+
+        assert_eq!(strip.left(), SEARCH_STRIP_MARGIN);
+        assert_eq!(strip.width(), SEARCH_STRIP_WIDTH);
+        assert!(strip.bottom() <= screen.bottom() - TRANSPORT_HEIGHT);
+        assert_eq!(
+            strip.bottom(),
+            screen.bottom() - TRANSPORT_HEIGHT - SEARCH_STRIP_GAP
+        );
+    }
+
+    #[test]
+    fn transport_layout_keeps_the_seek_track_clear_of_controls() {
+        for width in [800.0, 1100.0, 1600.0] {
+            let rect = egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(width, TRANSPORT_HEIGHT),
+            );
+            let layout = transport_layout(rect);
+            let icon = |center| egui::Rect::from_center_size(center, egui::vec2(34.0, 32.0));
+            let speaker =
+                egui::Rect::from_center_size(layout.volume_icon_center, egui::vec2(22.0, 20.0));
+
+            assert!(layout.track_rect.left() > icon(layout.next_center).right());
+            assert!(!layout.track_rect.intersects(icon(layout.prev_center)));
+            assert!(!layout.track_rect.intersects(icon(layout.play_center)));
+            assert!(!layout.track_rect.intersects(icon(layout.next_center)));
+            assert!(!layout.track_rect.intersects(speaker));
+            assert!(!layout.track_rect.intersects(layout.volume_rect));
+            assert!(layout.track_rect.width() >= 80.0);
+            assert!(layout.time_pos.y < layout.track_rect.top());
+        }
     }
 
     #[test]

@@ -1,11 +1,12 @@
 # Manual: playbar paragraph navigation
 
-Use this script to check the playbar previous, next, play/pause, and voice
+Use this script to check the playbar previous, next, play/pause, and seek
 controls. It needs a document with at least three visual paragraphs and the
 Kokoro assets from ticket 23.
 
-1. Open the document. The bottom playbar shows `Prev`, `Play`, `Next`, the voice
-   menu, and the volume slider. The bar does not cover the reading area.
+1. Open the document. The bottom playbar shows previous, play/pause, next, the
+   seek track, elapsed/total time, and the volume slider. The bar does not cover
+   the reading area and has no voice control.
 2. Press `Play`. Audio starts at the browse cursor. The button changes to
    `Pause` and the spoken paragraph is highlighted.
 3. Click `Next`. Playback stops mid-paragraph and starts the next visual
@@ -22,5 +23,5 @@ Kokoro assets from ticket 23.
    cursor and starts that paragraph.
 10. Repeat `Prev` at the first paragraph and `Next` at the last paragraph. The
     button is a no-op; it does not wrap or restart the same paragraph.
-11. Open the voice menu and choose another voice. Playback continues on the new
-    voice at the spoken word.
+11. Open Settings > Playback and choose another voice. Playback continues on the
+    new voice at the spoken word.

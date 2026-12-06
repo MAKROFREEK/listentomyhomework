@@ -58,13 +58,13 @@ several short paragraphs is best for the word-flow check.
 
 ## Voice-blend focus
 
-1. Open the playbar voice menu.
+1. Open **Menu > Settings** and choose the **Playback** tab.
 2. Click the **Custom blend** text box once.
-   - The caret appears, the menu stays open, and typing starts immediately.
+   - The caret appears and typing starts immediately.
 3. Type `af_heart(0.5)+am_onyx(0.5)` and press **Apply blend**.
-   - The voice label changes to `Custom blend` and playback uses the blend.
-4. Reopen the menu and click a label such as `Active: ...`.
-   - The text box keeps focus and the menu stays open.
+   - The `Active:` line shows the blend and playback uses it.
+4. Click elsewhere in the Settings window, then click the text box again.
+   - The caret returns and typing still works.
 
 ## Markdown display and speech
 
