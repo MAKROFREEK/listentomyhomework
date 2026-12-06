@@ -86,6 +86,7 @@ Revised after a user review of `references/current-bad-ui.png`. Corrections fold
   name.
 - Manual script: `.agents/docs/manual-reference-layout.md`.
 
-`cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are
-clean. The manual visual match and both-theme checks are pending; the ticket
-stays claimed until the user records them.
+`cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build`
+are clean. Implementation commit: `7a84b9e`. The manual visual match and
+both-theme checks are pending; the ticket stays claimed until the user records
+them.

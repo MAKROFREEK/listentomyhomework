@@ -299,7 +299,8 @@ next ready issue. Ticket 63
 Ticket 64 `.agents/issues/listentomyhomework/issues/64-reference-layout.md` is
 claimed: the chrome overhaul, bundled serif fonts, centred page card, transport
 bar, speaker/volume icon, voice labels, PDF page counter, and highlight defaults
-are implemented. Only the manual visual and both-theme checks remain.
+are implemented in `7a84b9e`. Only the manual visual and both-theme checks
+remain.
 
 ## Recents-open crash report
 
