@@ -2,15 +2,14 @@
 
 **Date:** 2026-12-05
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 62 (Linux packaging) is implemented and claimed. The
-GitHub Actions workflow and local tarball smoke pass, but the workflow has not
-run because the repo has no remote. Add the remote and run the workflow or
-`workflow_dispatch`, then record the clean-runner result. Ticket 63 follows
-ticket 62. Ticket 65's parser half is resolved and the bundled serif bold face
-now supplies heading weight; list chrome remains. Ticket 68 (cold audio latency)
-is still open. Ticket 64 is resolved after the user's manual visual/theme pass.
-Ticket 69 is resolved after the user's manual pass. Tickets 70–73 are ready for
-agent work.
+**Next focus:** tickets 70–73 are implemented in `c2bce52` and `727ddb7` and
+are awaiting the user's manual passes; their scripts are
+`.agents/docs/manual-settings-focus.md`, `manual-reading-flow.md`,
+`manual-rendering-fidelity.md`, and `manual-threads.md`. The user deferred
+ticket 62 (Linux packaging), which stays claimed: the workflow is unrun because
+the repository has no remote. Ticket 63 follows ticket 62. Ticket 65's parser
+half is resolved and the bundled serif bold face now supplies heading weight;
+list chrome remains. Ticket 68 (cold audio latency) is still open.
 
 ## Human testing and remote access
 
@@ -175,6 +174,10 @@ settings table.
 38. `.agents/docs/manual-linux-package.md` — tarball and clean-runner checks from ticket 62.
 39. `.agents/docs/manual-reference-layout.md` — page card, chrome, transport, menu, highlights, and both-theme checks from ticket 64.
 40. `.agents/docs/manual-chrome-transport-search.md` — menu, transport, search strip, and PDF page counter checks from ticket 69.
+41. `.agents/docs/manual-settings-focus.md` — highlight reset and text-field shortcut isolation from ticket 70.
+42. `.agents/docs/manual-reading-flow.md` — wheel override, `c` sidebar, remap, and chapter jump from ticket 71.
+43. `.agents/docs/manual-rendering-fidelity.md` — content zoom, PDF raster fidelity, highlight bands, and dark themes from ticket 72.
+44. `.agents/docs/manual-threads.md` — machine-scaled inference threads from ticket 73.
 
 ## Completed ticket: scanned and mixed PDF states
 
@@ -315,16 +318,18 @@ Tickets 69–73 were the agreed follow-up split from the user's 2026-12-05 revie
   Settings > Playback; Keybindings/Help left the Reading submenu; search became
   a bottom-left strip; seek track is full width with a hover timestamp; Help is
   a usage guide.
-- 70 `70-settings-input-focus.md` — Highlights reset-to-default; bare-key reader
-  shortcuts blocked while any text field has focus (`f` no longer toggles
-  fullscreen in the blend field).
-- 71 `71-reading-flow.md` — mouse wheel overrides outline-follow; `c` toggles a
-  left Contents sidebar.
-- 72 `72-rendering-fidelity.md` — content-only zoom; PDF pages render through
-  PDFium with source fonts plus an invisible text layer; clean highlight bands;
-  dark-theme-aware highlight colours.
-- 73 `73-cpu-threads.md` — remove the eight-thread cap; default to physical
-  cores minus one and expose 25/50/75/100% presets of that pool.
+- 70 `70-settings-input-focus.md` — implemented in `c2bce52`; awaiting manual.
+  Highlights reset-to-default; bare-key reader shortcuts blocked while any text
+  field has focus (`f` no longer toggles fullscreen in the blend field).
+- 71 `71-reading-flow.md` — implemented in `727ddb7`; awaiting manual. Mouse
+  wheel overrides outline-follow; `c` toggles a left Contents sidebar.
+- 72 `72-rendering-fidelity.md` — implemented in `727ddb7`; awaiting manual.
+  Content-only zoom; PDF pages render through PDFium with source fonts plus an
+  invisible text layer; clean highlight bands; dark-theme-aware highlight
+  colours.
+- 73 `73-cpu-threads.md` — implemented in `727ddb7`; awaiting manual. Removed
+  the eight-thread cap; defaults to physical cores minus one with 25/50/75/100%
+  presets.
 
 Screenshots for 69, 70, and 72 are stored beside the ticket files.
 
@@ -484,6 +489,33 @@ exit code before changing the recents path. Continue with ticket 55.
 - Search renders in a fixed bottom-left `egui::Area` above the transport bar, not an `egui::Window`. It overlays the page card without moving it. Keep the query, match count, Previous/Next, and close button, and keep search focus separate from match navigation (`n`/`N` work after the field loses focus).
 - The volume slider has a painted speaker icon; zero volume draws the muted cross. Keep it left of the slider at the bottom right.
 
+- Wheel scrolling sets `follow_suspended`; `follow_scroll` is skipped until a
+  keyboard cursor, chapter, line-edge, or snap action clears the flag. Read
+  `smooth_scroll_delta` for the active reading view; Ctrl+wheel arrives as a
+  zoom event, not scroll, so it must not suspend follow.
+- Contents is an `egui::Area` sidebar anchored below the top bar and above the
+  transport bar. It overlays the page card; never convert it back to a floating
+  window or a layout panel that reflows the card.
+- `ToggleContents` is a keymap action with default bare `c`. `Copy` stays
+  `Ctrl+C`; a bare-`c` copy binding is a test-only construct and now conflicts
+  with Contents.
+- egui's global keyboard zoom stays disabled (`options.zoom_with_keyboard =
+  false`). Ctrl+wheel and the zoom actions feed `ReadingState::zoom`, clamped
+  50–250%, so chrome, transport, Settings, Search, and Contents never scale.
+- PDF display is the PDFium raster of every page, rendered only when the page is
+  visible, at display pixel width, and cached by page index. The text layer is
+  invisible source boxes for click, selection, and highlights. Do not paint PDF
+  prose with `reader_font` again.
+- PDF paragraph highlights are one band per line. Word, selection, and search
+  highlights union source boxes into per-line rounded bands with a small gap
+  limit so columns do not merge. Do not return to per-character boxes.
+- Highlight colours are stored once and composited by `color32_for_page`. Dark
+  pages darken the same hue; the saved RGB values are never rewritten.
+- `default_intra_threads` is `physical_cores - 1` with no static cap, falling
+  back to logical CPUs. Manual overrides still clamp to `MAX_INTRA_THREADS =
+  64`. Settings presets are shares of the usable pool; 100% is the computed
+  default.
+
 ## Watch out
 
 - cpal 0.18 streams start paused; `stream.play()` is required.
@@ -501,6 +533,11 @@ exit code before changing the recents path. Continue with ticket 55.
 - Keep Settings > Help as a plain usage guide. Do not turn it back into a dynamic shortcut table; shortcuts stay in Settings > Keybinds.
 - Keep the transport responsive: icon spacing and volume width shrink on narrow windows. Keep the seek track as a thin full-width bar above the icon row with centred time and a hover timestamp tooltip; the no-overlap test covers widths down to 500 px.
 - Ticket 65's list chrome is still open. The bundled Liberation Serif bold face now supplies visual heading weight; keep using `reader-serif-bold` for headings and do not fake bold by changing the text.
+- Do not re-enable egui `zoom_with_keyboard`; it scales the entire UI including chrome and transport. Reading zoom belongs to `ReadingState`.
+- Keep PDF page rasterization lazy. `ensure_through` extracts text only; `render_page_image` is called by the view for visible pages, and textures are cleared when the document or display width changes.
+- Keep the invisible PDF text layer aligned with `PdfCharSource` boxes. Do not replace click, drag, or highlight mapping with raster coordinates.
+- Contents must close when Settings, Search, Bookmarks, or About opens. Keep the sidebar an `Area` overlay; do not turn it into an `egui::Window` or `SidePanel`.
+- `Ctrl+C` copy is unchanged. Bare `c` belongs to the Contents sidebar; if a user remaps Copy to bare `c`, the keymap conflict check rejects it like any other duplicate.
 - Ticket 64's reference files are tracked. Do not overwrite or delete `references/reference-layout.png` or `references/current-bad-ui.png`.
 - Keymap defaults now include `LineStart = 0`, `LineEnd = $` (`Shift+Num4`), and `ResetZoom = Ctrl+0`. The `from_entries` migration must keep moving an old bare-`0` reset-zoom row.
 - `keymap` actions are the source of truth for shortcuts. Do not add another hard-coded key check; add an `Action`, default, label, help row, and route it through the keymap.

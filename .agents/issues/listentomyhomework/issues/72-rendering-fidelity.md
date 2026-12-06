@@ -6,7 +6,7 @@ Type: task
 
 **Related:** 39 (PDF geometry), 45 (scanned PDFs), 64 (page card and highlights).
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 ![Zoom scales the whole UI instead of the content](72-zoom-ui.png)
 
@@ -59,3 +59,27 @@ Type: task
 - [ ] Custom highlight colours still persist and render with theme-aware compositing.
 - [ ] Only visible PDF pages rasterize; first-page latency stays inside the ticket 46 budget.
 - [ ] Manual script records zoom at three levels, both themes, a text PDF, a scanned page, and a mixed PDF.
+
+## Comments
+
+Implementation is `727ddb7`.
+
+- egui global keyboard zoom is disabled; Ctrl+wheel and the zoom actions use
+  `ReadingState::zoom` (clamped 50–250%) so chrome, transport, Settings, Search,
+  and Contents keep their size.
+- Every PDF page is rasterized through PDFium on demand for visible pages only,
+  cached as a texture keyed by page index and cleared when the document or
+  display width changes. The reconstructed text stays as an invisible source-box
+  layer for click, selection, and word highlighting.
+- PDF paragraph highlights are one band per line; word, selection, and search
+  highlights union source boxes into per-line rounded bands instead of
+  per-glyph boxes.
+- Highlight colours are composited through `color32_for_page`: light pages keep
+  the stored palette, dark pages darken the same hue without rewriting the saved
+  values.
+
+Automated checks pass: `cargo test`, `cargo clippy --all-targets -- -D warnings`,
+`cargo build`, and `cargo build --release`. The 100 MB first-page benchmark is
+0.430 s with 2 of 120 pages extracted at open, inside the ticket 46 budget.
+Manual script: `.agents/docs/manual-rendering-fidelity.md`. Awaiting the user's
+manual pass.

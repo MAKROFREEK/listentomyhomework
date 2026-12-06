@@ -6,7 +6,7 @@ Type: task
 
 **Related:** 35 (throughput), 56 (playback settings), 61 (performance sign-off).
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 ## Terms
 
@@ -51,3 +51,21 @@ Type: task
 - [ ] 100% means physical cores minus one, never logical CPUs.
 - [ ] `LISTENTOMYHOMEWORK_THREADS` and saved settings still override.
 - [ ] Throughput benchmark is rerun and the RTF plus thread count are recorded.
+
+## Comments
+
+Implementation is `727ddb7`. The default is now `physical_cores - 1` with no
+eight-thread cap, falling back to logical CPUs through the existing
+`/proc/cpuinfo` path. Unit tests cover 1, 4, 8, 16, and 32 physical cores.
+Settings > Model > Performance shows the computed default, 25/50/75/100%
+presets with both percentage and thread count, the configured override, and the
+active count. The environment variable and saved setting still take precedence.
+
+Throughput rerun on the baseline (8 physical cores, 7 threads):
+5.70x and 5.74x real-time factor, PASS against 2x. No machine with more than
+eight physical cores was available, so the larger-machine comparison is still
+open.
+
+Automated checks pass: `cargo test`, `cargo clippy --all-targets -- -D warnings`,
+`cargo build`, and `cargo build --release`. Manual script:
+`.agents/docs/manual-threads.md`. Awaiting the user's manual pass.

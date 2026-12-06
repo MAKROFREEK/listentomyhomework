@@ -6,7 +6,7 @@ Type: task
 
 **Related:** 50 (Contents overlay), 66 (cursor follow).
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 ## Scroll wheel override
 
@@ -39,3 +39,15 @@ Type: task
 - [ ] The sidebar overlays the page card; the card does not reflow.
 - [ ] Unit tests cover the follow-suspension decision and the new keymap action.
 - [ ] Manual script records wheel scrolling, `c`, remap, Escape, and chapter jump.
+
+## Comments
+
+Implementation is `727ddb7`. Wheel deltas are read from the active reading
+view's `smooth_scroll_delta` and suspend `follow_scroll`; cursor, chapter, line,
+and snap actions resume it. Contents is now a left `egui::Area` sidebar with a
+remappable `ToggleContents` action (default `c`), a current-chapter marker,
+Escape close, and mutual exclusion with Settings, Search, Bookmarks, and About.
+Automated checks pass: `cargo test`, `cargo clippy --all-targets -- -D warnings`,
+`cargo build`, and `cargo build --release`. Unit tests cover the follow-suspension
+decision, the current-chapter marker, and the remappable action. Manual script:
+`.agents/docs/manual-reading-flow.md`. Awaiting the user's manual pass.

@@ -6,7 +6,7 @@ Type: task
 
 **Related:** 64 (reference highlight defaults and chrome).
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 ![Highlights tab while a text field has focus](70-highlight-settings.png)
 
@@ -36,3 +36,13 @@ Type: task
 - [ ] Escape closes the field/overlay and then reader shortcuts work again.
 - [ ] A unit test pins the default highlight values and the reset path.
 - [ ] Manual script records the reset and the `f`-in-blend check.
+
+## Comments
+
+Implementation is `c2bce52`. Reset writes the reference palette and full
+opacity through the existing settings save path, and a focused text edit blocks
+bare reader shortcuts through `reader_keys_active`. Automated checks pass:
+`cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and
+`cargo build --release`. Manual script:
+`.agents/docs/manual-settings-focus.md`. Awaiting the user's manual pass before
+marking resolved.
