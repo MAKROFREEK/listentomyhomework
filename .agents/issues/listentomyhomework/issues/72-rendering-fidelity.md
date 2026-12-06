@@ -83,3 +83,9 @@ Automated checks pass: `cargo test`, `cargo clippy --all-targets -- -D warnings`
 0.430 s with 2 of 120 pages extracted at open, inside the ticket 46 budget.
 Manual script: `.agents/docs/manual-rendering-fidelity.md`. Awaiting the user's
 manual pass.
+
+First manual pass on `727ddb7`: TXT, EPUB, and Markdown passed, but PDF failed
+because opaque highlight fills covered the PDFium raster text. `c971f13`
+composites PDF paragraph bands at 20% of the stored opacity and word bands at
+40%, leaving the stored colours and opacity unchanged. The browse cursor keeps
+one outline per source line. Awaiting the user's PDF re-check.

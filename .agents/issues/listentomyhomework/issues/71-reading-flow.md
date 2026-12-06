@@ -51,3 +51,9 @@ Automated checks pass: `cargo test`, `cargo clippy --all-targets -- -D warnings`
 `cargo build`, and `cargo build --release`. Unit tests cover the follow-suspension
 decision, the current-chapter marker, and the remappable action. Manual script:
 `.agents/docs/manual-reading-flow.md`. Awaiting the user's manual pass.
+
+Second pass `c971f13`: the sidebar is now flush left at 220 px, runs from the
+top bar to the transport bar, keeps the Contents header and Close button, has
+no chapter icons or three-dot menus, and marks the current chapter with a
+full-width blue row. Automated checks still pass. Awaiting the user's final
+visual check.

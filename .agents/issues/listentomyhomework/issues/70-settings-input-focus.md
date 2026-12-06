@@ -6,7 +6,7 @@ Type: task
 
 **Related:** 64 (reference highlight defaults and chrome).
 
-**Status:** claimed
+**Status:** resolved
 
 ![Highlights tab while a text field has focus](70-highlight-settings.png)
 
@@ -29,13 +29,13 @@ Type: task
 
 ## Acceptance criteria
 
-- [ ] Reset to defaults restores the four reference values and persists them.
-- [ ] Reset updates the Highlights preview without closing Settings.
-- [ ] Typing `f` in the voice-blend field inserts `f`; the window stays windowed.
-- [ ] Typing Space, `n`, `t`, and `c` in a text field types the character or space instead of moving, searching, toggling theme, or opening Contents.
-- [ ] Escape closes the field/overlay and then reader shortcuts work again.
-- [ ] A unit test pins the default highlight values and the reset path.
-- [ ] Manual script records the reset and the `f`-in-blend check.
+- [x] Reset to defaults restores the four reference values and persists them.
+- [x] Reset updates the Highlights preview without closing Settings.
+- [x] Typing `f` in the voice-blend field inserts `f`; the window stays windowed.
+- [x] Typing Space, `n`, `t`, and `c` in a text field types the character or space instead of moving, searching, toggling theme, or opening Contents.
+- [x] Escape closes the field/overlay and then reader shortcuts work again.
+- [x] A unit test pins the default highlight values and the reset path.
+- [x] Manual script records the reset and the `f`-in-blend check.
 
 ## Comments
 
@@ -46,3 +46,6 @@ bare reader shortcuts through `reader_keys_active`. Automated checks pass:
 `cargo build --release`. Manual script:
 `.agents/docs/manual-settings-focus.md`. Awaiting the user's manual pass before
 marking resolved.
+
+Resolved on the user's 2026-12-05 manual report: "manual-settings-focus passes".
+Implementation is `c2bce52`; automated checks pass.

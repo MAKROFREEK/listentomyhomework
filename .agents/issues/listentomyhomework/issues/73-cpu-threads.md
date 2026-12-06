@@ -69,3 +69,10 @@ open.
 Automated checks pass: `cargo test`, `cargo clippy --all-targets -- -D warnings`,
 `cargo build`, and `cargo build --release`. Manual script:
 `.agents/docs/manual-threads.md`. Awaiting the user's manual pass.
+
+Second pass `c971f13`: the manual thread slider and "Use default thread count"
+button are gone. Settings offers only the 25/50/75/100% presets; 100% is the
+computed default. A saved non-preset value keeps applying and reads
+`Configured: N threads (custom)` until a preset is chosen. The user's first
+manual pass reported "manual-threads all good"; awaiting a quick confirmation of
+the preset-only controls.
