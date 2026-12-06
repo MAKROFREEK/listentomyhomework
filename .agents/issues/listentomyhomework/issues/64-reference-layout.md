@@ -94,5 +94,5 @@ are clean. Implementation commit: `7a84b9e`.
 muted speaker at zero volume, and Recents inside the dropdown all passed. Result
 recorded in `.agents/docs/manual-reference-layout.md`.
 
-Status changed to resolved after that report. Follow-up work is split into
-tickets 69–73 rather than reopening this one.
+Status changed to resolved after that report. Resolution commit: `4f80e5d`.
+Follow-up work is split into tickets 69–73 rather than reopening this one.

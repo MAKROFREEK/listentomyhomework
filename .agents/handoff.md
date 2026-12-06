@@ -298,8 +298,9 @@ Ticket 62 `.agents/issues/listentomyhomework/issues/62-linux-package.md` is the
 next ready issue. Ticket 63
 `.agents/issues/listentomyhomework/issues/63-macos-windows-ci.md` follows it.
 Ticket 64 `.agents/issues/listentomyhomework/issues/64-reference-layout.md` is
-resolved in `7a84b9e` after the user's 2026-12-05 manual pass: all checks passed
-at `1100×800`, `1600×1000`, and `800×700`, in both light and dark page themes.
+resolved in `7a84b9e` after the user's 2026-12-05 manual pass, recorded in
+`4f80e5d`: all checks passed at `1100×800`, `1600×1000`, and `800×700`, in both
+light and dark page themes.
 The chrome overhaul, bundled serif fonts, centred page card, transport bar,
 speaker/volume icon, voice labels, PDF page counter, and highlight defaults are
 implemented. Follow-up work is in tickets 69–73.
