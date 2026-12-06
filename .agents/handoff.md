@@ -2,14 +2,16 @@
 
 **Date:** 2026-12-05
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** tickets 70–73 are implemented in `c2bce52` and `727ddb7` and
-are awaiting the user's manual passes; their scripts are
-`.agents/docs/manual-settings-focus.md`, `manual-reading-flow.md`,
-`manual-rendering-fidelity.md`, and `manual-threads.md`. The user deferred
-ticket 62 (Linux packaging), which stays claimed: the workflow is unrun because
-the repository has no remote. Ticket 63 follows ticket 62. Ticket 65's parser
-half is resolved and the bundled serif bold face now supplies heading weight;
-list chrome remains. Ticket 68 (cold audio latency) is still open.
+**Next focus:** ticket 70 is resolved after the user's manual pass. Tickets
+71–73 are implemented in `727ddb7` with final visual deltas in `c971f13`; they
+await a short user re-check of the flush Contents sidebar, PDF highlight
+readability, and the preset-only thread controls. Scripts:
+`.agents/docs/manual-reading-flow.md`, `manual-rendering-fidelity.md`, and
+`manual-threads.md`. The user deferred ticket 62 (Linux packaging), which stays
+claimed: the workflow is unrun because the repository has no remote. Ticket 63
+follows ticket 62. Ticket 65's parser half is resolved and the bundled serif
+bold face now supplies heading weight; list chrome remains. Ticket 68 (cold
+audio latency) is still open.
 
 ## Human testing and remote access
 
@@ -318,18 +320,21 @@ Tickets 69–73 were the agreed follow-up split from the user's 2026-12-05 revie
   Settings > Playback; Keybindings/Help left the Reading submenu; search became
   a bottom-left strip; seek track is full width with a hover timestamp; Help is
   a usage guide.
-- 70 `70-settings-input-focus.md` — implemented in `c2bce52`; awaiting manual.
-  Highlights reset-to-default; bare-key reader shortcuts blocked while any text
-  field has focus (`f` no longer toggles fullscreen in the blend field).
-- 71 `71-reading-flow.md` — implemented in `727ddb7`; awaiting manual. Mouse
-  wheel overrides outline-follow; `c` toggles a left Contents sidebar.
-- 72 `72-rendering-fidelity.md` — implemented in `727ddb7`; awaiting manual.
-  Content-only zoom; PDF pages render through PDFium with source fonts plus an
-  invisible text layer; clean highlight bands; dark-theme-aware highlight
-  colours.
-- 73 `73-cpu-threads.md` — implemented in `727ddb7`; awaiting manual. Removed
-  the eight-thread cap; defaults to physical cores minus one with 25/50/75/100%
-  presets.
+- 70 `70-settings-input-focus.md` — resolved in `c2bce52` after the user's
+  manual pass. Highlights reset-to-default; bare-key reader shortcuts blocked
+  while any text field has focus (`f` no longer toggles fullscreen in the blend
+  field).
+- 71 `71-reading-flow.md` — implemented in `727ddb7`, restyled in `c971f13`;
+  awaiting the final visual check. Mouse wheel overrides outline-follow; `c`
+  toggles a flush-left 220 px Contents sidebar.
+- 72 `72-rendering-fidelity.md` — implemented in `727ddb7`, PDF compositing
+  fixed in `c971f13`; awaiting the PDF re-check. Content-only zoom; PDF pages
+  render through PDFium with source fonts plus an invisible text layer; clean
+  highlight bands; dark-theme-aware highlight colours.
+- 73 `73-cpu-threads.md` — implemented in `727ddb7`, controls reduced in
+  `c971f13`; awaiting a quick confirmation. Removed the eight-thread cap;
+  defaults to physical cores minus one with 25/50/75/100% presets, no manual
+  slider.
 
 Screenshots for 69, 70, and 72 are stored beside the ticket files.
 
@@ -493,9 +498,11 @@ exit code before changing the recents path. Continue with ticket 55.
   keyboard cursor, chapter, line-edge, or snap action clears the flag. Read
   `smooth_scroll_delta` for the active reading view; Ctrl+wheel arrives as a
   zoom event, not scroll, so it must not suspend follow.
-- Contents is an `egui::Area` sidebar anchored below the top bar and above the
-  transport bar. It overlays the page card; never convert it back to a floating
-  window or a layout panel that reflows the card.
+- Contents is a flush-left 220 px `egui::Area` sidebar, pinned to the window's
+  left edge below the top bar and above the transport bar. It overlays the page
+  card; never convert it back to a floating window or a layout panel that
+  reflows the card. It keeps a compact Contents header and Close button, no
+  chapter icons or three-dot menus, and a full-width blue selected row.
 - `ToggleContents` is a keymap action with default bare `c`. `Copy` stays
   `Ctrl+C`; a bare-`c` copy binding is a test-only construct and now conflicts
   with Contents.
@@ -510,11 +517,14 @@ exit code before changing the recents path. Continue with ticket 55.
   highlights union source boxes into per-line rounded bands with a small gap
   limit so columns do not merge. Do not return to per-character boxes.
 - Highlight colours are stored once and composited by `color32_for_page`. Dark
-  pages darken the same hue; the saved RGB values are never rewritten.
+  pages darken the same hue; the saved RGB values are never rewritten. PDF
+  highlights paint over the raster, so they use 20% (paragraph) and 40% (word)
+  of the stored opacity; text/EPUB/Markdown keep the full under-glyph colours.
 - `default_intra_threads` is `physical_cores - 1` with no static cap, falling
-  back to logical CPUs. Manual overrides still clamp to `MAX_INTRA_THREADS =
-  64`. Settings presets are shares of the usable pool; 100% is the computed
-  default.
+  back to logical CPUs. The environment override still clamps to
+  `MAX_INTRA_THREADS = 64`. Settings shows presets only: shares of the usable
+  pool, with 100% as the computed default. A saved non-preset value keeps
+  applying and reads `(custom)` until a preset is chosen.
 
 ## Watch out
 
@@ -535,7 +545,7 @@ exit code before changing the recents path. Continue with ticket 55.
 - Ticket 65's list chrome is still open. The bundled Liberation Serif bold face now supplies visual heading weight; keep using `reader-serif-bold` for headings and do not fake bold by changing the text.
 - Do not re-enable egui `zoom_with_keyboard`; it scales the entire UI including chrome and transport. Reading zoom belongs to `ReadingState`.
 - Keep PDF page rasterization lazy. `ensure_through` extracts text only; `render_page_image` is called by the view for visible pages, and textures are cleared when the document or display width changes.
-- Keep the invisible PDF text layer aligned with `PdfCharSource` boxes. Do not replace click, drag, or highlight mapping with raster coordinates.
+- Keep the invisible PDF text layer aligned with `PdfCharSource` boxes. Do not replace click, drag, or highlight mapping with raster coordinates. PDF highlight bands must stay translucent because they paint over the raster text; do not restore full-opacity fills.
 - Contents must close when Settings, Search, Bookmarks, or About opens. Keep the sidebar an `Area` overlay; do not turn it into an `egui::Window` or `SidePanel`.
 - `Ctrl+C` copy is unchanged. Bare `c` belongs to the Contents sidebar; if a user remaps Copy to bare `c`, the keymap conflict check rejects it like any other duplicate.
 - Ticket 64's reference files are tracked. Do not overwrite or delete `references/reference-layout.png` or `references/current-bad-ui.png`.
