@@ -47,10 +47,13 @@ const PAGE_PADDING_Y: f32 = 56.0;
 const TRANSPORT_HEIGHT: f32 = 56.0;
 const TRANSPORT_MARGIN: f32 = 24.0;
 const TRANSPORT_ICON_SPACING: f32 = 58.0;
+const TRANSPORT_NARROW_ICON_SPACING: f32 = 44.0;
 const TRANSPORT_VOLUME_WIDTH: f32 = 160.0;
+const TRANSPORT_NARROW_VOLUME_WIDTH: f32 = 96.0;
 const TRANSPORT_VOLUME_GAP: f32 = 20.0;
 const TRANSPORT_TRACK_GAP: f32 = 10.0;
 const TRANSPORT_TRACK_HEIGHT: f32 = 14.0;
+const TRANSPORT_TRACK_WIDTH: f32 = 190.0;
 const SEARCH_STRIP_WIDTH: f32 = 420.0;
 const SEARCH_STRIP_HEIGHT: f32 = 88.0;
 const SEARCH_STRIP_MARGIN: f32 = 16.0;
@@ -1616,12 +1619,39 @@ impl ReaderApp {
                                 egui::ScrollArea::vertical()
                                     .max_height(520.0)
                                     .show(ui, |ui| {
-                                        for action in Action::ALL {
-                                            ui.horizontal(|ui| {
-                                                ui.monospace(self.keymap.binding(*action).label());
-                                                ui.label(action.label());
-                                            });
-                                        }
+                                        ui.heading("How to use listentomyhomework");
+                                        ui.label(
+                                            "Open a document from the burger menu with Open, or \
+                                             pick a recent file from Recents.",
+                                        );
+                                        ui.add_space(8.0);
+                                        ui.label(
+                                            "Put the cursor on a paragraph and press space or the \
+                                             play button to listen from there. The spoken paragraph \
+                                             and word are highlighted as audio plays.",
+                                        );
+                                        ui.add_space(8.0);
+                                        ui.label(
+                                            "Move with j and k for paragraphs, w and b for words, \
+                                             g and G for the start and end. Use the mouse wheel or \
+                                             the scrollbar to scroll.",
+                                        );
+                                        ui.add_space(8.0);
+                                        ui.label(
+                                            "Use [ and ] for chapters, / to search, and m to \
+                                             toggle a bookmark. Open the burger menu for Contents, \
+                                             Bookmarks, Settings, and About.",
+                                        );
+                                        ui.add_space(8.0);
+                                        ui.label(
+                                            "Choose the voice and speed in Settings > Playback. \
+                                             Change read-aloud colours in Settings > Highlights.",
+                                        );
+                                        ui.add_space(8.0);
+                                        ui.label(
+                                            "Every shortcut can be changed in Settings > Keybinds. \
+                                             This Help tab stays a quick usage guide.",
+                                        );
                                     });
                             }
                             SettingsTab::Playback => {
@@ -3700,27 +3730,42 @@ struct TransportLayout {
     volume_icon_center: egui::Pos2,
 }
 
+fn transport_icon_spacing(width: f32) -> f32 {
+    if width < 720.0 {
+        TRANSPORT_NARROW_ICON_SPACING
+    } else {
+        TRANSPORT_ICON_SPACING
+    }
+}
+
+fn transport_volume_width(width: f32) -> f32 {
+    (width * 0.16).clamp(TRANSPORT_NARROW_VOLUME_WIDTH, TRANSPORT_VOLUME_WIDTH)
+}
+
 fn transport_layout(rect: egui::Rect) -> TransportLayout {
     let center = rect.center();
+    let spacing = transport_icon_spacing(rect.width());
+    let volume_width = transport_volume_width(rect.width());
     let volume_rect = egui::Rect::from_min_size(
         egui::pos2(
-            rect.right() - TRANSPORT_MARGIN - TRANSPORT_VOLUME_WIDTH,
+            rect.right() - TRANSPORT_MARGIN - volume_width,
             center.y - 10.0,
         ),
-        egui::vec2(TRANSPORT_VOLUME_WIDTH, 20.0),
+        egui::vec2(volume_width, 20.0),
     );
     let volume_icon_center = egui::pos2(volume_rect.left() - TRANSPORT_VOLUME_GAP, center.y);
-    let track_left = center.x + TRANSPORT_ICON_SPACING + 17.0 + TRANSPORT_TRACK_GAP;
+    let track_left = center.x + spacing + 17.0 + TRANSPORT_TRACK_GAP;
     let track_right = volume_icon_center.x - 11.0 - TRANSPORT_TRACK_GAP;
+    let track_width = TRANSPORT_TRACK_WIDTH.min((track_right - track_left).max(0.0));
     let track_rect = egui::Rect::from_min_size(
         egui::pos2(track_left, center.y + 1.0),
-        egui::vec2((track_right - track_left).max(40.0), TRANSPORT_TRACK_HEIGHT),
+        egui::vec2(track_width, TRANSPORT_TRACK_HEIGHT),
     );
     TransportLayout {
-        prev_center: egui::pos2(center.x - TRANSPORT_ICON_SPACING, center.y),
+        prev_center: egui::pos2(center.x - spacing, center.y),
         play_center: center,
-        next_center: egui::pos2(center.x + TRANSPORT_ICON_SPACING, center.y),
-        time_pos: egui::pos2(track_rect.left(), center.y - 14.0),
+        next_center: egui::pos2(center.x + spacing, center.y),
+        time_pos: egui::pos2(track_rect.left(), center.y - 18.0),
         track_rect,
         volume_rect,
         volume_icon_center,
@@ -4496,7 +4541,7 @@ impl ReaderApp {
         }
 
         ui.scope_builder(egui::UiBuilder::new().max_rect(layout.volume_rect), |ui| {
-            ui.spacing_mut().slider_width = 108.0;
+            ui.spacing_mut().slider_width = (layout.volume_rect.width() - 52.0).clamp(44.0, 108.0);
             ui.add_sized(
                 layout.volume_rect.size(),
                 egui::Slider::new(&mut self.volume, 0.0..=1.0)
@@ -5002,7 +5047,7 @@ mod tests {
 
     #[test]
     fn transport_layout_keeps_the_seek_track_clear_of_controls() {
-        for width in [800.0, 1100.0, 1600.0] {
+        for width in [500.0, 558.0, 650.0, 720.0, 800.0, 1100.0, 1600.0] {
             let rect = egui::Rect::from_min_size(
                 egui::pos2(0.0, 0.0),
                 egui::vec2(width, TRANSPORT_HEIGHT),
@@ -5018,8 +5063,14 @@ mod tests {
             assert!(!layout.track_rect.intersects(icon(layout.next_center)));
             assert!(!layout.track_rect.intersects(speaker));
             assert!(!layout.track_rect.intersects(layout.volume_rect));
-            assert!(layout.track_rect.width() >= 80.0);
             assert!(layout.time_pos.y < layout.track_rect.top());
+            assert!(layout.track_rect.width() <= TRANSPORT_TRACK_WIDTH);
+            if width >= 558.0 {
+                assert!(layout.track_rect.width() >= 40.0);
+            }
+            if width >= 1100.0 {
+                assert_eq!(layout.track_rect.width(), TRANSPORT_TRACK_WIDTH);
+            }
         }
     }
 

@@ -117,7 +117,7 @@ Ticket 69 is implemented in `b12288f`. The transport bar has no voice control, t
 - `0` and `$` move the word cursor to the first/last word of the current visual row. Reset zoom moved to `Ctrl+0`; old saved bare-`0` reset bindings migrate.
 - `w`/`b` step through the whole paragraph stream: crossing a paragraph boundary lands on the first/last word of the adjacent paragraph with speech text, skips empty paragraphs, and stays put only at the true document edges.
 - Recents is a nested menu anchored to the burger menu, not an `egui::Window`.
-- Keybindings and Help are left-side tabs in one Settings window. Menu > Settings opens the Model tab; Contents and Settings close each other; closing Settings clears capture.
+- Keybindings and Help are left-side tabs in one Settings window. Help is a short usage guide, not a second shortcut list. Menu > Settings opens the Model tab; Contents and Settings close each other; closing Settings clears capture.
 - Search renders in a fixed bottom-left strip above the transport bar; the query field keeps focus, and `n`/`N` work after focus leaves the field.
 - `chapters::markdown` uses `pulldown-cmark` 0.13.6 and emits clean visible paragraphs plus heading chapters. The reading view and TTS share those strings, so word ranges and highlights stay aligned.
 - `KokoroSynthesizer` splits a span that exceeds the 510-row voice pack at a word boundary and stitches waveform plus timing. This fixed the long-block failure in `manual-epub-reader.md`.
@@ -480,7 +480,7 @@ exit code before changing the recents path. Continue with ticket 55.
 - Reader text uses the embedded Liberation Serif `reader-serif` family; headings use `reader-serif-bold`. The four OTFs and the OFL license live in `assets/fonts/` and ship inside the binary; packaging also copies the OFL text.
 - The transport clock is estimated from speech characters at 13.75 chars/s scaled by speed. `PlaybackPlayer::timing` reports elapsed/total; `seek_fraction` chooses a block by character weight. The seek thumb is draggable.
 - Top-bar and transport controls are custom-painted; do not replace them with text buttons. The transport bar has no voice control; Settings > Playback is the only voice selector and its default row reads `Default`.
-- `transport_layout` owns the previous/play/next centers, the time position, the seek rect, and the right-edge volume group. The track starts right of Next and ends before the speaker; the volume group is 160 px wide with a 24 px right margin.
+- `transport_layout` owns the previous/play/next centers, the time position, the seek rect, and the right-edge volume group. The track is a compact 190 px bar that starts right of Next and never reaches the speaker; the volume group shrinks to fit narrower windows.
 - Search renders in a fixed bottom-left `egui::Area` above the transport bar, not an `egui::Window`. It overlays the page card without moving it. Keep the query, match count, Previous/Next, and close button, and keep search focus separate from match navigation (`n`/`N` work after the field loses focus).
 - The volume slider has a painted speaker icon; zero volume draws the muted cross. Keep it left of the slider at the bottom right.
 
@@ -498,6 +498,8 @@ exit code before changing the recents path. Continue with ticket 55.
 - `Ctrl+C` is a keymap action. Do not add a second copy path in the views. egui-winit sends the default `Ctrl+C` as `egui::Event::Copy` rather than a `Key::C` press, so `ReaderApp::copy_shortcut_pressed` also accepts that event when the Copy binding is the default and no text widget has focus. `eframe` must keep the `clipboard` feature enabled; without it egui-winit stores copies in an in-process buffer and the system clipboard never changes.
 - Do not re-add separate Keybindings or Help windows, or a floating Recents window. Keep the single Settings window and the nested Recents menu.
 - Do not reintroduce a transport voice control or a second voice menu. Do not turn the search strip back into an `egui::Window`; keep it a fixed bottom-left `egui::Area` above the transport bar. Do not restore Keybindings/Help to the Reading submenu.
+- Keep Settings > Help as a plain usage guide. Do not turn it back into a dynamic shortcut table; shortcuts stay in Settings > Keybinds.
+- Keep the transport responsive: icon spacing and volume width shrink on narrow windows, and the seek track stays compact instead of stretching to the volume group. The no-overlap test covers widths down to 500 px.
 - Ticket 65's list chrome is still open. The bundled Liberation Serif bold face now supplies visual heading weight; keep using `reader-serif-bold` for headings and do not fake bold by changing the text.
 - Ticket 64's reference files are tracked. Do not overwrite or delete `references/reference-layout.png` or `references/current-bad-ui.png`.
 - Keymap defaults now include `LineStart = 0`, `LineEnd = $` (`Shift+Num4`), and `ResetZoom = Ctrl+0`. The `from_entries` migration must keep moving an old bare-`0` reset-zoom row.

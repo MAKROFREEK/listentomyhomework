@@ -153,7 +153,7 @@ impl Action {
             Self::Theme => "Toggle theme",
             Self::Fullscreen => "Toggle fullscreen",
             Self::Quit => "Quit",
-            Self::Help => "Help overlay",
+            Self::Help => "Open help guide",
             Self::Snap => "Snap to spoken word",
             Self::ToggleBookmark => "Toggle bookmark",
             Self::Search => "Search document",

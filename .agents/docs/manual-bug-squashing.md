@@ -43,13 +43,13 @@ several short paragraphs is best for the word-flow check.
 
 ## Settings tabs and window overlap
 
-1. Open **Menu > Keybindings**.
-   - One **Settings** window opens on the **Keybinds** tab.
+1. Open **Menu > Settings** and choose the **Keybinds** tab.
+   - One **Settings** window opens on the Keybinds tab.
 2. Capture a key, reset one binding, and reset all.
    - Behaviour and persistence match `manual-keybinds.md`.
-3. Open **Menu > Help** and press `Shift+?`.
-   - Settings opens on the **Help** tab and lists the active bindings.
-4. Open **Menu > Contents**.
+3. Press `Shift+?`.
+   - Settings opens on the **Help** tab with the short usage guide.
+4. Open **Menu > Reading > Contents**.
    - Settings closes and the Contents window opens.
 5. Open **Menu > Settings** while Contents is open.
    - Contents closes and Settings opens.

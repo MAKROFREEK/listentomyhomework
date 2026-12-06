@@ -54,13 +54,13 @@ present.
 
 ## Remapping
 
-1. Open **Menu > Keybindings**.
+1. Open **Menu > Settings > Keybinds**.
 2. Confirm the defaults:
    - Start of line: `0`
    - End of line: `$`
    - Reset zoom: `Ctrl+0`
 3. Change **End of line** to another key.
-   - The help overlay shows the new binding.
+   - The Keybinds row shows the new binding.
 4. Reset all.
    - `0`, `$`, and `Ctrl+0` return.
 

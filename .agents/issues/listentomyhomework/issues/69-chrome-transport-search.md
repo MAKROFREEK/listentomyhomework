@@ -70,5 +70,11 @@ Claimed in `38d4e04`. Implementation is `b12288f`.
   `cargo build`, and `cargo build --release` pass.
 - Manual script: `.agents/docs/manual-chrome-transport-search.md`.
 
+Manual follow-up: the transport icon spacing and volume width now shrink on
+narrow windows so controls cannot overlap, and the seek track is a compact
+190 px bar right of Next instead of stretching to the volume group. Settings >
+Help is now a short usage guide, not a dynamic shortcut table; shortcuts stay in
+Settings > Keybinds.
+
 Status stays `claimed` until the user runs the manual script and reports the
 visible result.

@@ -1,8 +1,8 @@
-# Manual: keybind editor and help overlay
+# Manual: keybind editor and help guide
 
-Ticket 54 captures and persists keybindings, rejects conflicts, resets one or
-all actions, and lists the active bindings in the Settings help tab. No model
-or audio device is needed.
+Ticket 54 captures and persists keybindings, rejects conflicts, and resets one
+or all actions. Ticket 69 moves the editor into **Settings > Keybinds** and turns
+the Help tab into a short usage guide. No model or audio device is needed.
 
 ## Setup
 
@@ -10,7 +10,7 @@ or audio device is needed.
 cargo run
 ```
 
-Open **Menu > Keybindings**.
+Open **Menu > Settings** and choose **Keybinds**.
 
 ## Capture and persist
 
@@ -21,7 +21,7 @@ Open **Menu > Keybindings**.
 3. Press `Y`.
    - The theme toggles.
 4. Close the app and reopen it.
-5. Open **Menu > Keybindings**.
+5. Open **Menu > Settings > Keybinds**.
    - **Toggle theme** still reads `Y`.
 
 ## Conflict detection
@@ -48,10 +48,10 @@ Open **Menu > Keybindings**.
 
 1. Press `?`.
    - Settings opens on the **Help** tab.
-2. Confirm each row shows the current binding:
-   - **Toggle theme** shows the saved binding, not the old default.
-   - Chapter navigation shows `[` and `]`.
-   - Play or pause shows `Space`.
+2. Read the short usage guide.
+   - It explains opening a document, cursor movement, playback, chapters,
+     search, bookmarks, voice/speed settings, and where to edit shortcuts.
+   - It is not a second shortcut list.
 3. Close the window with `?` or the window close button.
 
 ## Defaults to record
@@ -74,7 +74,7 @@ Open **Menu > Keybindings**.
 | Toggle theme | `T` |
 | Toggle fullscreen | `F` |
 | Quit | `Q` |
-| Help overlay | `Shift+?` |
+| Help guide | `Shift+?` |
 | Snap to spoken word | `Z` |
 
 ## Pass criteria
@@ -82,6 +82,6 @@ Open **Menu > Keybindings**.
 - A captured key changes the action immediately and survives a restart.
 - A conflicting key is rejected before saving, and the old binding stays.
 - Reset one and Reset all both persist.
-- The help tab reflects the active bindings, not a hard-coded list.
+- The Help tab is a short usage guide, not a shortcut table.
 - Action labels, binding buttons, and Reset buttons line up in columns.
 - Closing Settings while capturing does not leave keys blocked.
