@@ -5484,6 +5484,22 @@ mod tests {
     }
 
     #[test]
+    fn the_contents_sidebar_paints_without_a_document() {
+        let ctx = egui::Context::default();
+        let mut app = ReaderApp {
+            show_chapters: true,
+            ..ReaderApp::default()
+        };
+
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            app.chapter_sidebar(ui.ctx());
+        });
+
+        assert!(app.show_chapters);
+        output.textures_delta.clear();
+    }
+
+    #[test]
     fn the_current_chapter_is_the_last_one_at_or_before_the_cursor() {
         let chapters = [
             Chapter {
