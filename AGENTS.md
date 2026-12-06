@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues live as local markdown under `.agents/issues/<feature>/`. See `.agents/issue-tracker.md`.
+Issues live as GitHub issues in `MAKROFREEK/listentomyhomework` (use `gh`). Legacy local tickets in `.agents/issues/` are archived read-only. See `.agents/issue-tracker.md`.
 
 ### Triage labels
 
