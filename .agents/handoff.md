@@ -2,12 +2,10 @@
 
 **Date:** 2026-12-05
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** the user's final `Ctrl+C` retest for ticket 51
-`.agents/issues/listentomyhomework/issues/51-selection-copy.md`. The system
-clipboard fix is `80bfb47`. Ticket 52 is resolved. After ticket 51 passes, start
-ticket 62 (Linux packaging); ticket 63 follows ticket 62. Ticket 65's parser half
-is resolved but its visual heading weight and list chrome remain. Ticket 68
-(cold audio latency) and ticket 64 (UI overhaul) are still open.
+**Next focus:** ticket 62 (Linux packaging) is unblocked; ticket 63 follows it.
+Pick the CI target first: the repo has no remote or CI configuration. Ticket 65's
+parser half is resolved but its visual heading weight and list chrome remain.
+Ticket 68 (cold audio latency) and ticket 64 (UI overhaul) are still open.
 
 ## Human testing and remote access
 
@@ -26,7 +24,7 @@ manual or interactive check as passed unless the user reports the result.
 ## State
 
 Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 01, 02, 03, 05, 07–09, 16–48, 54, 57, 60, and 61 are resolved. Tickets 49, 50, 53, 55, 56, 58, 59, 66, and 67 are resolved after the user's 2026-12-05 manual run: EPUB read-aloud, chapter navigation, bookmarks, highlight settings, playback settings, re-link, error states, cursor follow, and all five ticket 67 checks passed. Ticket 67's implementation is `505d247`, so tickets 62 and 63 are unblocked.
-Tickets 51 and 52 are claimed. Ticket 52 is fixed and confirmed: `n`/`N` now work while the Search window is open after the query field loses focus. Ticket 51's drag selection passed; its `Ctrl+C` handler ran but the system clipboard never changed because `eframe` was built without its `clipboard` feature. `01fae7d` fixed the keymap event path and focus, and `80bfb47` enabled the system clipboard. Only the final `Ctrl+C` retest is pending.
+Tickets 51 and 52 are resolved. Ticket 52's `n`/`N` navigation was fixed in `01fae7d` and confirmed. Ticket 51's drag selection passed; `Ctrl+C` needed both the `Event::Copy` path in `01fae7d` and eframe's `clipboard` feature in `80bfb47`, which was missing and kept copies in an in-process buffer. The user confirmed external paste works on 2026-12-05.
 Ticket 65's parser half landed in `505d247`; only visual heading weight and list chrome remain. Ticket 65 is still claimed. Ticket 60 is resolved by automated cache-integrity tests. Ticket 61 is resolved by `.agents/docs/perf-signoff.md`, and its one budget miss is filed as ticket 68. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
@@ -254,10 +252,9 @@ resolved: the overlay and Prev/Next passed, and the user confirmed `n`/`N` work
 once the query field loses focus.
 
 Ticket 51 `.agents/issues/listentomyhomework/issues/51-selection-copy.md` is
-still claimed pending the final `Ctrl+C` retest. Drag selection passed in every
-format. `01fae7d` handles `egui::Event::Copy` (egui-winit never emits a `Key::C`
-press) and surrenders text focus on drag; `80bfb47` enables eframe's
-`clipboard` feature, which was missing and kept copies in an in-process buffer.
+resolved: drag selection passed in every format, and `Ctrl+C` copy passed to the
+system clipboard after `01fae7d` handled `egui::Event::Copy` and `80bfb47`
+enabled eframe's `clipboard` feature.
 
 Ticket 60 `.agents/issues/listentomyhomework/issues/60-cache-integrity.md` is
 resolved by automated tests: corrupt parsed entries regenerate, corrupt audio

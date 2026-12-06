@@ -6,7 +6,7 @@ Type: task
 
 **Blocked by:** 08 (PDF drag selection and copy), 44 (PDF read-aloud slice), 49 (EPUB read-aloud slice)
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] Drag selection works in TXT, Markdown, EPUB, and PDF.
 - [x] `Ctrl+C` copies the selected text exactly.
@@ -34,3 +34,8 @@ was built with `default-features = false` and omitted the `clipboard` feature,
 so copies went to an in-process buffer. Enabled in `80bfb47`.
 `Ctrl+C` copy is waiting for the user's retest. The `Esc` and playback checks
 passed.
+
+Final manual retest passed on 2026-12-05: `Ctrl+C` copies to the system
+clipboard and pastes externally and inside the app, across formats and after
+reopening files. Ticket resolved in `5ccdb53`, with fixes in `01fae7d` and
+`80bfb47`.
