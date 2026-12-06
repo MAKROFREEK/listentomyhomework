@@ -1,0 +1,53 @@
+# 69: chrome, menu, transport, and search cleanup
+
+Type: task
+
+**What to build:** Tighten the ticket 64 chrome to the agreed final layout. The page card itself is good; this ticket removes duplicate controls and fixes the transport/search placement.
+
+**Related:** 64 (chrome overhaul baseline, implemented in `7a84b9e`).
+
+**Status:** ready-for-agent
+
+![Reading submenu and Recents](69-menu-recents.png)
+
+![Transport bar with seek track](69-transport-seek.png)
+
+## Voice control
+
+- Remove the `Voice` trigger from the bottom transport bar.
+- Keep one voice selector in **Settings > Playback**. It lists `Default`, the single voices, and the custom blend field.
+- The transport bar keeps playback, time, seek, and volume only.
+- No second voice menu or floating voice window.
+
+## Reading menu
+
+- Remove `Keybindings` and `Help` from the burger menu's **Reading** submenu.
+- Keep the Keybinds and Help tabs inside Settings.
+- Keep Open, Recents, Reading, Settings, About, and Exit at the top level. Recents stays nested in the same dropdown surface.
+
+## Search strip
+
+- Replace the floating Search `egui::Window` with a fixed search strip anchored at the **bottom-left** of the window, just above the transport bar.
+- It overlays the lower-left page-card area and does not move the page card.
+- Contents: query field, match count, Previous/Next, close button. `/` opens it; Escape closes it; Enter jumps to the next match.
+- The PDF page counter stays visible in the transport bar while search is open.
+- Typing in the query must not trigger reader shortcuts.
+
+## Seek track
+
+- Move the seek track immediately to the right of the centred play/pause icon.
+- The track runs between the transport icons and the right-hand time/volume area.
+- Elapsed and total time sit above the track in monospace.
+- The track and thumb must not overlap the play/pause, previous/next, volume, or speaker icons.
+- Dragging the thumb seeks; clicking the track seeks.
+
+## Acceptance criteria
+
+- [ ] No `Voice` button appears in the transport bar; Settings > Playback owns voice selection.
+- [ ] `Keybindings` and `Help` are absent from the Reading submenu and still present in Settings.
+- [ ] Search opens as a bottom-left strip above the transport bar, not a floating window.
+- [ ] Search shows query, match count, Previous/Next, and close; `/`, Escape, and Enter behave as above.
+- [ ] The PDF page counter remains visible while search is open.
+- [ ] The seek track starts to the right of play/pause, time sits above it, and no control overlaps.
+- [ ] Light and dark page themes keep the chrome fixed.
+- [ ] Manual script records the visible result for the menu, transport, search strip, and PDF page counter.

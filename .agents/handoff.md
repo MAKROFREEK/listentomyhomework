@@ -302,6 +302,24 @@ bar, speaker/volume icon, voice labels, PDF page counter, and highlight defaults
 are implemented in `7a84b9e`. Only the manual visual and both-theme checks
 remain.
 
+Tickets 69–73 are the agreed follow-up split from the user's 2026-12-05 review:
+
+- 69 `69-chrome-transport-search.md` — voice moves to Settings > Playback;
+  Keybindings/Help leave the Reading submenu; search becomes a bottom-left strip;
+  seek track moves beside play/pause.
+- 70 `70-settings-input-focus.md` — Highlights reset-to-default; bare-key reader
+  shortcuts blocked while any text field has focus (`f` no longer toggles
+  fullscreen in the blend field).
+- 71 `71-reading-flow.md` — mouse wheel overrides outline-follow; `c` toggles a
+  left Contents sidebar.
+- 72 `72-rendering-fidelity.md` — content-only zoom; PDF pages render through
+  PDFium with source fonts plus an invisible text layer; clean highlight bands;
+  dark-theme-aware highlight colours.
+- 73 `73-cpu-threads.md` — remove the eight-thread cap; default to physical
+  cores minus one and expose 25/50/75/100% presets of that pool.
+
+Screenshots for 69, 70, and 72 are stored beside the ticket files.
+
 ## Recents-open crash report
 
 The user reports the app crashes when opening a recent item. The screenshot
