@@ -363,6 +363,7 @@ pub struct ReaderApp {
     settings_tab: SettingsTab,
     show_chapters: bool,
     capturing: Option<Action>,
+    text_focus_last_frame: bool,
     keybind_error: Option<String>,
     keys_blocked: bool,
     keymap: Keymap,
@@ -391,7 +392,6 @@ pub struct ReaderApp {
     selection: Option<TextSelection>,
     search: SearchState,
     search_focus: bool,
-    search_text_focused: bool,
     relink: Option<DocumentRecord>,
     relink_error: Option<String>,
     error: Option<String>,
@@ -421,6 +421,7 @@ impl Default for ReaderApp {
             settings_tab: SettingsTab::Model,
             show_chapters: false,
             capturing: None,
+            text_focus_last_frame: false,
             keybind_error: None,
             keys_blocked: false,
             keymap: Keymap::default(),
@@ -449,7 +450,6 @@ impl Default for ReaderApp {
             selection: None,
             search: SearchState::default(),
             search_focus: false,
-            search_text_focused: false,
             relink: None,
             relink_error: None,
             error: None,
@@ -872,7 +872,6 @@ impl ReaderApp {
         self.search.open();
         self.search.refresh(&paragraphs);
         self.search_focus = true;
-        self.search_text_focused = false;
         self.selection = None;
     }
 
@@ -912,11 +911,9 @@ impl ReaderApp {
                                 egui::TextEdit::singleline(&mut query)
                                     .hint_text("Search this document"),
                             );
-                            self.search_text_focused = response.has_focus();
                             if self.search_focus {
                                 response.request_focus();
                                 self.search_focus = false;
-                                self.search_text_focused = true;
                             }
                             if ui.button("×").on_hover_text("Close search").clicked() {
                                 close_requested = true;
@@ -965,7 +962,6 @@ impl ReaderApp {
         self.search_focus = false;
         if close_requested {
             self.search.close();
-            self.search_text_focused = false;
         }
         if let Some(index) = jump {
             self.jump_to_search_match(index);
@@ -1133,6 +1129,20 @@ impl ReaderApp {
         }
     }
 
+    /// True when a text edit owns the keyboard. Escape clears egui's focus in
+    /// `begin_pass`, before this frame runs, so the previous frame's focus is
+    /// kept too: the Escape press must cancel the field without also firing
+    /// `ClearCursor`.
+    fn text_input_focused(&self, ctx: &egui::Context) -> bool {
+        self.text_focus_last_frame || ctx.text_edit_focused()
+    }
+
+    /// True when reader shortcuts may act. A focused text edit owns the
+    /// keyboard, so bare keys must insert text instead of firing bindings.
+    fn reader_keys_active(&self, ctx: &egui::Context) -> bool {
+        self.capturing.is_none() && !self.keys_blocked && !self.text_input_focused(ctx)
+    }
+
     /// True when the copy action fired this frame.
     ///
     /// egui-winit turns the default `Ctrl+C` into `Event::Copy` instead of a
@@ -1219,7 +1229,6 @@ impl ReaderApp {
                 self.relink_error = None;
                 self.selection = None;
                 self.search.clear();
-                self.search_text_focused = false;
                 self.show_bookmarks = false;
                 let content = self.load_reading_document(&record);
                 let count = content
@@ -1757,6 +1766,14 @@ impl ReaderApp {
                             }
                             SettingsTab::Highlights => {
                                 ui.heading("Overlay colours");
+                                if ui
+                                    .button("Reset to defaults")
+                                    .on_hover_text("Restores the reference palette and full opacity.")
+                                    .clicked()
+                                {
+                                    highlight.reset();
+                                    save_highlight = true;
+                                }
                                 ui.horizontal(|ui| {
                                     ui.label("Playback paragraph");
                                     let mut color = highlight.paragraph.color32(1.0);
@@ -2081,9 +2098,8 @@ impl ReaderApp {
             |offset| Some(ScrollRequest::Offset(offset)),
         );
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
-        let snap_to_spoken = !self.keys_blocked
-            && self.capturing.is_none()
-            && self.keymap.action_pressed(ui.ctx(), Action::Snap);
+        let snap_to_spoken =
+            self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
         let Some(document) = self.current.as_ref().and_then(|open| open.content.as_ref()) else {
             return;
         };
@@ -2393,9 +2409,8 @@ impl ReaderApp {
             |offset| Some(ScrollRequest::Offset(offset)),
         );
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
-        let snap_to_spoken = !self.keys_blocked
-            && self.capturing.is_none()
-            && self.keymap.action_pressed(ui.ctx(), Action::Snap);
+        let snap_to_spoken =
+            self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
         let Some(epub) = self
             .current
             .as_ref()
@@ -2680,9 +2695,8 @@ impl ReaderApp {
             |offset| Some(ScrollRequest::Offset(offset)),
         );
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
-        let snap_to_spoken = !self.keys_blocked
-            && self.capturing.is_none()
-            && self.keymap.action_pressed(ui.ctx(), Action::Snap);
+        let snap_to_spoken =
+            self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
         let zoom = self.reading.zoom();
         let (card_width, _) = page_geometry(ui.available_width());
         let page_width = (card_width * zoom).max(1.0);
@@ -3063,7 +3077,7 @@ impl ReaderApp {
     }
 
     fn handle_reading_input(&mut self, ui: &egui::Ui, count: usize) -> Option<ScrollRequest> {
-        if self.capturing.is_some() || self.keys_blocked {
+        if !self.reader_keys_active(ui.ctx()) {
             return None;
         }
         let input = ReadingInput::read(ui.ctx(), &self.keymap, true);
@@ -4626,12 +4640,11 @@ impl eframe::App for ReaderApp {
             _ => {}
         }
 
-        let input_enabled = self.capturing.is_none() && !self.keys_blocked;
+        let input_enabled = self.reader_keys_active(&ctx);
         let transport = TransportInput::read(&ctx, &self.keymap, input_enabled);
         if transport.clear_cursor {
             if self.search.is_open() {
                 self.search.close();
-                self.search_text_focused = false;
             } else {
                 self.reading.clear_cursor();
             }
@@ -4704,7 +4717,7 @@ impl eframe::App for ReaderApp {
 
         // Match navigation stays available while the Search window is open,
         // unless its query field owns the keyboard.
-        if self.capturing.is_none() && (!self.search.is_open() || !self.search_text_focused) {
+        if self.capturing.is_none() && !self.text_input_focused(&ctx) {
             if self.keymap.action_pressed(&ctx, Action::NextMatch) {
                 self.search.next();
                 if let Some(index) = self.search.active_index() {
@@ -4875,6 +4888,7 @@ impl eframe::App for ReaderApp {
         }
 
         self.finish_startup_trace(&ctx);
+        self.text_focus_last_frame = ctx.text_edit_focused();
 
         if let Some(perf) = self.perf.as_mut()
             && perf.end_frame(frame_started.elapsed())
@@ -5019,6 +5033,66 @@ mod tests {
 
         let mut output = ctx.end_pass();
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_focused_text_edit_blocks_reader_shortcuts() {
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.text_edit_singleline(&mut text).request_focus();
+        });
+        output.textures_delta.clear();
+
+        assert!(ctx.text_edit_focused());
+        assert!(!ReaderApp::default().reader_keys_active(&ctx));
+    }
+
+    #[test]
+    fn escape_that_cancels_a_field_does_not_fire_reader_shortcuts() {
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.text_edit_singleline(&mut text).request_focus();
+        });
+        output.textures_delta.clear();
+        assert!(ctx.text_edit_focused());
+
+        let mut app = ReaderApp {
+            text_focus_last_frame: true,
+            ..ReaderApp::default()
+        };
+
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::default(),
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                ui.text_edit_singleline(&mut text);
+            },
+        );
+        output.textures_delta.clear();
+
+        assert!(!ctx.text_edit_focused());
+        assert!(!app.reader_keys_active(&ctx));
+
+        app.text_focus_last_frame = ctx.text_edit_focused();
+        assert!(app.reader_keys_active(&ctx));
+    }
+
+    #[test]
+    fn reader_shortcuts_stay_active_without_text_focus() {
+        let ctx = egui::Context::default();
+
+        assert!(!ctx.text_edit_focused());
+        assert!(ReaderApp::default().reader_keys_active(&ctx));
     }
 
     #[test]

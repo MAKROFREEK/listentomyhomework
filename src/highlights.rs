@@ -60,6 +60,10 @@ impl HighlightSettings {
     pub const CURSOR_KEY: &'static str = "highlight.cursor";
     pub const OPACITY_KEY: &'static str = "highlight.opacity";
 
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     /// Loads saved values, keeping the default for missing or malformed rows.
     /// The pre-ticket-64 blue defaults migrate to the reference palette; any
     /// other saved combination is treated as a deliberate custom choice.
@@ -203,6 +207,24 @@ mod tests {
 
         assert_eq!(settings.opacity, 0.5);
         assert_eq!(settings.paragraph, Rgb::new(0x5a, 0xa0, 0xff));
+    }
+
+    #[test]
+    fn reset_restores_the_reference_defaults() {
+        let mut settings = HighlightSettings {
+            paragraph: Rgb::new(1, 2, 3),
+            word: Rgb::new(4, 5, 6),
+            cursor: Rgb::new(7, 8, 9),
+            opacity: 0.5,
+        };
+
+        settings.reset();
+
+        assert_eq!(settings.paragraph, Rgb::new(0xcc, 0xcc, 0xcc));
+        assert_eq!(settings.word, Rgb::new(0xa8, 0xbd, 0xde));
+        assert_eq!(settings.cursor, Rgb::new(0x71, 0xa5, 0xf8));
+        assert_eq!(settings.opacity, 1.0);
+        assert_eq!(settings, HighlightSettings::default());
     }
 
     #[test]
