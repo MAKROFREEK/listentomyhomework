@@ -16,7 +16,7 @@ Fixture: `tests/fixtures/manual-reading.txt`.
 1. Open the fixture.
 2. Open **Menu > Settings** and choose **Playback**.
 3. Select a single voice.
-   - The playbar voice button updates.
+   - The `Active:` line shows that voice.
    - Start playback; the new voice is used.
 4. Enter a custom blend such as `af_heart(0.5)+am_onyx(0.5)` in the custom
    field and click **Apply blend**.

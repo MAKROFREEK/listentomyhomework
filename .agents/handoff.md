@@ -2,14 +2,15 @@
 
 **Date:** 2026-12-05
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 62 (Linux packaging) is implemented and claimed. The
-GitHub Actions workflow and local tarball smoke pass, but the workflow has not
-run because the repo has no remote. Add the remote and run the workflow or
-`workflow_dispatch`, then record the clean-runner result. Ticket 63 follows
-ticket 62. Ticket 65's parser half is resolved and the bundled serif bold face
-now supplies heading weight; list chrome remains. Ticket 68 (cold audio latency)
-is still open. Ticket 64 is resolved after the user's manual visual/theme pass.
-Tickets 69–73 are ready for agent work.
+**Next focus:** ticket 69 (chrome, transport, and search cleanup) is implemented
+in `b12288f` and awaiting the user's manual pass. Ticket 62 (Linux packaging) is
+implemented and claimed. The GitHub Actions workflow and local tarball smoke
+pass, but the workflow has not run because the repo has no remote. Add the
+remote and run the workflow or `workflow_dispatch`, then record the clean-runner
+result. Ticket 63 follows ticket 62. Ticket 65's parser half is resolved and the
+bundled serif bold face now supplies heading weight; list chrome remains.
+Ticket 68 (cold audio latency) is still open. Ticket 64 is resolved after the
+user's manual visual/theme pass. Tickets 70–73 are ready for agent work.
 
 ## Human testing and remote access
 
@@ -40,6 +41,8 @@ workflow is unrun because the repository has no remote.
 
 Ticket 65's parser half landed in `505d247`; only visual heading weight and list chrome remain. Ticket 65 is still claimed. Ticket 60 is resolved by automated cache-integrity tests. Ticket 61 is resolved by `.agents/docs/perf-signoff.md`, and its one budget miss is filed as ticket 68. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
 
+Ticket 69 is implemented in `b12288f`. The transport bar has no voice control, the Reading submenu no longer carries Keybindings or Help, search is a fixed bottom-left strip, and the seek track sits between Next and the volume group. Its manual script is `.agents/docs/manual-chrome-transport-search.md`; the ticket stays claimed until the user reports the visible result.
+
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
 - `reading::ReadingState` owns the browse cursor, word cursor, zoom, and theme.
@@ -62,7 +65,7 @@ Ticket 65's parser half landed in `505d247`; only visual heading weight and list
 - Transport keys are wired: `space`, `Enter`, `h`/`l`, `Esc`, click-to-play, hover outline, and `,`/`.` speed steps in 0.50x–2.00x.
 - Speed uses Kokoro's synthesis `speed` input; `tests/speed_pitch.rs` is an ignored measured pitch check.
 - `voice::VoiceMix` parses a single voice or a `name(weight)+...` blend and normalizes the weights; `voice::DEFAULT_VOICE_BLEND` is the exact spec string.
-- `KokoroSynthesizer` blends the token-count style row from every voice in the override; the playbar voice menu selects the default, a single voice, or a custom blend.
+- `KokoroSynthesizer` blends the token-count style row from every voice in the override; the Settings > Playback voice selector chooses the default, a single voice, or a custom blend.
 - The playbar has working `Prev`/`Next` paragraph moves and a `Play`/`Pause` toggle; `Prev`/`Next` follow the spoken paragraph while a session is active, otherwise the browse cursor.
 - `PlaybackPlayer::position_seconds` exposes consumed output frames; `tests/audio_latency.rs` measures cold first audio and cached paragraph starts against an audio device.
 - Release latency baseline: cold first audio median 3.75 s (FAIL vs 1.5 s), cached paragraph worst 11.3 ms (PASS vs 150 ms). Model load is about 2.35 s of the cold total.
@@ -109,17 +112,17 @@ Ticket 65's parser half landed in `505d247`; only visual heading weight and list
 - Markdown chapter detection handles ATX and setext headings before paragraph grouping; TXT uses conservative `Chapter`/`Part`/`Book`/`Volume`/`Section` labels.
 - `[` / `]` move chapters without wrapping. Menu has Previous chapter, Next chapter, and Contents. The Contents overlay lists nested chapters and jumps on selection.
 - `keymap::Action` / `Keymap` / `Binding` own remappable shortcuts, defaults, conflict checks, capture, reset, and persistence encoding. `Library` stores rows in the existing `keybinds` table.
-- Menu > Keybindings captures a key, rejects conflicts, and resets one or all actions. Menu > Help and `Shift+?` show active bindings. Capture blocks normal shortcuts and Escape cancels.
+- Settings > Keybinds captures a key, rejects conflicts, and resets one or all actions. Settings > Help and `Shift+?` show active bindings. Capture blocks normal shortcuts and Escape cancels.
 - Browse movement now follows the outline: the viewport stays still while the outline is visible, then advances about one viewport page and places it near the top (down) or bottom (up).
 - `0` and `$` move the word cursor to the first/last word of the current visual row. Reset zoom moved to `Ctrl+0`; old saved bare-`0` reset bindings migrate.
 - `w`/`b` step through the whole paragraph stream: crossing a paragraph boundary lands on the first/last word of the adjacent paragraph with speech text, skips empty paragraphs, and stays put only at the true document edges.
 - Recents is a nested menu anchored to the burger menu, not an `egui::Window`.
 - Keybindings and Help are left-side tabs in one Settings window. Menu > Settings opens the Model tab; Contents and Settings close each other; closing Settings clears capture.
-- The playbar voice menu uses an outside-click popup (`PopupCloseBehavior::CloseOnClickOutside`) so the custom-blend field keeps focus and accepts typing on the first click.
+- Search renders in a fixed bottom-left strip above the transport bar; the query field keeps focus, and `n`/`N` work after focus leaves the field.
 - `chapters::markdown` uses `pulldown-cmark` 0.13.6 and emits clean visible paragraphs plus heading chapters. The reading view and TTS share those strings, so word ranges and highlights stay aligned.
 - `KokoroSynthesizer` splits a span that exceeds the 510-row voice pack at a word boundary and stitches waveform plus timing. This fixed the long-block failure in `manual-epub-reader.md`.
 - `selection::TextSelection` stores character-offset anchors over visual paragraphs; TXT/EPUB drag uses galley cursor positions and PDF drag maps through `PdfReaderDocument::char_at` to source character boxes. `Ctrl+C` copies the normalized range joined with blank lines.
-- `search::find_matches` scans the open document's paragraphs case-insensitively. `/` opens the Search window; `n`/`N` work when it is closed, and Enter or the buttons jump while it is open.
+- `search::find_matches` scans the open document's paragraphs case-insensitively. `/` opens the bottom-left search strip; `n`/`N` work when the field loses focus, and Enter or the buttons jump while it is open.
 - `bookmark::BookmarkAnchor` stores document hash, paragraph key, ordinal, word, and character offset. Resolution is exact, rekeyed, approximate, stale, or unavailable; only an explicit jump rewrites a non-exact row.
 - `highlights::HighlightSettings` persists the paragraph, word, and cursor colours plus one opacity in the settings table. Settings has a Highlights tab with a live preview.
 - Settings now has Playback, Highlights, Keybinds, Help, and Model tabs. Playback persists voice and speed, shows model/cache paths, status, thread count, the last synthesis real-time factor, and clears only the audio cache.
@@ -140,7 +143,7 @@ settings table.
 6. `.agents/docs/manual-playback-highlights.md` — highlight and snap script from ticket 28.
 7. `.agents/docs/manual-transport.md` — transport and mouse-seek script from ticket 29.
 8. `.agents/docs/manual-speed.md` — speed steps and measured pitch result from ticket 31.
-9. `.agents/docs/manual-voice.md` — voice menu, blend overrides, and cache checks from ticket 32.
+9. `.agents/docs/manual-voice.md` — Settings > Playback voice selection, blend overrides, and cache checks.
 10. `.agents/docs/manual-playbar.md` — paragraph navigation and play/pause checks from ticket 33.
 11. `.agents/docs/manual-latency.md` — cold and cached audio latency measurement from ticket 34.
 12. `.agents/docs/manual-throughput.md` — sustained synthesis RTF and thread-setting checks from ticket 35.
@@ -171,6 +174,7 @@ settings table.
 37. `.agents/docs/perf-signoff.md` — the ticket 61 performance report.
 38. `.agents/docs/manual-linux-package.md` — tarball and clean-runner checks from ticket 62.
 39. `.agents/docs/manual-reference-layout.md` — page card, chrome, transport, menu, highlights, and both-theme checks from ticket 64.
+40. `.agents/docs/manual-chrome-transport-search.md` — menu, transport, search strip, and PDF page counter checks from ticket 69.
 
 ## Completed ticket: scanned and mixed PDF states
 
@@ -307,9 +311,10 @@ implemented. Follow-up work is in tickets 69–73.
 
 Tickets 69–73 are the agreed follow-up split from the user's 2026-12-05 review:
 
-- 69 `69-chrome-transport-search.md` — voice moves to Settings > Playback;
-  Keybindings/Help leave the Reading submenu; search becomes a bottom-left strip;
-  seek track moves beside play/pause.
+- 69 `69-chrome-transport-search.md` — implemented in `b12288f`; awaiting the
+  manual pass in `.agents/docs/manual-chrome-transport-search.md`. Voice moves
+  to Settings > Playback; Keybindings/Help leave the Reading submenu; search
+  becomes a bottom-left strip; seek track moves beside play/pause.
 - 70 `70-settings-input-focus.md` — Highlights reset-to-default; bare-key reader
   shortcuts blocked while any text field has focus (`f` no longer toggles
   fullscreen in the blend field).
@@ -449,7 +454,7 @@ exit code before changing the recents path. Continue with ticket 55.
 - The keybind editor uses a three-column egui grid: action label, fixed-width binding button, Reset button. Preserve that alignment when adding actions.
 - Settings is one window with a left tab column: Keybinds, Help, Model. `show_settings` plus `SettingsTab` replace the old `show_keybinds`, `show_help`, and `show_models` flags. Menu > Keybindings and Menu > Help open the matching tab; Menu > Settings opens Model. Opening Contents closes Settings and opening Settings closes Contents.
 - Closing Settings always clears `capturing` and `keybind_error`; switching away from the Keybinds tab also clears them.
-- The voice menu uses `egui::Popup::menu` with `PopupCloseBehavior::CloseOnClickOutside`. The default menu `CloseOnClick` closed the popup on the first TextEdit click, which caused the reported hold-to-type behaviour.
+- Voice selection lives only in Settings > Playback: the `Default` row, each single voice, and the custom blend field. The transport bar must not gain a second voice trigger or popup.
 - `step_word` in `app.rs` owns cross-paragraph word movement. It takes per-paragraph word counts, skips empty paragraphs, and returns `None` at the document edges; `ReadingState` stays paragraph-local.
 - Markdown parsing uses `pulldown-cmark` 0.13.6 with tables, strikethrough, footnotes, and task lists. Inline images and HTML are skipped. Code blocks stay visible and speakable. Display and speech use the same string, so no source map is needed.
 - Markdown parsing happens after the raw parsed cache is read; changing it does not need a cache version bump. Chapter targets are paragraph indices into the cleaned paragraph stream.
@@ -474,7 +479,9 @@ exit code before changing the recents path. Continue with ticket 55.
 - The app chrome is always dark (`#111111` surround, `#171717` panels); the page card follows the reading theme (`#ffffff` light, `#1c1c1c` dark). `page_style` owns page, text, rule, code, and quote colours, and `page_geometry` owns the 80% card / 72% measure.
 - Reader text uses the embedded Liberation Serif `reader-serif` family; headings use `reader-serif-bold`. The four OTFs and the OFL license live in `assets/fonts/` and ship inside the binary; packaging also copies the OFL text.
 - The transport clock is estimated from speech characters at 13.75 chars/s scaled by speed. `PlaybackPlayer::timing` reports elapsed/total; `seek_fraction` chooses a block by character weight. The seek thumb is draggable.
-- Top-bar and transport controls are custom-painted; do not replace them with text buttons. The voice trigger reads `Voice` and the default choice reads `Default`.
+- Top-bar and transport controls are custom-painted; do not replace them with text buttons. The transport bar has no voice control; Settings > Playback is the only voice selector and its default row reads `Default`.
+- `transport_layout` owns the previous/play/next centers, the time position, the seek rect, and the right-edge volume group. The track starts right of Next and ends before the speaker; the volume group is 160 px wide with a 24 px right margin.
+- Search renders in a fixed bottom-left `egui::Area` above the transport bar, not an `egui::Window`. It overlays the page card without moving it. Keep the query, match count, Previous/Next, and close button, and keep search focus separate from match navigation (`n`/`N` work after the field loses focus).
 - The volume slider has a painted speaker icon; zero volume draws the muted cross. Keep it left of the slider at the bottom right.
 
 ## Watch out
@@ -490,7 +497,7 @@ exit code before changing the recents path. Continue with ticket 55.
 - PDF selection maps through `PdfReaderDocument::char_at`, not `target_at`; `target_at` returns a word and would lose the exact drag endpoint.
 - `Ctrl+C` is a keymap action. Do not add a second copy path in the views. egui-winit sends the default `Ctrl+C` as `egui::Event::Copy` rather than a `Key::C` press, so `ReaderApp::copy_shortcut_pressed` also accepts that event when the Copy binding is the default and no text widget has focus. `eframe` must keep the `clipboard` feature enabled; without it egui-winit stores copies in an in-process buffer and the system clipboard never changes.
 - Do not re-add separate Keybindings or Help windows, or a floating Recents window. Keep the single Settings window and the nested Recents menu.
-- Keep the voice menu's `CloseOnClickOutside` behavior. Returning to `menu_button` or `CloseOnClick` reintroduces the first-click focus bug.
+- Do not reintroduce a transport voice control or a second voice menu. Do not turn the search strip back into an `egui::Window`; keep it a fixed bottom-left `egui::Area` above the transport bar. Do not restore Keybindings/Help to the Reading submenu.
 - Ticket 65's list chrome is still open. The bundled Liberation Serif bold face now supplies visual heading weight; keep using `reader-serif-bold` for headings and do not fake bold by changing the text.
 - Ticket 64's reference files are tracked. Do not overwrite or delete `references/reference-layout.png` or `references/current-bad-ui.png`.
 - Keymap defaults now include `LineStart = 0`, `LineEnd = $` (`Shift+Num4`), and `ResetZoom = Ctrl+0`. The `from_entries` migration must keep moving an old bare-`0` reset-zoom row.
@@ -539,7 +546,7 @@ exit code before changing the recents path. Continue with ticket 55.
 - Playback starts once 400 ms of decoded audio is queued; a final clip shorter than that starts once no more blocks are coming.
 - The generation window is `current + 1 ..= current + 6`; the decode window is `next_block <= current + 2`. Before the first start it may decode more to reach the prebuffer.
 - A seek cancels all jobs and recreates the window at the target block; prioritisation comes from job order, not a priority queue.
-- The playbar voice menu replaces the old temporary `af_heart` playback voice. The chosen voice and speed are session-only until ticket 56 adds settings.
+- Voice and speed persist through Settings > Playback. A voice change keeps the existing restart rule: playing or generating restarts at the spoken word; paused or finished only records the voice for the next Play.
 - A custom voice blend must use the bundled eight voice names; a missing voice file surfaces as a synthesis I/O error. Parsing validates syntax and positive weights, not asset presence.
 - `PlaybackPlayer::is_playing` means `State::Playing` only. Generating blocks cannot be paused, so the playbar shows `Play` and treats a click as the existing no-op `toggle` during the initial generation window.
 - The latency benchmark needs an audio device and disk-backed assets. `/tmp` is tmpfs on the baseline, so use `/home/jonesjc/.cache/ltmh-kokoro-bench` and `--release`; the OS page cache is warm, so it is not a true cold-disk measurement.

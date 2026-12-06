@@ -51,3 +51,24 @@ Type: task
 - [ ] The seek track starts to the right of play/pause, time sits above it, and no control overlaps.
 - [ ] Light and dark page themes keep the chrome fixed.
 - [ ] Manual script records the visible result for the menu, transport, search strip, and PDF page counter.
+
+## Comments
+
+Claimed in `38d4e04`. Implementation is `b12288f`.
+
+- The transport voice trigger and `voice_menu` are gone; Settings > Playback is
+  the only voice selector and shows an `Active:` line.
+- Reading keeps Previous chapter, Next chapter, Contents, Search, and Bookmarks;
+  Keybindings and Help remain Settings tabs.
+- Search is a fixed bottom-left `egui::Area` above the transport bar, with query,
+  match count, Previous/Next, and a close button. `/`, Escape, and Enter keep
+  their behaviour.
+- `transport_layout` owns the icon, time, track, and volume geometry. The track
+  starts right of Next and ends before the speaker; volume is anchored 24 px
+  from the right edge.
+- Automated checks: `cargo test`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo build`, and `cargo build --release` pass.
+- Manual script: `.agents/docs/manual-chrome-transport-search.md`.
+
+Status stays `claimed` until the user runs the manual script and reports the
+visible result.
