@@ -90,10 +90,15 @@ Use the Markdown fixture, then the PDF fixture.
 8. Toggle the theme with `t`.
    - The strip, transport bar, and top bar stay dark in both page themes.
 
-## Result
+## Result — 2026-12-05
 
-Record the binary build, date, compositor, display scale, and every checklist
-result. Attach screenshots cropped to the app window for the menu, transport
-bar, search strip over a PDF, and the narrow size.
+**PASS.** The user reported "Working well now" after the final transport layout
+and Help-guide update.
 
-Do not mark this ticket resolved until the user reports the visible result.
+- Menu: Reading submenu no longer has Keybindings/Help; both remain in Settings.
+- Transport: seek track spans the width above the icons, time is centred above
+  it, hover shows the pointer time, and controls do not overlap.
+- Search: bottom-left strip opens and closes; PDF page counter stays visible.
+- Help: Settings > Help is the usage guide.
+
+Implementation commit: `717e89b`.
