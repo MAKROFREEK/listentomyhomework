@@ -46,10 +46,10 @@ pub struct HighlightSettings {
 impl Default for HighlightSettings {
     fn default() -> Self {
         Self {
-            paragraph: Rgb::new(90, 160, 255),
-            word: Rgb::new(45, 115, 235),
-            cursor: Rgb::new(127, 178, 255),
-            opacity: 0.43,
+            paragraph: Rgb::new(0xcc, 0xcc, 0xcc),
+            word: Rgb::new(0xa8, 0xbd, 0xde),
+            cursor: Rgb::new(0x71, 0xa5, 0xf8),
+            opacity: 1.0,
         }
     }
 }
@@ -61,6 +61,8 @@ impl HighlightSettings {
     pub const OPACITY_KEY: &'static str = "highlight.opacity";
 
     /// Loads saved values, keeping the default for missing or malformed rows.
+    /// The pre-ticket-64 blue defaults migrate to the reference palette; any
+    /// other saved combination is treated as a deliberate custom choice.
     pub fn from_entries(entries: &[(String, String)]) -> Self {
         let mut settings = Self::default();
         for (key, value) in entries {
@@ -90,6 +92,13 @@ impl HighlightSettings {
                 _ => {}
             }
         }
+        let legacy = settings.paragraph == Rgb::new(0x5a, 0xa0, 0xff)
+            && settings.word == Rgb::new(0x2d, 0x73, 0xeb)
+            && settings.cursor == Rgb::new(0x7f, 0xb2, 0xff)
+            && (settings.opacity - 0.43).abs() < 1e-6;
+        if legacy {
+            settings = Self::default();
+        }
         settings
     }
 
@@ -103,7 +112,7 @@ impl HighlightSettings {
     }
 
     pub fn paragraph_color(self) -> egui::Color32 {
-        self.paragraph.color32(self.opacity * 0.45)
+        self.paragraph.color32(self.opacity)
     }
 
     pub fn word_color(self) -> egui::Color32 {
@@ -160,6 +169,43 @@ mod tests {
     }
 
     #[test]
+    fn the_old_blue_defaults_migrate_to_the_reference_palette() {
+        let settings = HighlightSettings::from_entries(&[
+            (
+                HighlightSettings::PARAGRAPH_KEY.to_owned(),
+                "#5aa0ff".to_owned(),
+            ),
+            (HighlightSettings::WORD_KEY.to_owned(), "#2d73eb".to_owned()),
+            (
+                HighlightSettings::CURSOR_KEY.to_owned(),
+                "#7fb2ff".to_owned(),
+            ),
+            (HighlightSettings::OPACITY_KEY.to_owned(), "0.43".to_owned()),
+        ]);
+
+        assert_eq!(settings, HighlightSettings::default());
+    }
+
+    #[test]
+    fn a_custom_colour_combination_is_not_migrated() {
+        let settings = HighlightSettings::from_entries(&[
+            (
+                HighlightSettings::PARAGRAPH_KEY.to_owned(),
+                "#5aa0ff".to_owned(),
+            ),
+            (HighlightSettings::WORD_KEY.to_owned(), "#2d73eb".to_owned()),
+            (
+                HighlightSettings::CURSOR_KEY.to_owned(),
+                "#7fb2ff".to_owned(),
+            ),
+            (HighlightSettings::OPACITY_KEY.to_owned(), "0.5".to_owned()),
+        ]);
+
+        assert_eq!(settings.opacity, 0.5);
+        assert_eq!(settings.paragraph, Rgb::new(0x5a, 0xa0, 0xff));
+    }
+
+    #[test]
     fn opacity_feeds_every_layer_alpha() {
         let settings = HighlightSettings {
             opacity: 0.5,
@@ -168,6 +214,6 @@ mod tests {
 
         assert_eq!(settings.word_color().a(), 128);
         assert_eq!(settings.cursor_color().a(), 128);
-        assert!(settings.paragraph_color().a() < settings.word_color().a());
+        assert_eq!(settings.paragraph_color().a(), 128);
     }
 }

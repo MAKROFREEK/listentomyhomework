@@ -7,8 +7,8 @@ GitHub Actions workflow and local tarball smoke pass, but the workflow has not
 run because the repo has no remote. Add the remote and run the workflow or
 `workflow_dispatch`, then record the clean-runner result. Ticket 63 follows
 ticket 62. Ticket 65's parser half is resolved but its visual heading weight and
-list chrome remain. Ticket 68 (cold audio latency) and ticket 64 (UI overhaul)
-are still open.
+list chrome remain. Ticket 68 (cold audio latency) is still open. Ticket 64's UI
+overhaul is implemented and claimed; its manual visual/theme script is pending.
 
 ## Human testing and remote access
 
@@ -169,6 +169,7 @@ settings table.
 36. `.agents/docs/manual-error-states.md` — empty and error state audit from ticket 59.
 37. `.agents/docs/perf-signoff.md` — the ticket 61 performance report.
 38. `.agents/docs/manual-linux-package.md` — tarball and clean-runner checks from ticket 62.
+39. `.agents/docs/manual-reference-layout.md` — page card, chrome, transport, menu, highlights, and both-theme checks from ticket 64.
 
 ## Completed ticket: scanned and mixed PDF states
 
@@ -295,8 +296,10 @@ have no bold face.
 Ticket 62 `.agents/issues/listentomyhomework/issues/62-linux-package.md` is the
 next ready issue. Ticket 63
 `.agents/issues/listentomyhomework/issues/63-macos-windows-ci.md` follows it.
-Ticket 64 `.agents/issues/listentomyhomework/issues/64-reference-layout.md`
-remains a large UI overhaul and overlaps ticket 65's visual work.
+Ticket 64 `.agents/issues/listentomyhomework/issues/64-reference-layout.md` is
+claimed: the chrome overhaul, bundled serif fonts, centred page card, transport
+bar, speaker/volume icon, voice labels, PDF page counter, and highlight defaults
+are implemented. Only the manual visual and both-theme checks remain.
 
 ## Recents-open crash report
 
@@ -446,6 +449,12 @@ exit code before changing the recents path. Continue with ticket 55.
 
 - Linux packaging ships a tarball, not an AppImage. `ort` links ONNX Runtime 1.22.0 statically into the binary; PDFium 158.0.8125.0 is the only bundled shared library. Keep `libpdfium.so` beside the executable so `pdf::library_candidates` finds it. The package smoke uses `LISTENTOMYHOMEWORK_STARTUP_TRACE=1` and must see `startup first-frame:`.
 
+- The app chrome is always dark (`#111111` surround, `#171717` panels); the page card follows the reading theme (`#ffffff` light, `#1c1c1c` dark). `page_style` owns page, text, rule, code, and quote colours, and `page_geometry` owns the 80% card / 72% measure.
+- Reader text uses the embedded Liberation Serif `reader-serif` family; headings use `reader-serif-bold`. The four OTFs and the OFL license live in `assets/fonts/` and ship inside the binary; packaging also copies the OFL text.
+- The transport clock is estimated from speech characters at 13.75 chars/s scaled by speed. `PlaybackPlayer::timing` reports elapsed/total; `seek_fraction` chooses a block by character weight. The seek thumb is draggable.
+- Top-bar and transport controls are custom-painted; do not replace them with text buttons. The voice trigger reads `Voice` and the default choice reads `Default`.
+- The volume slider has a painted speaker icon; zero volume draws the muted cross. Keep it left of the slider at the bottom right.
+
 ## Watch out
 
 - cpal 0.18 streams start paused; `stream.play()` is required.
@@ -460,8 +469,8 @@ exit code before changing the recents path. Continue with ticket 55.
 - `Ctrl+C` is a keymap action. Do not add a second copy path in the views. egui-winit sends the default `Ctrl+C` as `egui::Event::Copy` rather than a `Key::C` press, so `ReaderApp::copy_shortcut_pressed` also accepts that event when the Copy binding is the default and no text widget has focus. `eframe` must keep the `clipboard` feature enabled; without it egui-winit stores copies in an in-process buffer and the system clipboard never changes.
 - Do not re-add separate Keybindings or Help windows, or a floating Recents window. Keep the single Settings window and the nested Recents menu.
 - Keep the voice menu's `CloseOnClickOutside` behavior. Returning to `menu_button` or `CloseOnClick` reintroduces the first-click focus bug.
-- Ticket 65's visual heading weight and list chrome are still open. egui's bundled fonts have no bold face, so a bold display needs a bundled font or a styled block model. Do not fake bold by changing the text.
-- Ticket 64's file and `references/current-bad-ui.png` are uncommitted user edits. Do not overwrite or delete them.
+- Ticket 65's list chrome is still open. The bundled Liberation Serif bold face now supplies visual heading weight; keep using `reader-serif-bold` for headings and do not fake bold by changing the text.
+- Ticket 64's reference files are tracked. Do not overwrite or delete `references/reference-layout.png` or `references/current-bad-ui.png`.
 - Keymap defaults now include `LineStart = 0`, `LineEnd = $` (`Shift+Num4`), and `ResetZoom = Ctrl+0`. The `from_entries` migration must keep moving an old bare-`0` reset-zoom row.
 - `keymap` actions are the source of truth for shortcuts. Do not add another hard-coded key check; add an `Action`, default, label, help row, and route it through the keymap.
 - Capture mode must remain isolated: block shortcuts, accept Escape to cancel, and clear capture when the window closes.

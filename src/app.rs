@@ -37,15 +37,244 @@ const SPEED_MIN_PERCENT: u16 = 50;
 const SPEED_MAX_PERCENT: u16 = 200;
 const PERF_SCROLL_STEP: f32 = 32.0;
 const PARAGRAPH_GAP: f32 = 8.0;
-const PDF_PAGE_GAP: f32 = 24.0;
+const PDF_PAGE_GAP: f32 = 44.0;
 const READING_PADDING: f32 = 16.0;
 const PARAGRAPH_MARGIN: f32 = 6.0;
 const EPUB_IMAGE_HEIGHT: f32 = 64.0;
 const EPUB_RULE_HEIGHT: f32 = 9.0;
+const READER_LINE_HEIGHT: f32 = 1.55;
+const PAGE_PADDING_Y: f32 = 56.0;
+const TRANSPORT_HEIGHT: f32 = 56.0;
+const SURROUND: egui::Color32 = egui::Color32::from_rgb(0x11, 0x11, 0x11);
+const CHROME: egui::Color32 = egui::Color32::from_rgb(0x17, 0x17, 0x17);
+const CHROME_TEXT: egui::Color32 = egui::Color32::from_rgb(0xc8, 0xc8, 0xc8);
+const CHROME_WEAK: egui::Color32 = egui::Color32::from_rgb(0x80, 0x80, 0x80);
+const READER_SERIF: &str = "reader-serif";
+const READER_SERIF_BOLD: &str = "reader-serif-bold";
+const VOICE_TRIGGER: &str = "Voice";
+const SPEECH_CHARS_PER_SECOND: f64 = 13.75;
 
 enum ScrollRequest {
     Offset(f32),
     Bottom,
+}
+
+#[derive(Clone, Copy)]
+struct PageStyle {
+    fill: egui::Color32,
+    text: egui::Color32,
+    weak: egui::Color32,
+    rule: egui::Color32,
+    code_bg: egui::Color32,
+    quote_bg: egui::Color32,
+}
+
+fn install_reader_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    for (name, bytes) in [
+        (
+            READER_SERIF,
+            include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf").as_slice(),
+        ),
+        (
+            READER_SERIF_BOLD,
+            include_bytes!("../assets/fonts/LiberationSerif-Bold.ttf").as_slice(),
+        ),
+        (
+            "reader-serif-italic",
+            include_bytes!("../assets/fonts/LiberationSerif-Italic.ttf").as_slice(),
+        ),
+        (
+            "reader-serif-bold-italic",
+            include_bytes!("../assets/fonts/LiberationSerif-BoldItalic.ttf").as_slice(),
+        ),
+    ] {
+        fonts
+            .font_data
+            .insert(name.to_owned(), egui::FontData::from_static(bytes).into());
+    }
+    fonts.families.insert(
+        egui::FontFamily::Name(READER_SERIF.into()),
+        vec![READER_SERIF.to_owned(), "reader-serif-italic".to_owned()],
+    );
+    fonts.families.insert(
+        egui::FontFamily::Name(READER_SERIF_BOLD.into()),
+        vec![
+            READER_SERIF_BOLD.to_owned(),
+            "reader-serif-bold-italic".to_owned(),
+        ],
+    );
+    ctx.set_fonts(fonts);
+}
+
+fn reader_font(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name(READER_SERIF.into()))
+}
+
+fn reader_bold_font(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name(READER_SERIF_BOLD.into()))
+}
+
+fn page_style(dark: bool) -> PageStyle {
+    if dark {
+        PageStyle {
+            fill: egui::Color32::from_rgb(0x1c, 0x1c, 0x1c),
+            text: egui::Color32::from_rgb(0xe8, 0xe3, 0xd9),
+            weak: egui::Color32::from_rgb(0x9a, 0x96, 0x8f),
+            rule: egui::Color32::from_rgb(0x3a, 0x3a, 0x3a),
+            code_bg: egui::Color32::from_rgb(0x26, 0x26, 0x26),
+            quote_bg: egui::Color32::from_rgb(0x22, 0x22, 0x22),
+        }
+    } else {
+        PageStyle {
+            fill: egui::Color32::WHITE,
+            text: egui::Color32::from_rgb(0x20, 0x20, 0x20),
+            weak: egui::Color32::from_rgb(0x60, 0x60, 0x60),
+            rule: egui::Color32::from_rgb(0xbb, 0xbb, 0xbb),
+            code_bg: egui::Color32::from_rgb(0xf1, 0xf1, 0xf1),
+            quote_bg: egui::Color32::from_rgb(0xf6, 0xf6, 0xf6),
+        }
+    }
+}
+
+/// Widths for the centred page card and its text measure. The card is a little
+/// wider than the reference text column so PDF pages keep their own margins.
+fn page_geometry(available: f32) -> (f32, f32) {
+    let card = (available * 0.80).min(available - 48.0).max(280.0);
+    let measure = (available * 0.72).min(card - 48.0).max(200.0);
+    (card, measure)
+}
+
+fn chapter_title_at(chapters: &[Chapter], cursor: Option<usize>) -> Option<&str> {
+    let cursor = cursor?;
+    chapters
+        .iter()
+        .rev()
+        .find(|chapter| match chapter.target {
+            ChapterTarget::Paragraph(paragraph) => paragraph <= cursor,
+            ChapterTarget::PdfPage(_) => false,
+        })
+        .map(|chapter| chapter.title.as_str())
+}
+
+fn chapter_targets_paragraph(chapters: &[Chapter], paragraph: usize) -> bool {
+    chapters
+        .iter()
+        .any(|chapter| chapter.target == ChapterTarget::Paragraph(paragraph))
+}
+
+fn paint_page_header(
+    painter: &egui::Painter,
+    card: egui::Rect,
+    header: &str,
+    style: PageStyle,
+    font_size: f32,
+) {
+    let inset = 48.0;
+    let left = card.left() + inset;
+    let right = card.right() - inset;
+    let size = (font_size * 0.82).max(11.0);
+    painter.text(
+        egui::pos2(left, card.top() + 16.0),
+        egui::Align2::LEFT_TOP,
+        header,
+        egui::FontId::monospace(size),
+        style.weak,
+    );
+    let rule_y = card.top() + 44.0;
+    painter.line_segment(
+        [egui::pos2(left, rule_y), egui::pos2(right, rule_y)],
+        egui::Stroke::new(1.0, style.rule),
+    );
+    painter.line_segment(
+        [
+            egui::pos2(left, card.bottom() - 28.0),
+            egui::pos2(right, card.bottom() - 28.0),
+        ],
+        egui::Stroke::new(1.0, style.rule),
+    );
+}
+
+fn paint_pdf_page_header(
+    painter: &egui::Painter,
+    page_rect: egui::Rect,
+    page_index: usize,
+    style: PageStyle,
+) {
+    if page_rect.height() < 80.0 {
+        return;
+    }
+    let inset = 48.0;
+    let left = page_rect.left() + inset;
+    let right = page_rect.right() - inset;
+    painter.text(
+        egui::pos2(left, page_rect.top() + 16.0),
+        egui::Align2::LEFT_TOP,
+        format!("Page {}", page_index + 1),
+        egui::FontId::monospace(13.0),
+        style.weak,
+    );
+    let rule_y = page_rect.top() + 44.0;
+    painter.line_segment(
+        [egui::pos2(left, rule_y), egui::pos2(right, rule_y)],
+        egui::Stroke::new(1.0, style.rule),
+    );
+}
+
+fn paint_page_break(
+    painter: &egui::Painter,
+    y: f32,
+    center_x: f32,
+    page_number: usize,
+    style: PageStyle,
+) {
+    painter.text(
+        egui::pos2(center_x, y),
+        egui::Align2::CENTER_CENTER,
+        format!("page_{page_number}"),
+        egui::FontId::monospace(12.0),
+        style.weak,
+    );
+    let gap = 46.0;
+    painter.line_segment(
+        [
+            egui::pos2(center_x - 240.0, y),
+            egui::pos2(center_x - gap, y),
+        ],
+        egui::Stroke::new(1.0, style.rule),
+    );
+    painter.line_segment(
+        [
+            egui::pos2(center_x + gap, y),
+            egui::pos2(center_x + 240.0, y),
+        ],
+        egui::Stroke::new(1.0, style.rule),
+    );
+}
+
+fn reader_text_job(
+    text: &str,
+    size: f32,
+    color: egui::Color32,
+    wrap_width: f32,
+    bold: bool,
+) -> egui::text::LayoutJob {
+    let font_id = if bold {
+        reader_bold_font(size)
+    } else {
+        reader_font(size)
+    };
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat {
+            font_id,
+            color,
+            line_height: Some(size * READER_LINE_HEIGHT),
+            ..Default::default()
+        },
+    );
+    job.wrap.max_width = wrap_width;
+    job
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -165,6 +394,7 @@ pub struct ReaderApp {
     epub_layout_font_size: f32,
     epub_layout_width: f32,
     pdf_textures: HashMap<usize, egui::TextureHandle>,
+    window_title: Option<String>,
 }
 
 impl Default for ReaderApp {
@@ -222,6 +452,7 @@ impl Default for ReaderApp {
             epub_layout_font_size: 0.0,
             epub_layout_width: 0.0,
             pdf_textures: HashMap::new(),
+            window_title: None,
         }
     }
 }
@@ -233,7 +464,8 @@ impl ReaderApp {
 
     /// `startup` is set only by the startup benchmark. The first frame then
     /// records its elapsed time and closes the window so the run is scriptable.
-    pub fn new_with_startup(_cc: &eframe::CreationContext<'_>, startup: Option<Instant>) -> Self {
+    pub fn new_with_startup(cc: &eframe::CreationContext<'_>, startup: Option<Instant>) -> Self {
+        install_reader_fonts(&cc.egui_ctx);
         let mut app = Self {
             startup,
             ..Self::default()
@@ -1736,7 +1968,7 @@ impl ReaderApp {
 
     fn voice_menu(&mut self, ui: &mut egui::Ui) {
         let active = self.voice.clone();
-        let response = ui.button(format!("Voice: {}", voice_button_label(&active)));
+        let response = ui.button(VOICE_TRIGGER);
         egui::Popup::menu(&response)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
@@ -1744,10 +1976,7 @@ impl ReaderApp {
                 ui.separator();
 
                 if ui
-                    .selectable_label(
-                        active == DEFAULT_VOICE_BLEND,
-                        "Default blend (eight voices)",
-                    )
+                    .selectable_label(active == DEFAULT_VOICE_BLEND, "Default")
                     .clicked()
                 {
                     self.set_voice(DEFAULT_VOICE_BLEND);
@@ -1862,11 +2091,20 @@ impl ReaderApp {
         };
 
         let paragraphs = document.paragraphs();
+        let document_title = self
+            .current
+            .as_ref()
+            .map(|open| open.record.title.clone())
+            .unwrap_or_default();
         let browse_cursor = self.reading.browse_cursor();
         let font_size = self.reading.font_size();
-        let font_id = egui::FontId::proportional(font_size);
-        let row_height = ui.ctx().fonts_mut(|fonts| fonts.row_height(&font_id));
-        let layout_width = (ui.available_width() - 16.0).max(1.0);
+        let row_height = font_size * READER_LINE_HEIGHT;
+        let (page_width, layout_width) = page_geometry(ui.available_width());
+        let style = page_style(self.reading.is_dark());
+        let chapters = self.chapters().to_vec();
+        let header = chapter_title_at(&chapters, browse_cursor)
+            .map(str::to_owned)
+            .unwrap_or(document_title);
         let search = self.search.clone();
         let mut selection = self.selection.clone();
 
@@ -1874,12 +2112,14 @@ impl ReaderApp {
             && let Some(cursor) = browse_cursor
             && let Some(paragraph) = paragraphs.get(cursor)
         {
-            let galley = ui.painter().layout(
-                paragraph.clone(),
-                font_id.clone(),
-                ui.visuals().text_color(),
+            let job = reader_text_job(
+                paragraph,
+                font_size,
+                style.text,
                 (layout_width - 12.0).max(1.0),
+                chapter_targets_paragraph(&chapters, cursor),
             );
+            let galley = ui.painter().layout_job(job);
             let words = word_ranges(paragraph);
             if let Some(word) = line_edge_word(&galley, &words, self.reading.word_cursor(), edge) {
                 self.reading.set_cursor(cursor, Some(word));
@@ -1900,9 +2140,12 @@ impl ReaderApp {
 
         let offsets = paragraph_offsets(&heights);
         let total_height = match (offsets.last(), heights.last()) {
-            (Some(top), Some(height)) => top + height + READING_PADDING * 2.0,
-            _ => READING_PADDING * 2.0,
-        };
+            (Some(top), Some(height)) => {
+                top + height + READING_PADDING * 2.0 + PAGE_PADDING_Y * 2.0
+            }
+            _ => READING_PADDING * 2.0 + PAGE_PADDING_Y * 2.0,
+        }
+        .max(ui.available_height());
 
         if scroll_request.is_none()
             && let Some(cursor) = browse_cursor
@@ -1910,8 +2153,8 @@ impl ReaderApp {
             && let Some(offset) = follow_scroll(
                 self.scroll_offset,
                 ui.available_height(),
-                top + READING_PADDING,
-                top + READING_PADDING + height.max(row_height),
+                top + PAGE_PADDING_Y,
+                top + PAGE_PADDING_Y + height.max(row_height),
                 self.follow_direction,
                 total_height,
             )
@@ -1937,7 +2180,14 @@ impl ReaderApp {
         let output = scroll.show_viewport(ui, |ui, viewport| {
             ui.set_height(total_height);
             let origin = ui.max_rect().top();
-            let left = ui.max_rect().left();
+            let card_left = ui.max_rect().left() + (ui.available_width() - page_width) / 2.0;
+            let left = card_left + (page_width - layout_width) / 2.0;
+            let card = egui::Rect::from_min_size(
+                egui::pos2(card_left, origin),
+                egui::vec2(page_width, total_height),
+            );
+            ui.painter().rect_filled(card, 0.0, style.fill);
+            paint_page_header(ui.painter(), card, &header, style, font_size);
             let view_min = viewport.min.y - 200.0;
             let view_max = viewport.max.y + 200.0;
             let first = first_visible_paragraph(&offsets, &heights, view_min);
@@ -1945,7 +2195,7 @@ impl ReaderApp {
 
             for index in first..last {
                 let paragraph = &paragraphs[index];
-                let top = origin + offsets[index] + READING_PADDING;
+                let top = origin + offsets[index] + READING_PADDING + PAGE_PADDING_Y;
                 let rect = egui::Rect::from_min_size(
                     egui::pos2(left, top),
                     egui::vec2(layout_width, heights[index]),
@@ -1976,19 +2226,22 @@ impl ReaderApp {
                 } else {
                     egui::Frame::NONE.inner_margin(6)
                 };
+                let heading = chapter_targets_paragraph(&chapters, index);
 
                 let frame_response =
                     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                         frame
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
-                                let text_color = ui.visuals().text_color();
-                                let galley = ui.painter().layout(
-                                    paragraph.clone(),
-                                    egui::FontId::proportional(font_size),
+                                let text_color = style.text;
+                                let job = reader_text_job(
+                                    paragraph,
+                                    font_size,
                                     text_color,
                                     ui.available_width(),
+                                    heading,
                                 );
+                                let galley = ui.painter().layout_job(job);
                                 let size = egui::vec2(ui.available_width(), galley.size().y);
                                 let (text_rect, response) =
                                     ui.allocate_exact_size(size, egui::Sense::click());
@@ -2112,7 +2365,7 @@ impl ReaderApp {
                 && let Some(&top) = offsets.get(highlight.paragraph)
             {
                 let rect = egui::Rect::from_min_size(
-                    egui::pos2(left, origin + top + READING_PADDING),
+                    egui::pos2(left, origin + top + READING_PADDING + PAGE_PADDING_Y),
                     egui::vec2(layout_width, heights[highlight.paragraph].max(row_height)),
                 );
                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
@@ -2155,12 +2408,20 @@ impl ReaderApp {
         };
 
         let blocks = epub.blocks();
+        let document_title = self
+            .current
+            .as_ref()
+            .map(|open| open.record.title.clone())
+            .unwrap_or_default();
         let browse_cursor = self.reading.browse_cursor();
         let font_size = self.reading.font_size();
-        let row_height = ui
-            .ctx()
-            .fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(font_size)));
-        let layout_width = (ui.available_width() - READING_PADDING).max(1.0);
+        let row_height = font_size * READER_LINE_HEIGHT;
+        let (page_width, layout_width) = page_geometry(ui.available_width());
+        let style = page_style(self.reading.is_dark());
+        let chapters = self.chapters().to_vec();
+        let header = chapter_title_at(&chapters, browse_cursor)
+            .map(str::to_owned)
+            .unwrap_or(document_title);
         let search = self.search.clone();
         let mut selection = self.selection.clone();
         let highlight_settings = self.highlight;
@@ -2178,7 +2439,7 @@ impl ReaderApp {
                 egui::text::LayoutJob::simple(
                     code.clone(),
                     egui::FontId::monospace(size),
-                    ui.visuals().text_color(),
+                    style.text,
                     text_width,
                 )
             } else if let Some(spans) = block.kind.spans() {
@@ -2188,6 +2449,8 @@ impl ReaderApp {
                     size,
                     text_width,
                     matches!(block.kind, BlockKind::Quote(_)),
+                    style,
+                    matches!(block.kind, BlockKind::Heading { .. }),
                 )
             } else {
                 return;
@@ -2213,9 +2476,12 @@ impl ReaderApp {
 
         let offsets = paragraph_offsets(&heights);
         let total_height = match (offsets.last(), heights.last()) {
-            (Some(top), Some(height)) => top + height + READING_PADDING * 2.0,
-            _ => READING_PADDING * 2.0,
-        };
+            (Some(top), Some(height)) => {
+                top + height + READING_PADDING * 2.0 + PAGE_PADDING_Y * 2.0
+            }
+            _ => READING_PADDING * 2.0 + PAGE_PADDING_Y * 2.0,
+        }
+        .max(ui.available_height());
 
         if scroll_request.is_none()
             && let Some(cursor) = browse_cursor
@@ -2226,8 +2492,8 @@ impl ReaderApp {
             && let Some(offset) = follow_scroll(
                 self.scroll_offset,
                 ui.available_height(),
-                top + READING_PADDING,
-                top + READING_PADDING + height.max(row_height),
+                top + PAGE_PADDING_Y,
+                top + PAGE_PADDING_Y + height.max(row_height),
                 self.follow_direction,
                 total_height,
             )
@@ -2253,7 +2519,14 @@ impl ReaderApp {
         let output = scroll.show_viewport(ui, |ui, viewport| {
             ui.set_height(total_height);
             let origin = ui.max_rect().top();
-            let left = ui.max_rect().left();
+            let card_left = ui.max_rect().left() + (ui.available_width() - page_width) / 2.0;
+            let left = card_left + (page_width - layout_width) / 2.0;
+            let card = egui::Rect::from_min_size(
+                egui::pos2(card_left, origin),
+                egui::vec2(page_width, total_height),
+            );
+            ui.painter().rect_filled(card, 0.0, style.fill);
+            paint_page_header(ui.painter(), card, &header, style, font_size);
             let view_min = viewport.min.y - 200.0;
             let view_max = viewport.max.y + 200.0;
             let first = first_visible_paragraph(&offsets, &heights, view_min);
@@ -2274,7 +2547,7 @@ impl ReaderApp {
                 let playback_word = playback
                     .map(|highlight| highlight.source.clone())
                     .filter(|range| !range.is_empty());
-                let top = origin + offsets[index] + READING_PADDING;
+                let top = origin + offsets[index] + READING_PADDING + PAGE_PADDING_Y;
                 let rect = egui::Rect::from_min_size(
                     egui::pos2(left, top),
                     egui::vec2(layout_width, heights[index]),
@@ -2301,6 +2574,7 @@ impl ReaderApp {
                     rect,
                     font_size,
                     selected,
+                    style,
                     EpubHighlights {
                         browse_word: word_range,
                         playback_paragraph: playback.is_some(),
@@ -2375,7 +2649,10 @@ impl ReaderApp {
                     .position(|block| block.paragraph == Some(highlight.paragraph))
             {
                 let rect = egui::Rect::from_min_size(
-                    egui::pos2(left, origin + offsets[block] + READING_PADDING),
+                    egui::pos2(
+                        left,
+                        origin + offsets[block] + READING_PADDING + PAGE_PADDING_Y,
+                    ),
                     egui::vec2(layout_width, heights[block].max(row_height)),
                 );
                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
@@ -2409,8 +2686,9 @@ impl ReaderApp {
             && self.capturing.is_none()
             && self.keymap.action_pressed(ui.ctx(), Action::Snap);
         let zoom = self.reading.zoom();
-        let layout_width = (ui.available_width() - READING_PADDING * 2.0).max(1.0);
-        let page_width = (layout_width * zoom).max(1.0);
+        let (card_width, _) = page_geometry(ui.available_width());
+        let page_width = (card_width * zoom).max(1.0);
+        let style = page_style(self.reading.is_dark());
         let viewport_height = ui.available_height();
         let last_page = {
             let Some(pdf) = self
@@ -2476,9 +2754,12 @@ impl ReaderApp {
         let page_heights = pdf_page_heights(pages, page_width);
         let offsets = page_offsets(&page_heights);
         let total_height = match (offsets.last(), page_heights.last()) {
-            (Some(top), Some(height)) => top + height + READING_PADDING * 2.0,
-            _ => READING_PADDING * 2.0,
-        };
+            (Some(top), Some(height)) => {
+                top + height + READING_PADDING * 2.0 + PAGE_PADDING_Y * 2.0
+            }
+            _ => READING_PADDING * 2.0 + PAGE_PADDING_Y * 2.0,
+        }
+        .max(viewport_height);
 
         if scroll_request.is_none()
             && let Some(cursor) = browse_cursor
@@ -2488,8 +2769,8 @@ impl ReaderApp {
             && let Some(offset) = follow_scroll(
                 self.scroll_offset,
                 viewport_height,
-                top + READING_PADDING,
-                top + READING_PADDING + height,
+                top + PAGE_PADDING_Y,
+                top + PAGE_PADDING_Y + height,
                 self.follow_direction,
                 total_height,
             )
@@ -2529,13 +2810,19 @@ impl ReaderApp {
             ui.set_width(content_width);
             ui.set_height(total_height);
             let origin = ui.max_rect().top();
+            let card_left = ui.max_rect().left() + page_left;
+            let card = egui::Rect::from_min_size(
+                egui::pos2(card_left, origin),
+                egui::vec2(page_width, total_height),
+            );
+            ui.painter().rect_filled(card, 0.0, style.fill);
             let view_min = viewport.min.y - 200.0;
             let view_max = viewport.max.y + 200.0;
             let first = first_visible_paragraph(&offsets, &page_heights, view_min);
             let last = last_visible_paragraph(&offsets, view_max, pages.len());
 
             for page in &pages[first..last] {
-                let top = origin + offsets[page.index] + READING_PADDING;
+                let top = origin + offsets[page.index] + READING_PADDING + PAGE_PADDING_Y;
                 let page_rect = egui::Rect::from_min_size(
                     egui::pos2(ui.max_rect().left() + page_left, top),
                     egui::vec2(page_width, page_heights[page.index]),
@@ -2545,8 +2832,16 @@ impl ReaderApp {
                 } else {
                     1.0
                 };
-                ui.painter()
-                    .rect_filled(page_rect, 2.0, egui::Color32::WHITE);
+                ui.painter().rect_filled(page_rect, 0.0, style.fill);
+                if page.index + 1 < pages.len() {
+                    paint_page_break(
+                        ui.painter(),
+                        page_rect.bottom() + PDF_PAGE_GAP / 2.0,
+                        page_rect.center().x,
+                        page.index + 1,
+                        style,
+                    );
+                }
 
                 if let Some(image) = page.image() {
                     let texture = textures.entry(page.index).or_insert_with(|| {
@@ -2567,6 +2862,7 @@ impl ReaderApp {
                         egui::Color32::WHITE,
                     );
                 }
+                paint_pdf_page_header(ui.painter(), page_rect, page.index, style);
 
                 for page_paragraph in &page.paragraphs {
                     let paragraph = page_paragraph.paragraph;
@@ -2639,8 +2935,8 @@ impl ReaderApp {
                         let font_size = (line.font_size * scale).max(1.0);
                         let galley = ui.painter().layout(
                             line.text.clone(),
-                            egui::FontId::proportional(font_size),
-                            egui::Color32::BLACK,
+                            reader_font(font_size),
+                            style.text,
                             f32::INFINITY,
                         );
                         let baseline = page_rect.top() + (page.height - line.baseline) * scale;
@@ -2648,7 +2944,7 @@ impl ReaderApp {
                             page_rect.left() + line.bounds.left * scale,
                             baseline - font_size,
                         );
-                        ui.painter().galley(position, galley, egui::Color32::BLACK);
+                        ui.painter().galley(position, galley, style.text);
                     }
 
                     if selected {
@@ -2723,7 +3019,7 @@ impl ReaderApp {
                 let rect = egui::Rect::from_min_size(
                     egui::pos2(
                         ui.max_rect().left() + page_left,
-                        origin + top + READING_PADDING,
+                        origin + top + READING_PADDING + PAGE_PADDING_Y,
                     ),
                     egui::vec2(page_width, page_heights[page_index]),
                 );
@@ -2975,7 +3271,7 @@ fn estimated_epub_block_height(
             let (top, bottom, left, right) = epub_block_padding(block);
             let indent = epub_block_indent(block);
             let text_width = (width - left - right - indent).max(1.0);
-            let line_height = row_height.max(size * 1.2);
+            let line_height = (size * READER_LINE_HEIGHT).max(row_height);
             let chars_per_line = (text_width / (size * 0.5).max(1.0)).max(1.0);
             let wrapped = (text.chars().count() as f32 / chars_per_line)
                 .ceil()
@@ -3043,22 +3339,22 @@ fn paint_epub_block(
     rect: egui::Rect,
     base_size: f32,
     selected: bool,
+    style: PageStyle,
     highlights: EpubHighlights,
 ) -> PaintedEpubBlock {
-    let text_color = ui.visuals().text_color();
+    let text_color = style.text;
     let accent = highlights.cursor_color;
 
     match &block.kind {
         BlockKind::Image { alt, src } => {
             let rect =
                 egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), EPUB_IMAGE_HEIGHT));
-            ui.painter()
-                .rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+            ui.painter().rect_filled(rect, 4.0, style.code_bg);
             ui.painter().text(
                 rect.left_top() + egui::vec2(12.0, 10.0),
                 egui::Align2::LEFT_TOP,
                 format!("[Image: {alt}]"),
-                egui::FontId::proportional(base_size),
+                reader_font(base_size),
                 text_color,
             );
             if !src.is_empty() {
@@ -3067,7 +3363,7 @@ fn paint_epub_block(
                     egui::Align2::LEFT_TOP,
                     src,
                     egui::FontId::monospace(base_size * 0.75),
-                    ui.visuals().weak_text_color(),
+                    style.weak,
                 );
             }
             return PaintedEpubBlock { rect, text: None };
@@ -3080,7 +3376,7 @@ fn paint_epub_block(
                     egui::pos2(rect.left(), rect.center().y),
                     egui::pos2(rect.right(), rect.center().y),
                 ],
-                ui.visuals().widgets.noninteractive.bg_stroke,
+                egui::Stroke::new(1.0, style.rule),
             );
             return PaintedEpubBlock { rect, text: None };
         }
@@ -3098,10 +3394,13 @@ fn paint_epub_block(
             text_color,
             text_width,
         ),
-        BlockKind::Quote(spans) => epub_layout_job(ui, spans, size, text_width, true),
-        BlockKind::Heading { spans, .. }
-        | BlockKind::Paragraph(spans)
-        | BlockKind::ListItem { spans, .. } => epub_layout_job(ui, spans, size, text_width, false),
+        BlockKind::Quote(spans) => epub_layout_job(ui, spans, size, text_width, true, style, false),
+        BlockKind::Heading { spans, .. } => {
+            epub_layout_job(ui, spans, size, text_width, false, style, true)
+        }
+        BlockKind::Paragraph(spans) | BlockKind::ListItem { spans, .. } => {
+            epub_layout_job(ui, spans, size, text_width, false, style, false)
+        }
         BlockKind::Image { .. } | BlockKind::Rule => unreachable!(),
     };
     let galley = ui.painter().layout_job(job);
@@ -3110,17 +3409,15 @@ fn paint_epub_block(
     let text_pos = egui::pos2(rect.left() + left + indent, rect.top() + top);
 
     if matches!(block.kind, BlockKind::Code(_)) {
-        ui.painter()
-            .rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+        ui.painter().rect_filled(rect, 4.0, style.code_bg);
     } else if matches!(block.kind, BlockKind::Quote(_)) {
-        ui.painter()
-            .rect_filled(rect, 4.0, ui.visuals().faint_bg_color);
+        ui.painter().rect_filled(rect, 4.0, style.quote_bg);
         ui.painter().line_segment(
             [
                 egui::pos2(rect.left() + 3.0, rect.top() + 2.0),
                 egui::pos2(rect.left() + 3.0, rect.bottom() - 2.0),
             ],
-            egui::Stroke::new(2.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+            egui::Stroke::new(2.0, style.rule),
         );
     }
 
@@ -3182,7 +3479,7 @@ fn paint_epub_block(
             egui::pos2(rect.left() + *depth as f32 * 20.0, text_pos.y),
             egui::Align2::LEFT_TOP,
             marker,
-            egui::FontId::proportional(base_size),
+            reader_font(base_size),
             text_color,
         );
     }
@@ -3203,26 +3500,28 @@ fn paint_epub_block(
 }
 
 fn epub_layout_job(
-    ui: &egui::Ui,
+    _ui: &egui::Ui,
     spans: &[InlineSpan],
     size: f32,
     wrap_width: f32,
     force_italic: bool,
+    style: PageStyle,
+    force_bold: bool,
 ) -> egui::text::LayoutJob {
-    let text_color = ui.visuals().text_color();
-    let strong_color = ui.visuals().strong_text_color();
-    let link_color = ui.visuals().hyperlink_color;
+    let text_color = style.text;
+    let link_color = egui::Color32::from_rgb(0x4f, 0x8f, 0xe8);
     let mut job = egui::text::LayoutJob::default();
     for span in spans {
+        let bold = force_bold || span.style.bold;
         let font_id = if span.style.code {
             egui::FontId::monospace(size * 0.92)
+        } else if bold {
+            reader_bold_font(size)
         } else {
-            egui::FontId::proportional(size)
+            reader_font(size)
         };
         let color = if span.style.link {
             link_color
-        } else if span.style.bold {
-            strong_color
         } else {
             text_color
         };
@@ -3230,13 +3529,14 @@ fn epub_layout_job(
             font_id,
             color,
             italics: force_italic || span.style.italic,
+            line_height: Some(size * READER_LINE_HEIGHT),
             underline: if span.style.link {
                 egui::Stroke::new(1.0, link_color)
             } else {
                 egui::Stroke::NONE
             },
             background: if span.style.code {
-                egui::Color32::from_black_alpha(40)
+                style.code_bg
             } else {
                 egui::Color32::TRANSPARENT
             },
@@ -3400,6 +3700,216 @@ fn word_at_position(
     word_at(galley, words, position, *text_pos)
 }
 
+fn burger_button(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 28.0), egui::Sense::click());
+    let color = if response.hovered() {
+        egui::Color32::WHITE
+    } else {
+        CHROME_TEXT
+    };
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 4.0, egui::Color32::from_rgb(0x2a, 0x2a, 0x2a));
+    }
+    let left = rect.left() + 7.0;
+    let right = rect.right() - 7.0;
+    for step in 0..3 {
+        let y = rect.center().y - 6.0 + step as f32 * 6.0;
+        ui.painter().line_segment(
+            [egui::pos2(left, y), egui::pos2(right, y)],
+            egui::Stroke::new(1.6, color),
+        );
+    }
+    response
+}
+
+#[derive(Clone, Copy)]
+enum TransportIcon {
+    Prev,
+    Play,
+    Pause,
+    Next,
+}
+
+fn transport_icon(ui: &mut egui::Ui, center: egui::Pos2, icon: TransportIcon) -> egui::Response {
+    let rect = egui::Rect::from_center_size(center, egui::vec2(34.0, 32.0));
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(center.x.to_bits()),
+        egui::Sense::click(),
+    );
+    let color = if response.hovered() {
+        egui::Color32::WHITE
+    } else {
+        CHROME_TEXT
+    };
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 16.0, egui::Color32::from_rgb(0x2a, 0x2a, 0x2a));
+    }
+    let painter = ui.painter();
+    let c = rect.center();
+    match icon {
+        TransportIcon::Play => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    egui::pos2(c.x - 4.5, c.y - 7.5),
+                    egui::pos2(c.x + 8.0, c.y),
+                    egui::pos2(c.x - 4.5, c.y + 7.5),
+                ],
+                color,
+                egui::Stroke::NONE,
+            ));
+        }
+        TransportIcon::Pause => {
+            painter.rect_filled(
+                egui::Rect::from_min_size(egui::pos2(c.x - 5.0, c.y - 7.0), egui::vec2(3.5, 14.0)),
+                1.0,
+                color,
+            );
+            painter.rect_filled(
+                egui::Rect::from_min_size(egui::pos2(c.x + 1.5, c.y - 7.0), egui::vec2(3.5, 14.0)),
+                1.0,
+                color,
+            );
+        }
+        TransportIcon::Prev | TransportIcon::Next => {
+            let direction = if matches!(icon, TransportIcon::Prev) {
+                -1.0
+            } else {
+                1.0
+            };
+            let tip = egui::pos2(c.x + direction * 8.0, c.y);
+            let back = egui::pos2(c.x - direction * 1.0, c.y - 7.0);
+            let back_low = egui::pos2(c.x - direction * 1.0, c.y + 7.0);
+            painter.add(egui::Shape::convex_polygon(
+                vec![tip, back, back_low],
+                color,
+                egui::Stroke::NONE,
+            ));
+            let bar_x = c.x + direction * 6.5;
+            painter.rect_filled(
+                egui::Rect::from_min_size(
+                    egui::pos2(bar_x - 1.25, c.y - 7.0),
+                    egui::vec2(2.5, 14.0),
+                ),
+                0.5,
+                color,
+            );
+        }
+    }
+    response
+}
+
+fn seek_track(ui: &mut egui::Ui, rect: egui::Rect, fraction: f32) -> Option<f32> {
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with("seek_track"),
+        egui::Sense::click_and_drag(),
+    );
+    let painter = ui.painter();
+    let y = rect.center().y;
+    let track = egui::Rect::from_min_max(
+        egui::pos2(rect.left(), y - 1.0),
+        egui::pos2(rect.right(), y + 1.0),
+    );
+    painter.rect_filled(track, 1.0, egui::Color32::from_rgb(0x55, 0x55, 0x55));
+    let x = rect.left() + fraction.clamp(0.0, 1.0) * rect.width();
+    painter.rect_filled(
+        egui::Rect::from_min_max(egui::pos2(rect.left(), y - 1.0), egui::pos2(x, y + 1.0)),
+        1.0,
+        egui::Color32::from_rgb(0x9a, 0x9a, 0x9a),
+    );
+    let thumb = egui::pos2(x, y);
+    if response.hovered() || response.dragged() {
+        painter.circle_filled(thumb, 5.0, egui::Color32::WHITE);
+    } else {
+        painter.circle_filled(thumb, 3.5, CHROME_TEXT);
+    }
+    if (response.clicked() || response.dragged())
+        && let Some(position) = response.interact_pointer_pos()
+    {
+        return Some(((position.x - rect.left()) / rect.width()).clamp(0.0, 1.0));
+    }
+    None
+}
+
+fn volume_icon(painter: &egui::Painter, center: egui::Pos2, volume: f32) {
+    let color = if volume > 0.0 {
+        CHROME_TEXT
+    } else {
+        CHROME_WEAK
+    };
+    let body = egui::Rect::from_min_size(
+        egui::pos2(center.x - 11.0, center.y - 3.0),
+        egui::vec2(5.0, 6.0),
+    );
+    painter.rect_filled(body, 1.0, color);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            egui::pos2(center.x - 6.0, center.y - 3.0),
+            egui::pos2(center.x - 1.0, center.y - 7.0),
+            egui::pos2(center.x - 1.0, center.y + 7.0),
+            egui::pos2(center.x - 6.0, center.y + 3.0),
+        ],
+        color,
+        egui::Stroke::NONE,
+    ));
+
+    if volume <= 0.0 {
+        let cross = egui::Stroke::new(1.6, color);
+        painter.line_segment(
+            [
+                egui::pos2(center.x + 2.0, center.y - 4.0),
+                egui::pos2(center.x + 8.0, center.y + 4.0),
+            ],
+            cross,
+        );
+        painter.line_segment(
+            [
+                egui::pos2(center.x + 8.0, center.y - 4.0),
+                egui::pos2(center.x + 2.0, center.y + 4.0),
+            ],
+            cross,
+        );
+        return;
+    }
+
+    let stroke = egui::Stroke::new(1.2, color);
+    let mut inner = Vec::new();
+    for step in 0..=6 {
+        let angle = -0.7 + step as f32 * 0.233;
+        inner.push(egui::pos2(
+            center.x + 1.0 + angle.cos() * 6.0,
+            center.y + angle.sin() * 6.0,
+        ));
+    }
+    painter.add(egui::Shape::line(inner, stroke));
+    if volume >= 0.5 {
+        let mut outer = Vec::new();
+        for step in 0..=8 {
+            let angle = -0.8 + step as f32 * 0.2;
+            outer.push(egui::pos2(
+                center.x + 1.0 + angle.cos() * 10.0,
+                center.y + angle.sin() * 10.0,
+            ));
+        }
+        painter.add(egui::Shape::line(outer, stroke));
+    }
+}
+
+fn format_duration(seconds: f64) -> String {
+    let seconds = seconds.max(0.0).round() as u64;
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    let seconds = seconds % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
 fn paragraph_offsets(heights: &[f32]) -> Vec<f32> {
     let mut offsets = Vec::with_capacity(heights.len());
     let mut top = 0.0;
@@ -3454,12 +3964,28 @@ fn paint_paragraph_highlight(
     lines: &[crate::pdf_layout::PdfLine],
     color: egui::Color32,
 ) {
+    let Some(first) = lines.first() else {
+        return;
+    };
+    let mut left = first.bounds.left;
+    let mut right = first.bounds.right;
     for line in lines {
-        painter.rect_filled(
-            pdf_rect(page, page_rect, scale, line.bounds).expand(2.0),
-            3.0,
-            color,
+        left = left.min(line.bounds.left);
+        right = right.max(line.bounds.right);
+    }
+    for line in lines {
+        let band = pdf_rect(
+            page,
+            page_rect,
+            scale,
+            PdfBox {
+                left,
+                right,
+                bottom: line.bounds.bottom,
+                top: line.bounds.top,
+            },
         );
+        painter.rect_filled(band.expand2(egui::vec2(2.0, 1.0)), 2.0, color);
     }
 }
 
@@ -3694,19 +4220,9 @@ fn step_word(
     }
 }
 
-fn voice_button_label(voice: &str) -> &str {
-    if voice == DEFAULT_VOICE_BLEND {
-        "Default blend"
-    } else if AVAILABLE_VOICES.contains(&voice) {
-        voice
-    } else {
-        "Custom blend"
-    }
-}
-
 fn voice_label(voice: &str) -> &str {
     if voice == DEFAULT_VOICE_BLEND {
-        "Default blend (eight voices)"
+        "Default"
     } else {
         voice
     }
@@ -3792,10 +4308,239 @@ fn unix_now() -> i64 {
         .unwrap_or(0)
 }
 
+impl ReaderApp {
+    fn sync_window_title(&mut self, ctx: &egui::Context) {
+        let title = self
+            .current
+            .as_ref()
+            .map(|open| open.record.title.clone())
+            .unwrap_or_else(|| "listentomyhomework".to_owned());
+        if self.window_title.as_deref() != Some(title.as_str()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.window_title = Some(title);
+        }
+    }
+
+    fn menu_items(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if ui.button("Open").clicked() {
+            self.open_dialog();
+            ui.close();
+        }
+        ui.menu_button("Recents", |ui| {
+            if self.recents.is_empty() {
+                ui.label("No recent documents.");
+            }
+            for document in self.recents.clone() {
+                let missing = !Path::new(&document.path).exists();
+                let label = if missing {
+                    format!("{} — {} (missing)", document.title, document.path)
+                } else {
+                    format!("{} — {}", document.title, document.path)
+                };
+                if ui.button(label).clicked() {
+                    self.open_recent(document);
+                    ui.close();
+                }
+            }
+        });
+        ui.separator();
+        ui.menu_button("Reading", |ui| {
+            let has_chapters = !self.chapters().is_empty();
+            if ui
+                .add_enabled(has_chapters, egui::Button::new("Previous chapter"))
+                .clicked()
+            {
+                self.move_to_adjacent_chapter(-1);
+                ui.close();
+            }
+            if ui
+                .add_enabled(has_chapters, egui::Button::new("Next chapter"))
+                .clicked()
+            {
+                self.move_to_adjacent_chapter(1);
+                ui.close();
+            }
+            if ui.button("Contents").clicked() {
+                self.open_contents();
+                ui.close();
+            }
+            if ui.button("Search").clicked() {
+                self.open_search();
+                ui.close();
+            }
+            if ui.button("Bookmarks").clicked() {
+                self.show_bookmarks = true;
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Keybindings").clicked() {
+                self.open_settings(SettingsTab::Keybinds);
+                ui.close();
+            }
+            if ui.button("Help").clicked() {
+                self.open_settings(SettingsTab::Help);
+                ui.close();
+            }
+        });
+        if ui.button("Settings").clicked() {
+            self.open_settings(SettingsTab::Model);
+            ui.close();
+        }
+        if ui.button("About").clicked() {
+            self.show_about = true;
+            ui.close();
+        }
+        if ui.button("Exit").clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn pdf_page_counter(&self) -> Option<(usize, usize)> {
+        let pdf = self
+            .current
+            .as_ref()
+            .and_then(|open| open.content.as_ref())
+            .and_then(|document| document.pdf_view())?;
+        let total = pdf.pages().len();
+        if total == 0 {
+            return None;
+        }
+        let page = self
+            .reading
+            .browse_cursor()
+            .and_then(|paragraph| pdf.page_of_paragraph(paragraph))
+            .unwrap_or(0);
+        Some((page + 1, total))
+    }
+
+    fn playback_times(&self) -> (f64, f64) {
+        if let Some(player) = self.player.as_ref() {
+            return player.timing();
+        }
+        let chars = self
+            .current
+            .as_ref()
+            .and_then(|open| open.content.as_ref())
+            .map_or(0, |document| {
+                document
+                    .paragraphs()
+                    .iter()
+                    .map(|paragraph| paragraph.chars().count())
+                    .sum()
+            });
+        let rate = SPEECH_CHARS_PER_SECOND * f64::from(self.speed_percent) / 100.0;
+        (0.0, chars as f64 / rate.max(1.0))
+    }
+
+    fn transport_bar(&mut self, ui: &mut egui::Ui) {
+        let rect = ui.max_rect();
+        let painter = ui.painter().clone();
+        let center = rect.center();
+
+        if let Some((page, total)) = self.pdf_page_counter() {
+            painter.text(
+                egui::pos2(rect.left() + 24.0, center.y),
+                egui::Align2::LEFT_CENTER,
+                format!("{page} / {total}"),
+                egui::FontId::monospace(13.0),
+                CHROME_TEXT,
+            );
+        }
+
+        let playing = self.player.as_ref().is_some_and(PlaybackPlayer::is_playing);
+        let generating = self.player.as_ref().is_some_and(PlaybackPlayer::is_busy);
+        if transport_icon(
+            ui,
+            egui::pos2(center.x - 58.0, center.y),
+            TransportIcon::Prev,
+        )
+        .clicked()
+        {
+            self.move_playback_to_adjacent_paragraph(-1);
+        }
+        if transport_icon(
+            ui,
+            egui::pos2(center.x, center.y),
+            if playing {
+                TransportIcon::Pause
+            } else {
+                TransportIcon::Play
+            },
+        )
+        .clicked()
+        {
+            self.toggle_playback();
+        }
+        if transport_icon(
+            ui,
+            egui::pos2(center.x + 58.0, center.y),
+            TransportIcon::Next,
+        )
+        .clicked()
+        {
+            self.move_playback_to_adjacent_paragraph(1);
+        }
+
+        let (elapsed, total) = self.playback_times();
+        let time = format!("{} / {}", format_duration(elapsed), format_duration(total));
+        let time_pos = egui::pos2(center.x + 112.0, center.y - 11.0);
+        painter.text(
+            time_pos,
+            egui::Align2::LEFT_CENTER,
+            &time,
+            egui::FontId::monospace(12.0),
+            if generating { CHROME_TEXT } else { CHROME_WEAK },
+        );
+
+        let seek_rect = egui::Rect::from_min_size(
+            egui::pos2(center.x + 112.0, center.y + 8.0),
+            egui::vec2(190.0, 14.0),
+        );
+        let fraction = if total > 0.0 {
+            (elapsed / total).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if let Some(fraction) = seek_track(ui, seek_rect, fraction as f32)
+            && let Some(player) = self.player.as_mut()
+        {
+            player.seek_fraction(fraction as f64);
+        }
+
+        let voice_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 360.0, center.y - 14.0),
+            egui::vec2(72.0, 28.0),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(voice_rect), |ui| {
+            self.voice_menu(ui);
+        });
+
+        let volume_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 256.0, center.y - 10.0),
+            egui::vec2(160.0, 20.0),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(volume_rect), |ui| {
+            ui.spacing_mut().slider_width = 108.0;
+            ui.add_sized(
+                volume_rect.size(),
+                egui::Slider::new(&mut self.volume, 0.0..=1.0)
+                    .show_value(false)
+                    .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
+            );
+        });
+        volume_icon(
+            ui.painter(),
+            egui::pos2(rect.right() - 276.0, center.y),
+            self.volume,
+        );
+    }
+}
+
 impl eframe::App for ReaderApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let frame_started = Instant::now();
         let ctx = ui.ctx().clone();
+        self.sync_window_title(&ctx);
 
         self.keys_blocked = false;
         let was_capturing = self.capturing.is_some();
@@ -3941,23 +4686,74 @@ impl eframe::App for ReaderApp {
             }
         }
 
-        ctx.set_visuals(if self.reading.is_dark() {
-            egui::Visuals::dark()
-        } else {
-            egui::Visuals::light()
-        });
+        let mut visuals = egui::Visuals::dark();
+        visuals.panel_fill = CHROME;
+        visuals.window_fill = CHROME;
+        visuals.extreme_bg_color = SURROUND;
+        visuals.override_text_color = Some(CHROME_TEXT);
+        ctx.set_visuals(visuals);
 
-        egui::Panel::top("menu_bar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.menu_button("Menu", |ui| {
-                    if ui.button("Open").clicked() {
-                        self.open_dialog();
-                        ui.close();
-                    }
-                    ui.menu_button("Recents", |ui| {
-                        if self.recents.is_empty() {
-                            ui.label("No recent documents.");
-                        }
+        egui::Panel::top("top_bar")
+            .exact_size(38.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(CHROME)
+                    .inner_margin(egui::Margin::symmetric(12, 5)),
+            )
+            .show(ui, |ui| {
+                let response = burger_button(ui);
+                egui::Popup::menu(&response)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+                    .show(|ui| {
+                        self.menu_items(ui, &ctx);
+                    });
+            });
+
+        egui::Panel::bottom("transport_bar")
+            .exact_size(TRANSPORT_HEIGHT)
+            .frame(egui::Frame::NONE.fill(CHROME))
+            .show(ui, |ui| {
+                self.transport_bar(ui);
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(SURROUND))
+            .show(ui, |ui| {
+                if let Some(error) = &self.error {
+                    ui.colored_label(egui::Color32::from_rgb(0xff, 0x76, 0x76), error);
+                }
+                if let Some(notice) = &self.notice {
+                    ui.colored_label(egui::Color32::from_rgb(0x8f, 0xd6, 0x8f), notice);
+                }
+
+                if self
+                    .current
+                    .as_ref()
+                    .is_some_and(|open| open.content.is_some())
+                {
+                    self.reading_view(ui);
+                } else if let Some(open) = &self.current {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(80.0);
+                        ui.heading(&open.record.title);
+                        ui.label(&open.record.path);
+                    });
+                } else if self.recents.is_empty() {
+                    ui.centered_and_justified(|ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.label("Open a document to begin.");
+                            if ui.button("Open document…").clicked() {
+                                self.open_dialog();
+                            }
+                        });
+                    });
+                } else {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(60.0);
+                        ui.heading("Recents");
+                    });
+                    ui.add_space(12.0);
+                    ui.vertical_centered(|ui| {
                         for document in self.recents.clone() {
                             let missing = !Path::new(&document.path).exists();
                             let label = if missing {
@@ -3967,129 +4763,11 @@ impl eframe::App for ReaderApp {
                             };
                             if ui.button(label).clicked() {
                                 self.open_recent(document);
-                                ui.close();
                             }
                         }
                     });
-                    ui.separator();
-                    let has_chapters = !self.chapters().is_empty();
-                    if ui
-                        .add_enabled(has_chapters, egui::Button::new("Previous chapter"))
-                        .clicked()
-                    {
-                        self.move_to_adjacent_chapter(-1);
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(has_chapters, egui::Button::new("Next chapter"))
-                        .clicked()
-                    {
-                        self.move_to_adjacent_chapter(1);
-                        ui.close();
-                    }
-                    if ui.button("Contents").clicked() {
-                        self.open_contents();
-                        ui.close();
-                    }
-                    if ui.button("Search").clicked() {
-                        self.open_search();
-                        ui.close();
-                    }
-                    if ui.button("Bookmarks").clicked() {
-                        self.show_bookmarks = true;
-                        ui.close();
-                    }
-                    if ui.button("Keybindings").clicked() {
-                        self.open_settings(SettingsTab::Keybinds);
-                        ui.close();
-                    }
-                    if ui.button("Help").clicked() {
-                        self.open_settings(SettingsTab::Help);
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button("Settings").clicked() {
-                        self.open_settings(SettingsTab::Model);
-                        ui.close();
-                    }
-                    if ui.button("About").clicked() {
-                        self.show_about = true;
-                        ui.close();
-                    }
-                    if ui.button("Exit").clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                });
-                ui.heading("listentomyhomework");
+                }
             });
-        });
-
-        egui::Panel::bottom("playbar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("Prev").clicked() {
-                    self.move_playback_to_adjacent_paragraph(-1);
-                }
-                let playing = self.player.as_ref().is_some_and(PlaybackPlayer::is_playing);
-                let label = if playing { "Pause" } else { "Play" };
-                if ui.button(label).clicked() {
-                    self.toggle_playback();
-                }
-                if ui.button("Next").clicked() {
-                    self.move_playback_to_adjacent_paragraph(1);
-                }
-                self.voice_menu(ui);
-                ui.separator();
-                ui.spacing_mut().slider_width = 120.0;
-                ui.add(
-                    egui::Slider::new(&mut self.volume, 0.0..=1.0)
-                        .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
-                );
-            });
-        });
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            if let Some(error) = &self.error {
-                ui.colored_label(egui::Color32::RED, error);
-                ui.separator();
-            }
-            if let Some(notice) = &self.notice {
-                ui.colored_label(egui::Color32::GREEN, notice);
-                ui.separator();
-            }
-
-            if self
-                .current
-                .as_ref()
-                .is_some_and(|open| open.content.is_some())
-            {
-                self.reading_view(ui);
-            } else if let Some(open) = &self.current {
-                ui.heading(&open.record.title);
-                ui.label(&open.record.path);
-            } else if self.recents.is_empty() {
-                ui.centered_and_justified(|ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.label("Open a document to begin.");
-                        if ui.button("Open document…").clicked() {
-                            self.open_dialog();
-                        }
-                    });
-                });
-            } else {
-                ui.heading("Recents");
-                for document in self.recents.clone() {
-                    let missing = !Path::new(&document.path).exists();
-                    let label = if missing {
-                        format!("{} — {} (missing)", document.title, document.path)
-                    } else {
-                        format!("{} — {}", document.title, document.path)
-                    };
-                    if ui.button(label).clicked() {
-                        self.open_recent(document);
-                    }
-                }
-            }
-        });
 
         if self.show_about {
             let mut open_licenses = false;
@@ -4332,16 +5010,9 @@ mod tests {
 
     #[test]
     fn the_voice_menu_labels_default_single_and_custom_choices() {
-        assert_eq!(voice_button_label(DEFAULT_VOICE_BLEND), "Default blend");
-        assert_eq!(
-            voice_label(DEFAULT_VOICE_BLEND),
-            "Default blend (eight voices)"
-        );
-        assert_eq!(voice_button_label("af_heart"), "af_heart");
-        assert_eq!(
-            voice_button_label("af_heart(0.5)+am_onyx(0.5)"),
-            "Custom blend"
-        );
+        assert_eq!(VOICE_TRIGGER, "Voice");
+        assert_eq!(voice_label(DEFAULT_VOICE_BLEND), "Default");
+        assert_eq!(voice_label("af_heart"), "af_heart");
     }
 
     #[test]
@@ -4393,7 +5064,7 @@ mod tests {
     fn page_offsets_include_the_gap_between_pages() {
         let offsets = page_offsets(&[100.0, 50.0]);
 
-        assert_eq!(offsets, vec![0.0, 124.0]);
+        assert_eq!(offsets, vec![0.0, 144.0]);
     }
 
     #[test]
@@ -4594,6 +5265,7 @@ mod tests {
                         rect,
                         font_size,
                         false,
+                        page_style(false),
                         EpubHighlights::default(),
                     );
 

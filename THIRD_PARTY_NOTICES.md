@@ -24,6 +24,13 @@ Transitive Rust dependencies are pinned in `Cargo.lock`. The complete notice
 set for a release is generated from that lockfile during packaging. `hound`
 is a test-only dev-dependency and is not distributed.
 
+## Bundled fonts
+
+Liberation Serif Regular, Bold, Italic, and Bold Italic are embedded in the
+binary for the reading view. They are licensed under the SIL Open Font License
+1.1; the license text is in `assets/fonts/LICENSE` and is copied into the
+release package as `licenses/LiberationSerif-OFL.txt`.
+
 ## Planned bundled assets
 
 These are not bundled yet. Each entry must gain a confirmed license before the

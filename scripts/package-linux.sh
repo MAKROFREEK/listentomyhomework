@@ -29,6 +29,7 @@ mkdir -p "$output" "$stage/licenses"
 install -m 0755 "$binary" "$stage/listentomyhomework"
 cp "$root/LICENSE" "$stage/LICENSE"
 cp "$root/THIRD_PARTY_NOTICES.md" "$stage/THIRD_PARTY_NOTICES.md"
+install -m 0644 "$root/assets/fonts/LICENSE" "$stage/licenses/LiberationSerif-OFL.txt"
 
 pdfium_runtime="${PDFIUM_RUNTIME_DIR:-$root/target/pdfium}"
 if [[ ! -f "$pdfium_runtime/lib/libpdfium.so" ]]; then

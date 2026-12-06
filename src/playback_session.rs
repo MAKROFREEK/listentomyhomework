@@ -18,6 +18,12 @@ use crate::tts_worker::{TtsError, TtsJob, TtsRequest, TtsWorker};
 const GENERATION_AHEAD: usize = 6;
 /// Blocks decoded and queued beyond the block being heard.
 const DECODED_AHEAD: usize = 2;
+/// Rough speech pace used for the transport clock before audio exists.
+const SPEECH_CHARS_PER_SECOND: f64 = 13.75;
+
+fn speech_chars_per_second(speed_percent: u16) -> f64 {
+    SPEECH_CHARS_PER_SECOND * f64::from(speed_percent) / 100.0
+}
 
 /// One TTS block in playback order, with its place in the visual paragraph.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +77,10 @@ pub struct PlaybackPlayer {
     paused: bool,
     /// False until the first decoded block reaches the prebuffer threshold.
     started: bool,
+    /// Character offset of the block being heard. Used for the transport clock.
+    chars_before: usize,
+    /// Total speech characters in the schedule.
+    total_chars: usize,
     /// False until the queue reports a position inside the new timeline.
     /// Guards against reading the previous session's final position.
     position_valid: bool,
@@ -105,6 +115,8 @@ impl PlaybackPlayer {
             paused: false,
             started: false,
             position_valid: false,
+            chars_before: 0,
+            total_chars: 0,
             state: State::Idle,
         }
     }
@@ -127,6 +139,11 @@ impl PlaybackPlayer {
         };
 
         self.schedule = schedule;
+        self.total_chars = self
+            .schedule
+            .iter()
+            .map(|block| block.text.chars().count())
+            .sum();
         self.content_hash = content_hash.to_owned();
         self.voice = voice.to_owned();
         self.speed_percent = speed_percent;
@@ -292,6 +309,45 @@ impl PlaybackPlayer {
         self.output.position_seconds()
     }
 
+    /// Estimated elapsed and total speech time for the transport clock. The
+    /// estimate is character based; the elapsed side adds the consumed audio in
+    /// the current block so it still advances between block boundaries.
+    pub fn timing(&self) -> (f64, f64) {
+        let rate = speech_chars_per_second(self.speed_percent);
+        let total = self.total_chars as f64 / rate.max(1.0);
+        if self.state == State::Finished {
+            return (total, total);
+        }
+        let consumed =
+            if matches!(self.state, State::Playing | State::Paused) && self.position_valid {
+                self.output.position_seconds()
+            } else {
+                0.0
+            };
+        let elapsed = self.chars_before as f64 / rate.max(1.0) + consumed;
+        (elapsed.min(total), total)
+    }
+
+    /// Seeks to a fraction of the document, choosing the block that contains
+    /// that character offset. Keeps the paused state.
+    pub fn seek_fraction(&mut self, fraction: f64) {
+        if self.schedule.is_empty() || self.total_chars == 0 {
+            return;
+        }
+        let target = (self.total_chars as f64 * fraction.clamp(0.0, 1.0)) as usize;
+        let mut chars = 0;
+        let mut index = self.schedule.len() - 1;
+        for (candidate, block) in self.schedule.iter().enumerate() {
+            chars += block.text.chars().count();
+            if target < chars {
+                index = candidate;
+                break;
+            }
+        }
+        let was_paused = self.state == State::Paused;
+        self.rewind(index, 0.0, None, was_paused);
+    }
+
     /// Audio seconds per wall second for the most recent synthesis request.
     pub fn real_time_factor(&self) -> Option<f64> {
         self.worker.real_time_factor()
@@ -302,6 +358,10 @@ impl PlaybackPlayer {
         self.output.clear();
         self.timeline = Timeline::new();
         self.queued.clear();
+        self.chars_before = self.schedule[..block.min(self.schedule.len())]
+            .iter()
+            .map(|block| block.text.chars().count())
+            .sum();
         self.next_block = block;
         self.current_block = block;
         self.start_source = source;

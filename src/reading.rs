@@ -18,7 +18,7 @@ impl Default for ReadingState {
             browse_cursor: None,
             word_cursor: None,
             zoom: 1.0,
-            dark: true,
+            dark: false,
         }
     }
 }

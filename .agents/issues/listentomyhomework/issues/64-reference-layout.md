@@ -10,7 +10,7 @@ Current state for comparison: `references/current-bad-ui.png`.
 
 **Blocked by:** 28 (playback paragraph and word highlights), 33 (playbar paragraph navigation)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 ## Layout contract
 
@@ -36,6 +36,7 @@ Current state for comparison: `references/current-bad-ui.png`.
 - [ ] Menu opens as a dropdown. Recents appears in the same dropdown surface and does not open a floating window.
 - [ ] Transport bar is centred on previous/play/next icons, with elapsed/total time, seek track, and voice control.
 - [ ] Volume slider is at the bottom right of the window.
+- [ ] A speaker icon sits at the left of the volume slider and shows a muted symbol at zero volume.
 - [ ] Page counter appears bottom left for PDFs as `92 / 151` and is absent for TXT, Markdown, and EPUB.
 - [ ] Voice trigger reads `Voice`; default choice reads `Default`.
 - [ ] Unit tests assert the new voice labels.
@@ -56,3 +57,35 @@ Revised after a user review of `references/current-bad-ui.png`. Corrections fold
 - Voice trigger reads `Voice`; the default blend reads `Default`.
 - Menu is a three-line burger icon.
 - The native window title already draws the document name, so remove the duplicate app name beside the menu.
+- Added by user request: the volume slider carries a speaker icon at its left, with a muted symbol at zero volume.
+
+2026-12-05 implementation pass:
+
+- Replaced the top bar with one dark row containing only the three-line burger.
+  The menu is a dropdown; Recents is nested in the same surface. Document actions
+  live under a `Reading` submenu.
+- Added a fixed dark transport bar: centred icon controls, monospace elapsed and
+  total time, drag-to-seek track, voice trigger reading `Voice`, and a volume
+  slider with a speaker icon at the bottom right.
+- Added the centred page card over a `#111111` surround. Text, Markdown, EPUB,
+  and PDF views share the `page_geometry` measure and card fill. The card fills
+  the viewport when content is short.
+- Added bundled Liberation Serif regular/bold/italic fonts for reader body text
+  and heading weight. The `reader-serif` and `reader-serif-bold` families are
+  registered in `ReaderApp::new_with_startup`; the OFL text ships beside them.
+- Added the PDF page counter at the bottom left (`1 / 1`) and `page_N` markers
+  between pages. The counter is absent for TXT, Markdown, and EPUB.
+- Changed the default highlight colours to `#cccccc` paragraph, `#a8bdde` word,
+  `#71a5f8` cursor, with shared opacity applied to each layer.
+- Added `PlaybackPlayer::timing` and `seek_fraction` for the transport clock and
+  draggable seek track. The clock is character-weight estimated until the
+  schedule finishes.
+- `ReaderApp::sync_window_title` puts the open document name in the native title,
+  so the top bar does not duplicate it.
+- Updated the voice label unit test to pin `Voice`, `Default`, and a single voice
+  name.
+- Manual script: `.agents/docs/manual-reference-layout.md`.
+
+`cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build` are
+clean. The manual visual match and both-theme checks are pending; the ticket
+stays claimed until the user records them.
