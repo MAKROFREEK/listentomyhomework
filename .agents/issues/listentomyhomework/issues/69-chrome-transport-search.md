@@ -6,7 +6,7 @@ Type: task
 
 **Related:** 64 (chrome overhaul baseline, implemented in `7a84b9e`).
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 ![Reading submenu and Recents](69-menu-recents.png)
 
