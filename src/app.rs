@@ -45,6 +45,9 @@ const EPUB_RULE_HEIGHT: f32 = 9.0;
 const READER_LINE_HEIGHT: f32 = 1.55;
 const PAGE_PADDING_Y: f32 = 56.0;
 const TRANSPORT_HEIGHT: f32 = 64.0;
+const TOP_BAR_HEIGHT: f32 = 38.0;
+const SIDEBAR_WIDTH: f32 = 220.0;
+const SIDEBAR_ROW_HEIGHT: f32 = 26.0;
 const TRANSPORT_MARGIN: f32 = 24.0;
 const TRANSPORT_ICON_SPACING: f32 = 58.0;
 const TRANSPORT_NARROW_ICON_SPACING: f32 = 44.0;
@@ -1509,51 +1512,92 @@ impl ReaderApp {
         let mut close = false;
 
         let screen = ctx.content_rect();
-        let width = 300.0_f32.min((screen.width() - 24.0).max(200.0));
-        // Overlay the page card only: start below the top bar and stop above
-        // the transport bar so the chrome never reflows or hides.
-        let top = screen.top() + 38.0 + 12.0;
-        let bottom = screen.bottom() - TRANSPORT_HEIGHT - 12.0;
+        let width = SIDEBAR_WIDTH.min((screen.width() - 24.0).max(160.0));
+        let top = screen.top() + TOP_BAR_HEIGHT;
+        let bottom = screen.bottom() - TRANSPORT_HEIGHT;
         let height = (bottom - top).max(120.0);
+
         egui::Area::new(egui::Id::unique("contents_sidebar"))
             .order(egui::Order::Foreground)
-            .fixed_pos(egui::pos2(screen.left() + 12.0, top))
+            .fixed_pos(egui::pos2(screen.left(), top))
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(CHROME)
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        egui::Color32::from_rgb(0x3a, 0x3a, 0x3a),
-                    ))
-                    .inner_margin(12)
+                    .inner_margin(10)
                     .show(ui, |ui| {
-                        ui.set_width(width - 24.0);
+                        ui.set_width(width - 20.0);
+                        ui.set_min_height(height - 20.0);
                         ui.horizontal(|ui| {
                             ui.heading("Contents");
-                            if ui.small_button("Close").clicked() {
-                                close = true;
-                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("Close").clicked() {
+                                        close = true;
+                                    }
+                                },
+                            );
                         });
                         ui.separator();
                         if chapters.is_empty() {
                             ui.label("No chapters in this document.");
-                            return;
-                        }
-                        egui::ScrollArea::vertical()
-                            .max_height(height - 80.0)
-                            .show(ui, |ui| {
-                                for (index, chapter) in chapters.iter().enumerate() {
-                                    let active = chapter_is_current(&chapters, index, current);
-                                    ui.horizontal(|ui| {
-                                        ui.add_space(chapter.depth as f32 * 14.0);
-                                        if ui.selectable_label(active, &chapter.title).clicked() {
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .max_height(height - 68.0)
+                                .show(ui, |ui| {
+                                    for (index, chapter) in chapters.iter().enumerate() {
+                                        let active = chapter_is_current(&chapters, index, current);
+                                        let (row, response) = ui.allocate_exact_size(
+                                            egui::vec2(ui.available_width(), SIDEBAR_ROW_HEIGHT),
+                                            egui::Sense::click(),
+                                        );
+                                        if response.hovered() {
+                                            ui.painter().rect_filled(
+                                                row,
+                                                0.0,
+                                                egui::Color32::from_rgba_unmultiplied(
+                                                    255, 255, 255, 10,
+                                                ),
+                                            );
+                                        }
+                                        if active {
+                                            ui.painter().rect_filled(
+                                                row,
+                                                0.0,
+                                                egui::Color32::from_rgba_unmultiplied(
+                                                    0x2d, 0x73, 0xeb, 60,
+                                                ),
+                                            );
+                                        }
+                                        ui.painter().text(
+                                            row.left_center()
+                                                + egui::vec2(
+                                                    10.0 + chapter.depth as f32 * 12.0,
+                                                    0.0,
+                                                ),
+                                            egui::Align2::LEFT_CENTER,
+                                            &chapter.title,
+                                            egui::FontId::proportional(14.0),
+                                            if active { CHROME_TEXT } else { CHROME_WEAK },
+                                        );
+                                        if response.clicked() {
                                             selected = Some(index);
                                         }
-                                    });
-                                }
-                            });
+                                    }
+                                });
+                        }
                     });
             });
+
+        let border_x = screen.left() + width;
+        ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("contents_sidebar_border"),
+        ))
+        .line_segment(
+            [egui::pos2(border_x, top), egui::pos2(border_x, bottom)],
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(0x3a, 0x3a, 0x3a)),
+        );
 
         if close {
             self.show_chapters = false;
@@ -1562,6 +1606,7 @@ impl ReaderApp {
             self.jump_to_chapter(chapter_position(chapter.target));
         }
     }
+
     fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.show_settings {
             return;
@@ -1979,11 +2024,11 @@ impl ReaderApp {
                                     "Default: {default_threads} threads (physical cores minus \
                                      one for the UI and audio)."
                                 ));
+                                let presets = [25, 50, 75, 100]
+                                    .map(|percent| (percent, thread_preset_count(default_threads, percent)));
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label("Presets:");
-                                    for percent in [25, 50, 75, 100] {
-                                        let count =
-                                            thread_preset_count(default_threads, percent);
+                                    for (percent, count) in presets {
                                         if ui
                                             .selectable_label(
                                                 threads == count,
@@ -1996,31 +2041,15 @@ impl ReaderApp {
                                         }
                                     }
                                 });
-                                let response = ui.add(
-                                    egui::Slider::new(
-                                        &mut threads,
-                                        1..=crate::kokoro::MAX_INTRA_THREADS,
-                                    )
-                                    .text("Inference threads (manual override)"),
-                                );
-                                if response.changed() {
-                                    save_threads = true;
-                                }
+                                let custom = !presets.iter().any(|(_, count)| *count == threads);
                                 ui.label(format!(
-                                    "Configured: {threads} threads; default: {default_threads}."
+                                    "Configured: {threads} threads{}; default: {default_threads}.",
+                                    if custom { " (custom)" } else { "" }
                                 ));
                                 if let Some(active) = active_threads {
                                     ui.label(format!("Active in this session: {active} threads"));
                                 } else {
                                     ui.label("Active in this session: model not loaded");
-                                }
-                                if ui
-                                    .button("Use default thread count")
-                                    .on_hover_text("Applies the next time the model loads.")
-                                    .clicked()
-                                {
-                                    threads = default_threads;
-                                    save_threads = true;
                                 }
                                 if active_threads.is_some() {
                                     ui.label(
@@ -2990,7 +3019,7 @@ impl ReaderApp {
                             page_rect,
                             scale,
                             &page_paragraph.lines,
-                            highlight_settings.paragraph_color_for(dark),
+                            highlight_settings.pdf_paragraph_color(dark),
                         );
                     }
 
@@ -3010,7 +3039,7 @@ impl ReaderApp {
                             scale,
                             pdf.paragraph_sources(paragraph),
                             range,
-                            highlight_settings.word_color_for(dark),
+                            highlight_settings.pdf_word_color(dark),
                         );
                     }
 
@@ -4889,7 +4918,7 @@ impl eframe::App for ReaderApp {
         ctx.set_visuals(visuals);
 
         egui::Panel::top("top_bar")
-            .exact_size(38.0)
+            .exact_size(TOP_BAR_HEIGHT)
             .frame(
                 egui::Frame::NONE
                     .fill(CHROME)

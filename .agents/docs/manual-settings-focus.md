@@ -54,5 +54,5 @@ Fixture: `tests/fixtures/manual-reading.txt`.
 
 ## Result
 
-Record the outcome here after running the check. Do not mark it passed without
-the user's report.
+Passed on `c2bce52` (2026-12-05, user report: "manual-settings-focus passes").
+

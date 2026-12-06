@@ -150,6 +150,18 @@ impl HighlightSettings {
     pub fn cursor_color_for(self, dark: bool) -> egui::Color32 {
         self.cursor.color32_for_page(self.opacity, dark, 0.60)
     }
+
+    /// PDF text lives inside the raster image, so a highlight paints on top of
+    /// it. These bands use a fraction of the stored opacity so the source text
+    /// stays readable; the stored colours and opacity are not rewritten.
+    pub fn pdf_paragraph_color(self, dark: bool) -> egui::Color32 {
+        self.paragraph
+            .color32_for_page(self.opacity * 0.20, dark, 0.40)
+    }
+
+    pub fn pdf_word_color(self, dark: bool) -> egui::Color32 {
+        self.word.color32_for_page(self.opacity * 0.40, dark, 0.50)
+    }
 }
 
 #[cfg(test)]
@@ -248,6 +260,17 @@ mod tests {
         assert_eq!(settings.word, Rgb::new(0xa8, 0xbd, 0xde));
         assert_eq!(settings.cursor, Rgb::new(0x71, 0xa5, 0xf8));
         assert_eq!(settings.opacity, 1.0);
+        assert_eq!(settings, HighlightSettings::default());
+    }
+
+    #[test]
+    fn pdf_highlights_leave_raster_text_readable() {
+        let settings = HighlightSettings::default();
+        let paragraph = settings.pdf_paragraph_color(false);
+        let word = settings.pdf_word_color(false);
+
+        assert!(paragraph.a() < word.a());
+        assert!(word.a() < 255);
         assert_eq!(settings, HighlightSettings::default());
     }
 

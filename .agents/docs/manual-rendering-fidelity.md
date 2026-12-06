@@ -52,6 +52,9 @@ Fixtures:
    - The paragraph highlight is one clean rounded band per line.
    - The word highlight is one filled box over the word, split only when it
      wraps. No per-glyph fragment outlines appear.
+   - In a PDF, the paragraph band is very light and the word band is stronger,
+     so the PDFium raster text stays readable under both. The browse cursor
+     keeps one outline per source line.
 2. Press `t` to switch to the dark page.
    - Paragraph, word, and cursor highlights stay distinct and the text stays
      readable.
@@ -70,5 +73,7 @@ Fixtures:
 
 ## Result
 
-Record the outcome here after running the check. Do not mark it passed without
-the user's report.
+First pass on `727ddb7`: TXT, EPUB, and Markdown passed; PDF failed because
+opaque highlight fills covered the raster text. PDF compositing now uses 20% of
+the stored opacity for paragraph bands and 40% for word bands. Re-check the PDF
+sections on the final build. Do not mark it passed without the user's report.

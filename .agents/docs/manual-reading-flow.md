@@ -27,10 +27,13 @@ Fixture: `tests/fixtures/manual-reading.txt` (or any chaptered EPUB/Markdown).
 ## Contents sidebar
 
 1. Press `c`.
-   - A Contents sidebar overlays the left side of the page card.
+   - A 220 px Contents sidebar is flush with the left edge, between the top bar
+     and the transport bar.
    - The page card does not reflow or move.
-   - The chapter containing the cursor is marked.
-2. Press Escape.
+   - The sidebar has a compact Contents header and Close button; no chapter
+     icons or three-dot menus.
+   - The chapter containing the cursor has a full-width blue selected row.
+2. Press Escape or the Close button.
    - The sidebar closes; reader shortcuts work again.
 3. Press `c`, then click a different chapter.
    - The view jumps to that chapter and the sidebar closes.
@@ -52,9 +55,13 @@ Fixture: `tests/fixtures/manual-reading.txt` (or any chaptered EPUB/Markdown).
 - Escape closes the sidebar.
 - Chapter selection jumps and closes the sidebar.
 - The sidebar overlays the page card without reflowing it.
-- Opening Settings, Search, or Bookmarks closes Contents.
+- Opening Settings, Search, Bookmarks, or About closes Contents.
+- The sidebar is flush left at 220 px with no icons or row menus.
 
 ## Result
 
-Record the outcome here after running the check. Do not mark it passed without
-the user's report.
+The wheel override, sidebar behaviour, Escape close, remap, and chapter jump
+passed on `727ddb7` (2026-12-05, user report). The sidebar was then restyled to
+the flush-left 220 px layout in the same manual: re-check the geometry and the
+full-width selected row on the final build. Do not mark it passed without the
+user's report.
