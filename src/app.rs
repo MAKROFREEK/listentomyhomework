@@ -383,6 +383,7 @@ pub struct ReaderApp {
     player: Option<PlaybackPlayer>,
     scroll_offset: f32,
     follow_direction: i8,
+    follow_suspended: bool,
     line_edge: Option<LineEdge>,
     recents: Vec<DocumentRecord>,
     bookmarks: Vec<BookmarkRow>,
@@ -407,6 +408,7 @@ pub struct ReaderApp {
     epub_layout_font_size: f32,
     epub_layout_width: f32,
     pdf_textures: HashMap<usize, egui::TextureHandle>,
+    pdf_texture_width: f32,
     window_title: Option<String>,
 }
 
@@ -441,6 +443,7 @@ impl Default for ReaderApp {
             player: None,
             scroll_offset: 0.0,
             follow_direction: 0,
+            follow_suspended: false,
             line_edge: None,
             recents: Vec::new(),
             bookmarks: Vec::new(),
@@ -465,6 +468,7 @@ impl Default for ReaderApp {
             epub_layout_font_size: 0.0,
             epub_layout_width: 0.0,
             pdf_textures: HashMap::new(),
+            pdf_texture_width: 0.0,
             window_title: None,
         }
     }
@@ -479,6 +483,11 @@ impl ReaderApp {
     /// records its elapsed time and closes the window so the run is scriptable.
     pub fn new_with_startup(cc: &eframe::CreationContext<'_>, startup: Option<Instant>) -> Self {
         install_reader_fonts(&cc.egui_ctx);
+        // Zoom belongs to the reading content. egui's global UI zoom would
+        // scale the chrome and transport bars, so keep it off and route
+        // Ctrl+wheel / zoom keys through `ReadingState::zoom_by`.
+        cc.egui_ctx
+            .options_mut(|options| options.zoom_with_keyboard = false);
         let mut app = Self {
             startup,
             ..Self::default()
@@ -872,6 +881,7 @@ impl ReaderApp {
         self.search.open();
         self.search.refresh(&paragraphs);
         self.search_focus = true;
+        self.show_chapters = false;
         self.selection = None;
     }
 
@@ -1237,6 +1247,7 @@ impl ReaderApp {
                 self.reading.open(count);
                 self.scroll_offset = 0.0;
                 self.follow_direction = 0;
+                self.follow_suspended = false;
                 self.show_chapters = false;
                 self.paragraph_heights.clear();
                 self.layout_font_size = 0.0;
@@ -1245,6 +1256,7 @@ impl ReaderApp {
                 self.epub_layout_font_size = 0.0;
                 self.epub_layout_width = 0.0;
                 self.pdf_textures.clear();
+                self.pdf_texture_width = 0.0;
                 self.current = Some(OpenDocument { record, content });
                 self.reload_bookmarks();
             }
@@ -1351,6 +1363,7 @@ impl ReaderApp {
 
         self.reading.set_cursor(paragraph, None);
         self.follow_direction = 0;
+        self.follow_suspended = false;
         self.show_chapters = false;
     }
 
@@ -1479,42 +1492,76 @@ impl ReaderApp {
         self.show_settings = false;
         self.capturing = None;
         self.keybind_error = None;
+        self.search.close();
+        self.show_bookmarks = false;
+        self.show_about = false;
+        self.show_licenses = false;
     }
 
-    fn chapter_overlay(&mut self, ctx: &egui::Context) {
+    fn chapter_sidebar(&mut self, ctx: &egui::Context) {
         let chapters = self.chapters().to_vec();
-        let mut open = self.show_chapters;
+        let current = self
+            .current
+            .as_ref()
+            .and_then(|open| open.content.as_deref())
+            .and_then(|document| self.current_chapter_position(document));
         let mut selected = None;
+        let mut close = false;
 
-        egui::Window::new("Contents")
-            .open(&mut open)
-            .resizable(false)
-            .default_width(420.0)
+        let screen = ctx.content_rect();
+        let width = 300.0_f32.min((screen.width() - 24.0).max(200.0));
+        // Overlay the page card only: start below the top bar and stop above
+        // the transport bar so the chrome never reflows or hides.
+        let top = screen.top() + 38.0 + 12.0;
+        let bottom = screen.bottom() - TRANSPORT_HEIGHT - 12.0;
+        let height = (bottom - top).max(120.0);
+        egui::Area::new(egui::Id::unique("contents_sidebar"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(screen.left() + 12.0, top))
             .show(ctx, |ui| {
-                if chapters.is_empty() {
-                    ui.label("No chapters in this document.");
-                    return;
-                }
-                egui::ScrollArea::vertical()
-                    .max_height(480.0)
+                egui::Frame::NONE
+                    .fill(CHROME)
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        egui::Color32::from_rgb(0x3a, 0x3a, 0x3a),
+                    ))
+                    .inner_margin(12)
                     .show(ui, |ui| {
-                        for (index, chapter) in chapters.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                ui.add_space(chapter.depth as f32 * 16.0);
-                                if ui.selectable_label(false, &chapter.title).clicked() {
-                                    selected = Some(index);
+                        ui.set_width(width - 24.0);
+                        ui.horizontal(|ui| {
+                            ui.heading("Contents");
+                            if ui.small_button("Close").clicked() {
+                                close = true;
+                            }
+                        });
+                        ui.separator();
+                        if chapters.is_empty() {
+                            ui.label("No chapters in this document.");
+                            return;
+                        }
+                        egui::ScrollArea::vertical()
+                            .max_height(height - 80.0)
+                            .show(ui, |ui| {
+                                for (index, chapter) in chapters.iter().enumerate() {
+                                    let active = chapter_is_current(&chapters, index, current);
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(chapter.depth as f32 * 14.0);
+                                        if ui.selectable_label(active, &chapter.title).clicked() {
+                                            selected = Some(index);
+                                        }
+                                    });
                                 }
                             });
-                        }
                     });
             });
 
-        self.show_chapters = open;
+        if close {
+            self.show_chapters = false;
+        }
         if let Some(chapter) = selected.and_then(|index| chapters.get(index)) {
             self.jump_to_chapter(chapter_position(chapter.target));
         }
     }
-
     fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.show_settings {
             return;
@@ -1649,8 +1696,9 @@ impl ReaderApp {
                                         ui.add_space(8.0);
                                         ui.label(
                                             "Use [ and ] for chapters, / to search, and m to \
-                                             toggle a bookmark. Open the burger menu for Contents, \
-                                             Bookmarks, Settings, and About.",
+                                             toggle a bookmark. Press c for the Contents \
+                                             sidebar. Open the burger menu for Bookmarks, \
+                                             Settings, and About.",
                                         );
                                         ui.add_space(8.0);
                                         ui.label(
@@ -1927,22 +1975,44 @@ impl ReaderApp {
 
                                 ui.separator();
                                 ui.heading("Performance");
+                                ui.label(format!(
+                                    "Default: {default_threads} threads (physical cores minus \
+                                     one for the UI and audio)."
+                                ));
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label("Presets:");
+                                    for percent in [25, 50, 75, 100] {
+                                        let count =
+                                            thread_preset_count(default_threads, percent);
+                                        if ui
+                                            .selectable_label(
+                                                threads == count,
+                                                format!("{percent}% — {count} threads"),
+                                            )
+                                            .clicked()
+                                        {
+                                            threads = count;
+                                            save_threads = true;
+                                        }
+                                    }
+                                });
                                 let response = ui.add(
                                     egui::Slider::new(
                                         &mut threads,
                                         1..=crate::kokoro::MAX_INTRA_THREADS,
                                     )
-                                    .text("Inference threads"),
+                                    .text("Inference threads (manual override)"),
                                 );
                                 if response.changed() {
                                     save_threads = true;
                                 }
                                 ui.label(format!(
-                                    "Default is {default_threads}: physical cores minus one, \
-                                     capped at eight."
+                                    "Configured: {threads} threads; default: {default_threads}."
                                 ));
                                 if let Some(active) = active_threads {
-                                    ui.label(format!("Active in this session: {active}"));
+                                    ui.label(format!("Active in this session: {active} threads"));
+                                } else {
+                                    ui.label("Active in this session: model not loaded");
                                 }
                                 if ui
                                     .button("Use default thread count")
@@ -2100,6 +2170,9 @@ impl ReaderApp {
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
         let snap_to_spoken =
             self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
+        if snap_to_spoken || reading_wheel_scrolled(ui) {
+            self.follow_suspended = !snap_to_spoken;
+        }
         let Some(document) = self.current.as_ref().and_then(|open| open.content.as_ref()) else {
             return;
         };
@@ -2114,7 +2187,8 @@ impl ReaderApp {
         let font_size = self.reading.font_size();
         let row_height = font_size * READER_LINE_HEIGHT;
         let (page_width, layout_width) = page_geometry(ui.available_width());
-        let style = page_style(self.reading.is_dark());
+        let dark = self.reading.is_dark();
+        let style = page_style(dark);
         let chapters = self.chapters().to_vec();
         let header = chapter_title_at(&chapters, browse_cursor)
             .map(str::to_owned)
@@ -2162,6 +2236,7 @@ impl ReaderApp {
         .max(ui.available_height());
 
         if scroll_request.is_none()
+            && !self.follow_suspended
             && let Some(cursor) = browse_cursor
             && let (Some(&top), Some(&height)) = (offsets.get(cursor), heights.get(cursor))
             && let Some(offset) = follow_scroll(
@@ -2220,9 +2295,9 @@ impl ReaderApp {
                     .then_some(word_cursor)
                     .flatten()
                     .and_then(|word| words.get(word).cloned());
-                let accent = self.highlight.cursor_color();
-                let paragraph_color = self.highlight.paragraph_color();
-                let word_color = self.highlight.word_color();
+                let accent = self.highlight.cursor_color_for(dark);
+                let paragraph_color = self.highlight.paragraph_color_for(dark);
+                let word_color = self.highlight.word_color_for(dark);
                 let playback = highlight
                     .as_ref()
                     .filter(|highlight| highlight.paragraph == index);
@@ -2411,6 +2486,9 @@ impl ReaderApp {
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
         let snap_to_spoken =
             self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
+        if snap_to_spoken || reading_wheel_scrolled(ui) {
+            self.follow_suspended = !snap_to_spoken;
+        }
         let Some(epub) = self
             .current
             .as_ref()
@@ -2430,7 +2508,8 @@ impl ReaderApp {
         let font_size = self.reading.font_size();
         let row_height = font_size * READER_LINE_HEIGHT;
         let (page_width, layout_width) = page_geometry(ui.available_width());
-        let style = page_style(self.reading.is_dark());
+        let dark = self.reading.is_dark();
+        let style = page_style(dark);
         let chapters = self.chapters().to_vec();
         let header = chapter_title_at(&chapters, browse_cursor)
             .map(str::to_owned)
@@ -2497,6 +2576,7 @@ impl ReaderApp {
         .max(ui.available_height());
 
         if scroll_request.is_none()
+            && !self.follow_suspended
             && let Some(cursor) = browse_cursor
             && let Some(block) = blocks
                 .iter()
@@ -2595,9 +2675,9 @@ impl ReaderApp {
                         selection: selection_range,
                         search: search_ranges,
                         active_search,
-                        paragraph_color: highlight_settings.paragraph_color(),
-                        word_color: highlight_settings.word_color(),
-                        cursor_color: highlight_settings.cursor_color(),
+                        paragraph_color: highlight_settings.paragraph_color_for(dark),
+                        word_color: highlight_settings.word_color_for(dark),
+                        cursor_color: highlight_settings.cursor_color_for(dark),
                     },
                 );
 
@@ -2635,7 +2715,7 @@ impl ReaderApp {
                         ui.painter().rect_stroke(
                             outline.expand(1.0),
                             1.0,
-                            egui::Stroke::new(1.0, highlight_settings.cursor_color()),
+                            egui::Stroke::new(1.0, highlight_settings.cursor_color_for(dark)),
                             egui::StrokeKind::Inside,
                         );
                     }
@@ -2697,10 +2777,14 @@ impl ReaderApp {
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
         let snap_to_spoken =
             self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
+        if snap_to_spoken || reading_wheel_scrolled(ui) {
+            self.follow_suspended = !snap_to_spoken;
+        }
         let zoom = self.reading.zoom();
         let (card_width, _) = page_geometry(ui.available_width());
         let page_width = (card_width * zoom).max(1.0);
-        let style = page_style(self.reading.is_dark());
+        let dark = self.reading.is_dark();
+        let style = page_style(dark);
         let viewport_height = ui.available_height();
         let last_page = {
             let Some(pdf) = self
@@ -2774,6 +2858,7 @@ impl ReaderApp {
         .max(viewport_height);
 
         if scroll_request.is_none()
+            && !self.follow_suspended
             && let Some(cursor) = browse_cursor
             && let Some(page_index) = pdf.page_of_paragraph(cursor)
             && let (Some(&top), Some(&height)) =
@@ -2793,7 +2878,7 @@ impl ReaderApp {
 
         let content_width = (page_width + READING_PADDING * 2.0).max(ui.available_width());
         let page_left = ((content_width - page_width) / 2.0).max(0.0);
-        let accent = highlight_settings.cursor_color();
+        let accent = highlight_settings.cursor_color_for(dark);
 
         if !pdf.has_text() {
             ui.heading("No text found");
@@ -2804,6 +2889,15 @@ impl ReaderApp {
             ui.separator();
         }
 
+        let target_width = (page_width * ui.ctx().pixels_per_point())
+            .round()
+            .clamp(1.0, 4096.0) as u32;
+        if self.pdf_texture_width != 0.0
+            && (self.pdf_texture_width - target_width as f32).abs() > 1.0
+        {
+            self.pdf_textures.clear();
+        }
+        self.pdf_texture_width = target_width as f32;
         let mut textures = std::mem::take(&mut self.pdf_textures);
         let mut scroll = egui::ScrollArea::both()
             .id_salt("reading_view")
@@ -2855,25 +2949,31 @@ impl ReaderApp {
                     );
                 }
 
-                if let Some(image) = page.image() {
-                    let texture = textures.entry(page.index).or_insert_with(|| {
-                        let pixels = egui::ColorImage::from_rgba_unmultiplied(
-                            [image.width as usize, image.height as usize],
-                            &image.rgba,
-                        );
-                        ui.ctx().load_texture(
-                            format!("pdf-page-{}", page.index),
-                            pixels,
-                            egui::TextureOptions::LINEAR,
-                        )
-                    });
-                    ui.painter().image(
-                        texture.id(),
-                        page_rect,
-                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                        egui::Color32::WHITE,
+                // Rasterize only pages that are on screen and cache the
+                // texture. The PDFium image keeps the source fonts, spacing,
+                // and line positions; text below is an invisible hit layer.
+                let texture = textures.entry(page.index).or_insert_with(|| {
+                    let (width, height, rgba) =
+                        match pdf.render_page_image(page.index, target_width) {
+                            Some(image) => (image.width, image.height, image.rgba),
+                            None => (1, 1, vec![255, 255, 255, 255]),
+                        };
+                    let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                        [width as usize, height as usize],
+                        &rgba,
                     );
-                }
+                    ui.ctx().load_texture(
+                        format!("pdf-page-{}", page.index),
+                        pixels,
+                        egui::TextureOptions::LINEAR,
+                    )
+                });
+                ui.painter().image(
+                    texture.id(),
+                    page_rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
                 paint_pdf_page_header(ui.painter(), page_rect, page.index, style);
 
                 for page_paragraph in &page.paragraphs {
@@ -2890,7 +2990,7 @@ impl ReaderApp {
                             page_rect,
                             scale,
                             &page_paragraph.lines,
-                            highlight_settings.paragraph_color(),
+                            highlight_settings.paragraph_color_for(dark),
                         );
                     }
 
@@ -2910,7 +3010,7 @@ impl ReaderApp {
                             scale,
                             pdf.paragraph_sources(paragraph),
                             range,
-                            highlight_settings.word_color(),
+                            highlight_settings.word_color_for(dark),
                         );
                     }
 
@@ -2941,22 +3041,6 @@ impl ReaderApp {
                             range.clone(),
                             search_highlight(active),
                         );
-                    }
-
-                    for line in &page_paragraph.lines {
-                        let font_size = (line.font_size * scale).max(1.0);
-                        let galley = ui.painter().layout(
-                            line.text.clone(),
-                            reader_font(font_size),
-                            style.text,
-                            f32::INFINITY,
-                        );
-                        let baseline = page_rect.top() + (page.height - line.baseline) * scale;
-                        let position = egui::pos2(
-                            page_rect.left() + line.bounds.left * scale,
-                            baseline - font_size,
-                        );
-                        ui.painter().galley(position, galley, style.text);
                     }
 
                     if selected {
@@ -3081,6 +3165,20 @@ impl ReaderApp {
             return None;
         }
         let input = ReadingInput::read(ui.ctx(), &self.keymap, true);
+        if input.next
+            || input.previous
+            || input.previous_chapter
+            || input.next_chapter
+            || input.word_forward
+            || input.word_back
+            || input.word_end
+            || input.first
+            || input.last
+            || input.line_start
+            || input.line_end
+        {
+            self.follow_suspended = false;
+        }
         let page_height = ui.available_height();
         if input.next {
             let before = self.reading.browse_cursor();
@@ -3609,6 +3707,17 @@ fn line_edge_word(
     }
 }
 
+/// Raw wheel input for the active reading view. A non-zero smooth delta comes
+/// from the wheel or a trackpad swipe; Ctrl+wheel arrives as a zoom event and
+/// does not suspend outline follow.
+fn reading_wheel_scrolled(ui: &egui::Ui) -> bool {
+    wheel_suspends_follow(ui.input(|input| input.smooth_scroll_delta.y))
+}
+
+fn wheel_suspends_follow(scroll_delta_y: f32) -> bool {
+    scroll_delta_y.abs() > 0.0
+}
+
 fn follow_scroll(
     current: f32,
     viewport: f32,
@@ -4043,28 +4152,9 @@ fn paint_paragraph_highlight(
     lines: &[crate::pdf_layout::PdfLine],
     color: egui::Color32,
 ) {
-    let Some(first) = lines.first() else {
-        return;
-    };
-    let mut left = first.bounds.left;
-    let mut right = first.bounds.right;
     for line in lines {
-        left = left.min(line.bounds.left);
-        right = right.max(line.bounds.right);
-    }
-    for line in lines {
-        let band = pdf_rect(
-            page,
-            page_rect,
-            scale,
-            PdfBox {
-                left,
-                right,
-                bottom: line.bounds.bottom,
-                top: line.bounds.top,
-            },
-        );
-        painter.rect_filled(band.expand2(egui::vec2(2.0, 1.0)), 2.0, color);
+        let band = pdf_rect(page, page_rect, scale, line.bounds);
+        painter.rect_filled(band.expand2(egui::vec2(2.0, 1.0)), 3.0, color);
     }
 }
 
@@ -4093,14 +4183,38 @@ fn paint_char_range(
         return;
     };
 
-    for source in sources.iter().flatten() {
-        if source.page_index == page.index {
-            painter.rect_filled(
-                pdf_rect(page, page_rect, scale, source.bounds).expand(1.0),
-                2.0,
-                color,
-            );
+    // Union the character boxes per visual line so a word paints as one
+    // rounded band instead of a string of per-glyph fragments. A word that
+    // wraps or a multi-line selection produces one band per line run.
+    let mut bands: Vec<PdfBox> = Vec::new();
+    for source in sources
+        .iter()
+        .flatten()
+        .filter(|source| source.page_index == page.index)
+    {
+        let bounds = source.bounds;
+        let merged = bands.last_mut().is_some_and(|band| {
+            let vertical_overlap = bounds.bottom < band.top && bounds.top > band.bottom;
+            let gap = (bounds.left - band.right).max(band.left - bounds.right);
+            vertical_overlap && gap <= bounds.height().max(1.0) * 2.0
+        });
+        if merged {
+            let band = bands.last_mut().expect("checked above");
+            band.left = band.left.min(bounds.left);
+            band.right = band.right.max(bounds.right);
+            band.bottom = band.bottom.min(bounds.bottom);
+            band.top = band.top.max(bounds.top);
+        } else {
+            bands.push(bounds);
         }
+    }
+
+    for band in bands {
+        painter.rect_filled(
+            pdf_rect(page, page_rect, scale, band).expand(1.0),
+            3.0,
+            color,
+        );
     }
 }
 
@@ -4253,6 +4367,11 @@ fn stepped_speed(current: u16, delta: i16) -> u16 {
         .clamp(i32::from(SPEED_MIN_PERCENT), i32::from(SPEED_MAX_PERCENT)) as u16
 }
 
+/// Rounds a percentage of the usable thread pool, never below one thread.
+fn thread_preset_count(default_threads: usize, percent: usize) -> usize {
+    ((default_threads * percent + 50) / 100).max(1)
+}
+
 fn adjacent_paragraph(current: usize, delta: isize, count: usize) -> Option<usize> {
     if count == 0 {
         return None;
@@ -4337,6 +4456,25 @@ fn chapter_positions(chapters: &[Chapter]) -> Vec<ChapterPosition> {
     positions.sort_unstable();
     positions.dedup();
     positions
+}
+
+/// Marks the chapter whose target is the last one at or before the cursor.
+fn chapter_is_current(
+    chapters: &[Chapter],
+    index: usize,
+    current: Option<ChapterPosition>,
+) -> bool {
+    let Some(current) = current else {
+        return false;
+    };
+    let Some(chapter) = chapters.get(index) else {
+        return false;
+    };
+    let start = chapter_position(chapter.target);
+    let next = chapters
+        .get(index + 1)
+        .map(|next| chapter_position(next.target));
+    start <= current && next.is_none_or(|next| current < next)
 }
 
 fn chapter_position(target: ChapterTarget) -> ChapterPosition {
@@ -4459,6 +4597,7 @@ impl ReaderApp {
             }
             if ui.button("Bookmarks").clicked() {
                 self.show_bookmarks = true;
+                self.show_chapters = false;
                 ui.close();
             }
         });
@@ -4468,6 +4607,7 @@ impl ReaderApp {
         }
         if ui.button("About").clicked() {
             self.show_about = true;
+            self.show_chapters = false;
             ui.close();
         }
         if ui.button("Exit").clicked() {
@@ -4643,7 +4783,9 @@ impl eframe::App for ReaderApp {
         let input_enabled = self.reader_keys_active(&ctx);
         let transport = TransportInput::read(&ctx, &self.keymap, input_enabled);
         if transport.clear_cursor {
-            if self.search.is_open() {
+            if self.show_chapters {
+                self.show_chapters = false;
+            } else if self.search.is_open() {
                 self.search.close();
             } else {
                 self.reading.clear_cursor();
@@ -4701,6 +4843,13 @@ impl eframe::App for ReaderApp {
                     self.search.close();
                 } else {
                     self.open_search();
+                }
+            }
+            if self.keymap.action_pressed(&ctx, Action::ToggleContents) {
+                if self.show_chapters {
+                    self.show_chapters = false;
+                } else {
+                    self.open_contents();
                 }
             }
             if self.keymap.action_pressed(&ctx, Action::ToggleBookmark) {
@@ -4868,7 +5017,7 @@ impl eframe::App for ReaderApp {
         }
 
         if self.show_chapters {
-            self.chapter_overlay(&ctx);
+            self.chapter_sidebar(&ctx);
         }
         if self.show_settings {
             self.settings_window(&ctx);
@@ -5022,7 +5171,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = ReaderApp::default();
         app.keymap
-            .bind(Action::Copy, Binding::plain(egui::Key::C))
+            .bind(Action::Copy, Binding::plain(egui::Key::Y))
             .unwrap();
         ctx.begin_pass(egui::RawInput {
             events: vec![egui::Event::Copy],
@@ -5287,6 +5436,49 @@ mod tests {
                 .iter()
                 .all(|block| block.paragraph < document.paragraphs().len())
         );
+    }
+
+    #[test]
+    fn a_mouse_wheel_delta_suspends_outline_follow_until_navigation() {
+        assert!(wheel_suspends_follow(12.0));
+        assert!(wheel_suspends_follow(-12.0));
+        assert!(!wheel_suspends_follow(0.0));
+    }
+
+    #[test]
+    fn thread_presets_are_shares_of_the_usable_pool() {
+        assert_eq!(thread_preset_count(7, 25), 2);
+        assert_eq!(thread_preset_count(7, 50), 4);
+        assert_eq!(thread_preset_count(7, 75), 5);
+        assert_eq!(thread_preset_count(7, 100), 7);
+        assert_eq!(thread_preset_count(0, 25), 1);
+    }
+
+    #[test]
+    fn the_current_chapter_is_the_last_one_at_or_before_the_cursor() {
+        let chapters = [
+            Chapter {
+                title: "One".to_owned(),
+                depth: 0,
+                target: ChapterTarget::Paragraph(0),
+            },
+            Chapter {
+                title: "Two".to_owned(),
+                depth: 0,
+                target: ChapterTarget::Paragraph(10),
+            },
+            Chapter {
+                title: "Three".to_owned(),
+                depth: 0,
+                target: ChapterTarget::Paragraph(20),
+            },
+        ];
+        let current = Some(ChapterPosition::Paragraph(15));
+
+        assert!(!chapter_is_current(&chapters, 0, current));
+        assert!(chapter_is_current(&chapters, 1, current));
+        assert!(!chapter_is_current(&chapters, 2, current));
+        assert!(!chapter_is_current(&chapters, 1, None));
     }
 
     #[test]

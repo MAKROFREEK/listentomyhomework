@@ -24,6 +24,7 @@ pub enum Action {
     ResetZoom,
     PreviousChapter,
     NextChapter,
+    ToggleContents,
     PlayPause,
     Restart,
     SeekBack,
@@ -62,6 +63,7 @@ impl Action {
         Action::ResetZoom,
         Action::PreviousChapter,
         Action::NextChapter,
+        Action::ToggleContents,
         Action::PlayPause,
         Action::Restart,
         Action::SeekBack,
@@ -100,6 +102,7 @@ impl Action {
             Self::ResetZoom => "reset_zoom",
             Self::PreviousChapter => "previous_chapter",
             Self::NextChapter => "next_chapter",
+            Self::ToggleContents => "toggle_contents",
             Self::PlayPause => "play_pause",
             Self::Restart => "restart",
             Self::SeekBack => "seek_back",
@@ -143,6 +146,7 @@ impl Action {
             Self::ResetZoom => "Reset zoom",
             Self::PreviousChapter => "Previous chapter",
             Self::NextChapter => "Next chapter",
+            Self::ToggleContents => "Toggle Contents sidebar",
             Self::PlayPause => "Play or pause",
             Self::Restart => "Restart from cursor",
             Self::SeekBack => "Seek back",
@@ -182,6 +186,7 @@ impl Action {
             Self::ResetZoom => Binding::ctrl(Key::Num0),
             Self::PreviousChapter => Binding::plain(Key::OpenBracket),
             Self::NextChapter => Binding::plain(Key::CloseBracket),
+            Self::ToggleContents => Binding::plain(Key::C),
             Self::PlayPause => Binding::plain(Key::Space),
             Self::Restart => Binding::plain(Key::Enter),
             Self::SeekBack => Binding::plain(Key::H),
@@ -440,6 +445,21 @@ mod tests {
                 "{action:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_contents_sidebar_is_bound_to_c_and_can_be_remapped() {
+        let keymap = Keymap::default();
+        assert_eq!(
+            keymap.binding(Action::ToggleContents),
+            Binding::plain(Key::C)
+        );
+
+        let remapped = Keymap::from_entries([("toggle_contents".to_owned(), "Ctrl+K".to_owned())]);
+        assert_eq!(
+            remapped.binding(Action::ToggleContents),
+            Binding::ctrl(Key::K)
+        );
     }
 
     #[test]

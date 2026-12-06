@@ -10,10 +10,10 @@ use crate::pdf_skip;
 use crate::pdf_text::{self, PdfTextError};
 use crate::reading::word_ranges;
 
-/// Fixed render scale for scanned page images, in pixels per PDF point.
-const SCANNED_PAGE_SCALE: f32 = 2.0;
+/// Fixed render scale for page images, in pixels per PDF point.
+const PAGE_IMAGE_SCALE: f32 = 2.0;
 /// Upper bound so a pathological page does not allocate an enormous texture.
-const MAX_SCANNED_PAGE_WIDTH: u32 = 4096;
+const MAX_PAGE_IMAGE_WIDTH: u32 = 4096;
 
 /// How a reader page can be displayed. Text pages use the reconstructed
 /// paragraphs; scanned pages fall back to a rendered page image.
@@ -196,10 +196,11 @@ impl PdfReaderDocument {
                 .map(|paragraph| paragraph.text.clone())
                 .collect();
 
+            // Page images are rendered lazily by the reading view for the
+            // pages that are actually visible. Extraction only classifies the
+            // page so a large document never rasterizes at open.
             let state = if pdf_text::has_text(&page) {
                 ReaderPageState::Text
-            } else if let Ok(image) = engine.render_page(index, scanned_page_width(page.width)) {
-                ReaderPageState::Scanned { image: Some(image) }
             } else {
                 ReaderPageState::Scanned { image: None }
             };
@@ -235,20 +236,6 @@ impl PdfReaderDocument {
         }
         let mut document = Self::from_pages(&pages)?;
         document.chapters = pdf_chapters(&engine.outline(), page_count);
-
-        for reader_page in &mut document.pages {
-            let Some(source) = pages.get(reader_page.index) else {
-                continue;
-            };
-            if !reader_page.is_scanned() || reader_page.image().is_some() {
-                continue;
-            }
-            let target_width = scanned_page_width(source.width);
-            if let Ok(image) = engine.render_page(reader_page.index, target_width) {
-                reader_page.state = ReaderPageState::Scanned { image: Some(image) };
-            }
-        }
-
         Ok(document)
     }
 
@@ -306,6 +293,16 @@ impl PdfReaderDocument {
 
     pub fn page_count(&self) -> usize {
         self.pages.len()
+    }
+
+    /// Rasterizes one page for display. The reading view calls this only for
+    /// pages that are visible and caches the result as a texture, so pages
+    /// outside the viewport never allocate an image.
+    pub fn render_page_image(&self, index: usize, target_width: u32) -> Option<PdfPageImage> {
+        self.engine
+            .as_deref()?
+            .render_page(index, target_width)
+            .ok()
     }
 
     /// True when at least one page carries extractable text. A mixed document
@@ -481,10 +478,12 @@ fn pdf_chapters(outline: &[PdfOutlineEntry], page_count: usize) -> Vec<Chapter> 
         .collect()
 }
 
-/// Pixel width used for a scanned page image.
-fn scanned_page_width(page_width: f32) -> u32 {
-    let scaled = (page_width.max(1.0) * SCANNED_PAGE_SCALE).round();
-    (scaled as u32).clamp(1, MAX_SCANNED_PAGE_WIDTH)
+/// Pixel width used when rasterizing a PDF page for display. Two pixels per
+/// PDF point is crisp at the default page card and capped so a pathological
+/// page cannot allocate an enormous texture.
+pub fn display_page_width(page_width: f32) -> u32 {
+    let scaled = (page_width.max(1.0) * PAGE_IMAGE_SCALE).round();
+    (scaled as u32).clamp(1, MAX_PAGE_IMAGE_WIDTH)
 }
 
 /// Splits one paragraph's lines into consecutive runs that share a page.
@@ -830,21 +829,22 @@ mod tests {
     }
 
     #[test]
-    fn opening_through_an_engine_renders_only_scanned_pages() {
+    fn opening_through_an_engine_defers_all_page_images() {
         let engine = FakeEngine {
             pages: vec![page(&[]), page(&["Readable text."])],
         };
 
-        let document = PdfReaderDocument::from_engine(&engine).expect("pdf reader document");
+        let document =
+            PdfReaderDocument::from_lazy_engine(Box::new(engine)).expect("pdf reader document");
 
+        assert!(document.pages().iter().all(|page| page.image().is_none()));
         assert_eq!(
-            document.pages()[0].image(),
-            Some(&PdfPageImage {
+            document.render_page_image(0, 64),
+            Some(PdfPageImage {
                 width: 2,
                 height: 1,
                 rgba: vec![255, 0, 0, 255, 0, 255, 0, 255],
             })
         );
-        assert!(document.pages()[1].image().is_none());
     }
 }

@@ -33,6 +33,18 @@ impl Rgb {
         let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
         egui::Color32::from_rgba_unmultiplied(self.r, self.g, self.b, alpha)
     }
+
+    /// Theme-aware compositing. The stored colour is never rewritten; on a
+    /// dark page the same hue is darkened so text painted over the band stays
+    /// readable instead of washing out under a pale block.
+    pub fn color32_for_page(self, opacity: f32, dark: bool, darkening: f32) -> egui::Color32 {
+        if !dark {
+            return self.color32(opacity);
+        }
+        let scale = |channel: u8| (channel as f32 * darkening).round() as u8;
+        let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        egui::Color32::from_rgba_unmultiplied(scale(self.r), scale(self.g), scale(self.b), alpha)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -125,6 +137,18 @@ impl HighlightSettings {
 
     pub fn cursor_color(self) -> egui::Color32 {
         self.cursor.color32(self.opacity)
+    }
+
+    pub fn paragraph_color_for(self, dark: bool) -> egui::Color32 {
+        self.paragraph.color32_for_page(self.opacity, dark, 0.40)
+    }
+
+    pub fn word_color_for(self, dark: bool) -> egui::Color32 {
+        self.word.color32_for_page(self.opacity, dark, 0.50)
+    }
+
+    pub fn cursor_color_for(self, dark: bool) -> egui::Color32 {
+        self.cursor.color32_for_page(self.opacity, dark, 0.60)
     }
 }
 
@@ -225,6 +249,18 @@ mod tests {
         assert_eq!(settings.cursor, Rgb::new(0x71, 0xa5, 0xf8));
         assert_eq!(settings.opacity, 1.0);
         assert_eq!(settings, HighlightSettings::default());
+    }
+
+    #[test]
+    fn dark_pages_darken_the_same_stored_colours() {
+        let settings = HighlightSettings::default();
+        let light = settings.paragraph_color_for(false);
+        let dark = settings.paragraph_color_for(true);
+
+        assert_eq!(light, settings.paragraph_color());
+        assert!(dark.r() < light.r());
+        assert_eq!(settings, HighlightSettings::default());
+        assert_ne!(settings.paragraph, settings.word);
     }
 
     #[test]

@@ -4,7 +4,7 @@ use listentomyhomework::app_data::AppData;
 use listentomyhomework::chapters::{Chapter, ChapterTarget};
 use listentomyhomework::document::Document;
 use listentomyhomework::pdf::{PDFIUM_LIBRARY_ENV, PdfError};
-use listentomyhomework::pdf_reader::{PdfReaderDocument, PdfReaderError};
+use listentomyhomework::pdf_reader::{PdfReaderDocument, PdfReaderError, display_page_width};
 
 fn fixture_named(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -129,14 +129,18 @@ fn a_scanned_page_renders_its_image_and_keeps_its_place() {
     assert!(document.pages()[1].is_text());
     assert_eq!(document.paragraphs(), ["Text page."]);
 
-    let image = document.pages()[0].image().expect("rendered page image");
+    // Page images are rendered on demand by the reading view.
+    assert!(document.pages()[0].image().is_none());
+    let image = document
+        .render_page_image(0, display_page_width(document.pages()[0].width))
+        .expect("rendered page image");
     assert!(image.width > 0);
     assert!(image.height > 0);
     assert_eq!(
         image.rgba.len(),
         image.width as usize * image.height as usize * 4
     );
-    assert!(document.pages()[1].image().is_none());
+    assert!(document.render_page_image(1, 64).is_some());
 }
 
 #[test]
@@ -149,6 +153,11 @@ fn a_fully_scanned_document_reports_no_text() {
     assert!(!document.has_text());
     assert!(document.paragraphs().is_empty());
     assert!(document.pages()[0].is_scanned());
-    assert!(document.pages()[0].image().is_some());
+    assert!(document.pages()[0].image().is_none());
+    assert!(
+        document
+            .render_page_image(0, display_page_width(document.pages()[0].width))
+            .is_some()
+    );
     assert_eq!(document.first_text_page(), None);
 }

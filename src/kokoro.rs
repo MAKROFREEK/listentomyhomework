@@ -18,8 +18,6 @@ pub const FRAME_SAMPLES: usize = 600;
 pub const VOICE_ROWS: usize = 510;
 pub const STYLE_DIM: usize = 256;
 pub const MAX_TOKENS: usize = 510;
-/// Default intra-op thread cap from the performance contract.
-pub const MAX_DEFAULT_INTRA_THREADS: usize = 8;
 /// Upper bound for a manually configured intra-op thread count.
 pub const MAX_INTRA_THREADS: usize = 64;
 
@@ -225,11 +223,17 @@ pub fn resolve_intra_threads(configured: Option<usize>) -> usize {
         })
 }
 
-/// Physical cores minus one, capped at eight and never below one.
+/// Physical cores minus one, never below one. No static cap: the default
+/// scales with the machine. Manual overrides still clamp to
+/// [`MAX_INTRA_THREADS`].
 pub fn default_intra_threads() -> usize {
-    physical_cores()
-        .saturating_sub(1)
-        .clamp(1, MAX_DEFAULT_INTRA_THREADS)
+    default_threads_for(physical_cores())
+}
+
+/// The usable intra-op pool for a machine with `physical_cores` real cores.
+/// One core is reserved for the UI and audio thread.
+pub fn default_threads_for(physical_cores: usize) -> usize {
+    physical_cores.saturating_sub(1).max(1)
 }
 
 fn env_intra_threads() -> Option<usize> {
@@ -494,8 +498,21 @@ cpu cores\t: 3
     }
 
     #[test]
-    fn the_default_thread_count_is_between_one_and_eight() {
-        assert!((1..=MAX_DEFAULT_INTRA_THREADS).contains(&default_intra_threads()));
+    fn the_default_thread_count_scales_with_physical_cores() {
+        assert_eq!(default_threads_for(1), 1);
+        assert_eq!(default_threads_for(4), 3);
+        assert_eq!(default_threads_for(8), 7);
+        assert_eq!(default_threads_for(16), 15);
+        assert_eq!(default_threads_for(32), 31);
+    }
+
+    #[test]
+    fn the_launch_default_has_no_static_cap() {
+        assert!(default_intra_threads() >= 1);
+        assert_eq!(
+            default_intra_threads(),
+            default_threads_for(physical_cores())
+        );
     }
 
     #[test]
