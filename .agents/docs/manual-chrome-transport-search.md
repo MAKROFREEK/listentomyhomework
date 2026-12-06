@@ -35,11 +35,13 @@ At each size check:
 - [ ] The transport bar contains previous, play/pause, next, the seek track,
       elapsed/total time, and the speaker plus volume slider.
 - [ ] No `Voice` button appears in the transport bar.
-- [ ] The seek track is a compact bar to the right of the centred play/pause and
-      next icons; it does not stretch across to the volume group.
-- [ ] Elapsed and total time sit above the track in monospace.
+- [ ] The seek track is a thin full-width bar near the top of the transport
+      area, above the transport icons.
+- [ ] Elapsed and total time sit above the track, centred in the window.
 - [ ] The track and thumb do not overlap the transport icons, speaker, or
       volume slider, including at 560 px wide.
+- [ ] Hovering the track shows the time at that position in a tooltip near the
+      pointer, like a video player.
 - [ ] Dragging the thumb seeks; clicking the track seeks.
 - [ ] The page card still scrolls under the fixed top and bottom bars.
 

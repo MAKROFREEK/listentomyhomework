@@ -44,16 +44,17 @@ const EPUB_IMAGE_HEIGHT: f32 = 64.0;
 const EPUB_RULE_HEIGHT: f32 = 9.0;
 const READER_LINE_HEIGHT: f32 = 1.55;
 const PAGE_PADDING_Y: f32 = 56.0;
-const TRANSPORT_HEIGHT: f32 = 56.0;
+const TRANSPORT_HEIGHT: f32 = 64.0;
 const TRANSPORT_MARGIN: f32 = 24.0;
 const TRANSPORT_ICON_SPACING: f32 = 58.0;
 const TRANSPORT_NARROW_ICON_SPACING: f32 = 44.0;
 const TRANSPORT_VOLUME_WIDTH: f32 = 160.0;
 const TRANSPORT_NARROW_VOLUME_WIDTH: f32 = 96.0;
 const TRANSPORT_VOLUME_GAP: f32 = 20.0;
-const TRANSPORT_TRACK_GAP: f32 = 10.0;
-const TRANSPORT_TRACK_HEIGHT: f32 = 14.0;
-const TRANSPORT_TRACK_WIDTH: f32 = 190.0;
+const TRANSPORT_TRACK_HEIGHT: f32 = 8.0;
+const TRANSPORT_TRACK_TOP: f32 = 20.0;
+const TRANSPORT_ICON_CENTER_Y: f32 = 46.0;
+const TRANSPORT_TIME_CENTER_Y: f32 = 10.0;
 const SEARCH_STRIP_WIDTH: f32 = 420.0;
 const SEARCH_STRIP_HEIGHT: f32 = 88.0;
 const SEARCH_STRIP_MARGIN: f32 = 16.0;
@@ -3743,29 +3744,33 @@ fn transport_volume_width(width: f32) -> f32 {
 }
 
 fn transport_layout(rect: egui::Rect) -> TransportLayout {
-    let center = rect.center();
+    let center_x = rect.center().x;
+    let icon_y = rect.top() + TRANSPORT_ICON_CENTER_Y;
     let spacing = transport_icon_spacing(rect.width());
     let volume_width = transport_volume_width(rect.width());
     let volume_rect = egui::Rect::from_min_size(
         egui::pos2(
             rect.right() - TRANSPORT_MARGIN - volume_width,
-            center.y - 10.0,
+            icon_y - 10.0,
         ),
         egui::vec2(volume_width, 20.0),
     );
-    let volume_icon_center = egui::pos2(volume_rect.left() - TRANSPORT_VOLUME_GAP, center.y);
-    let track_left = center.x + spacing + 17.0 + TRANSPORT_TRACK_GAP;
-    let track_right = volume_icon_center.x - 11.0 - TRANSPORT_TRACK_GAP;
-    let track_width = TRANSPORT_TRACK_WIDTH.min((track_right - track_left).max(0.0));
+    let volume_icon_center = egui::pos2(volume_rect.left() - TRANSPORT_VOLUME_GAP, icon_y);
     let track_rect = egui::Rect::from_min_size(
-        egui::pos2(track_left, center.y + 1.0),
-        egui::vec2(track_width, TRANSPORT_TRACK_HEIGHT),
+        egui::pos2(
+            rect.left() + TRANSPORT_MARGIN,
+            rect.top() + TRANSPORT_TRACK_TOP,
+        ),
+        egui::vec2(
+            rect.width() - 2.0 * TRANSPORT_MARGIN,
+            TRANSPORT_TRACK_HEIGHT,
+        ),
     );
     TransportLayout {
-        prev_center: egui::pos2(center.x - spacing, center.y),
-        play_center: center,
-        next_center: egui::pos2(center.x + spacing, center.y),
-        time_pos: egui::pos2(track_rect.left(), center.y - 18.0),
+        prev_center: egui::pos2(center_x - spacing, icon_y),
+        play_center: egui::pos2(center_x, icon_y),
+        next_center: egui::pos2(center_x + spacing, icon_y),
+        time_pos: egui::pos2(center_x, rect.top() + TRANSPORT_TIME_CENTER_Y),
         track_rect,
         volume_rect,
         volume_icon_center,
@@ -3850,7 +3855,12 @@ fn transport_icon(ui: &mut egui::Ui, center: egui::Pos2, icon: TransportIcon) ->
     response
 }
 
-fn seek_track(ui: &mut egui::Ui, rect: egui::Rect, fraction: f32) -> Option<f32> {
+fn seek_track(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    fraction: f32,
+    total_seconds: f64,
+) -> Option<f32> {
     let response = ui.interact(
         rect,
         ui.scope_id().with("seek_track"),
@@ -3875,12 +3885,18 @@ fn seek_track(ui: &mut egui::Ui, rect: egui::Rect, fraction: f32) -> Option<f32>
     } else {
         painter.circle_filled(thumb, 3.5, CHROME_TEXT);
     }
-    if (response.clicked() || response.dragged())
+    let seek = if (response.clicked() || response.dragged())
         && let Some(position) = response.interact_pointer_pos()
     {
-        return Some(((position.x - rect.left()) / rect.width()).clamp(0.0, 1.0));
+        Some(((position.x - rect.left()) / rect.width()).clamp(0.0, 1.0))
+    } else {
+        None
+    };
+    if let Some(position) = response.hover_pos() {
+        let hover = ((position.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        response.on_hover_text_at_pointer(format_duration(f64::from(hover) * total_seconds));
     }
-    None
+    seek
 }
 
 fn volume_icon(painter: &egui::Painter, center: egui::Pos2, volume: f32) {
@@ -4523,7 +4539,7 @@ impl ReaderApp {
         let time = format!("{} / {}", format_duration(elapsed), format_duration(total));
         painter.text(
             layout.time_pos,
-            egui::Align2::LEFT_CENTER,
+            egui::Align2::CENTER_CENTER,
             &time,
             egui::FontId::monospace(12.0),
             if generating { CHROME_TEXT } else { CHROME_WEAK },
@@ -4534,7 +4550,7 @@ impl ReaderApp {
         } else {
             0.0
         };
-        if let Some(fraction) = seek_track(ui, layout.track_rect, fraction as f32)
+        if let Some(fraction) = seek_track(ui, layout.track_rect, fraction as f32, total)
             && let Some(player) = self.player.as_mut()
         {
             player.seek_fraction(fraction as f64);
@@ -5057,20 +5073,16 @@ mod tests {
             let speaker =
                 egui::Rect::from_center_size(layout.volume_icon_center, egui::vec2(22.0, 20.0));
 
-            assert!(layout.track_rect.left() > icon(layout.next_center).right());
-            assert!(!layout.track_rect.intersects(icon(layout.prev_center)));
+            assert_eq!(layout.track_rect.left(), rect.left() + TRANSPORT_MARGIN);
+            assert_eq!(layout.track_rect.right(), rect.right() - TRANSPORT_MARGIN);
+            assert!(layout.track_rect.bottom() <= icon(layout.play_center).top());
             assert!(!layout.track_rect.intersects(icon(layout.play_center)));
-            assert!(!layout.track_rect.intersects(icon(layout.next_center)));
             assert!(!layout.track_rect.intersects(speaker));
             assert!(!layout.track_rect.intersects(layout.volume_rect));
+            assert_eq!(layout.time_pos.x, rect.center().x);
             assert!(layout.time_pos.y < layout.track_rect.top());
-            assert!(layout.track_rect.width() <= TRANSPORT_TRACK_WIDTH);
-            if width >= 558.0 {
-                assert!(layout.track_rect.width() >= 40.0);
-            }
-            if width >= 1100.0 {
-                assert_eq!(layout.track_rect.width(), TRANSPORT_TRACK_WIDTH);
-            }
+            assert!(!icon(layout.next_center).intersects(speaker));
+            assert!(!icon(layout.next_center).intersects(layout.volume_rect));
         }
     }
 

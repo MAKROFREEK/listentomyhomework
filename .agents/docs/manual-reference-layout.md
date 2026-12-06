@@ -97,8 +97,11 @@ highlight check in both themes.
 - [ ] The default blend choice reads exactly `Default`.
 - [ ] A single voice choice shows that voice name.
 - [ ] The custom blend field still accepts typing on the first click.
-- [ ] The seek track starts to the right of the transport icons and ends before
-      the speaker icon; elapsed and total time sit above it.
+- [ ] The seek track spans the transport width above the icons; elapsed and
+      total time sit centred above it.
+- [ ] The track and thumb do not overlap the transport icons, speaker, or
+      volume slider.
+- [ ] Hovering the track shows the time at the pointer in a tooltip.
 - [ ] Play/Pause changes icon while playing and paused.
 - [ ] Previous/Next move one paragraph and stop at the document edges.
 

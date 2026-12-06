@@ -48,7 +48,7 @@ Type: task
 - [ ] Search opens as a bottom-left strip above the transport bar, not a floating window.
 - [ ] Search shows query, match count, Previous/Next, and close; `/`, Escape, and Enter behave as above.
 - [ ] The PDF page counter remains visible while search is open.
-- [ ] The seek track starts to the right of play/pause, time sits above it, and no control overlaps.
+- [ ] The seek track spans the transport width above the icons; time sits centred above it, and no control overlaps.
 - [ ] Light and dark page themes keep the chrome fixed.
 - [ ] Manual script records the visible result for the menu, transport, search strip, and PDF page counter.
 
@@ -71,9 +71,10 @@ Claimed in `38d4e04`. Implementation is `b12288f`.
 - Manual script: `.agents/docs/manual-chrome-transport-search.md`.
 
 Manual follow-up: the transport icon spacing and volume width now shrink on
-narrow windows so controls cannot overlap, and the seek track is a compact
-190 px bar right of Next instead of stretching to the volume group. Settings >
-Help is now a short usage guide, not a dynamic shortcut table; shortcuts stay in
+narrow windows so controls cannot overlap. The seek track is a thin full-width
+bar above the icon row, with elapsed/total time centred above it and a
+YouTube-style timestamp tooltip when the track is hovered. Settings > Help is
+now a short usage guide, not a dynamic shortcut table; shortcuts stay in
 Settings > Keybinds.
 
 Status stays `claimed` until the user runs the manual script and reports the
