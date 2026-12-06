@@ -111,3 +111,27 @@ Record:
 
 Do not mark this ticket resolved until the results above are recorded here and
 the user confirms the visual match.
+
+## Result — 2026-12-05
+
+**PASS.** The user ran the manual checks and reported all results passing.
+
+Recorded sizes and themes:
+
+| Size | Width × height | Result |
+|---|---|---|
+| Default | 1100 × 800 | PASS |
+| Large | 1600 × 1000 | PASS |
+| Narrow | 800 × 700 | PASS |
+
+- Light page theme: PASS.
+- Dark page theme via `t`: PASS.
+- PDF counter: `1 / 1` bottom left: PASS.
+- Volume at zero: muted speaker: PASS.
+- Menu Recents inside the dropdown: PASS.
+- Reference fixtures checked: `tests/fixtures/chapters/rich.md`,
+  `tests/fixtures/epub/rich.epub`, `tests/fixtures/pdf/paragraphs.pdf`.
+
+No mismatch reported. Screenshots were not attached to this report; the visual
+match was confirmed directly by the user.
+

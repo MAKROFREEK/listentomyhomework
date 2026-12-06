@@ -6,9 +6,10 @@
 GitHub Actions workflow and local tarball smoke pass, but the workflow has not
 run because the repo has no remote. Add the remote and run the workflow or
 `workflow_dispatch`, then record the clean-runner result. Ticket 63 follows
-ticket 62. Ticket 65's parser half is resolved but its visual heading weight and
-list chrome remain. Ticket 68 (cold audio latency) is still open. Ticket 64's UI
-overhaul is implemented and claimed; its manual visual/theme script is pending.
+ticket 62. Ticket 65's parser half is resolved and the bundled serif bold face
+now supplies heading weight; list chrome remains. Ticket 68 (cold audio latency)
+is still open. Ticket 64 is resolved after the user's manual visual/theme pass.
+Tickets 69–73 are ready for agent work.
 
 ## Human testing and remote access
 
@@ -26,7 +27,7 @@ manual or interactive check as passed unless the user reports the result.
 
 ## State
 
-Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 01, 02, 03, 05, 07–09, 16–48, 54, 57, 60, and 61 are resolved. Tickets 49, 50, 53, 55, 56, 58, 59, 66, and 67 are resolved after the user's 2026-12-05 manual run: EPUB read-aloud, chapter navigation, bookmarks, highlight settings, playback settings, re-link, error states, cursor follow, and all five ticket 67 checks passed. Ticket 67's implementation is `505d247`, so tickets 62 and 63 are unblocked.
+Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 01, 02, 03, 05, 07–09, 16–48, 54, 57, 60, and 61 are resolved. Tickets 49, 50, 53, 55, 56, 58, 59, 64, 66, and 67 are resolved after the user's 2026-12-05 manual run: EPUB read-aloud, chapter navigation, bookmarks, highlight settings, playback settings, re-link, error states, cursor follow, the reference layout, and all five ticket 67 checks passed. Ticket 67's implementation is `505d247`, so tickets 62 and 63 are unblocked.
 Tickets 51 and 52 are resolved. Ticket 52's `n`/`N` navigation was fixed in `01fae7d` and confirmed. Ticket 51's drag selection passed; `Ctrl+C` needed both the `Event::Copy` path in `01fae7d` and eframe's `clipboard` feature in `80bfb47`, which was missing and kept copies in an in-process buffer. The user confirmed external paste works on 2026-12-05.
 Ticket 62 is claimed in `019a05c`. `scripts/package-linux.sh` produces a 34 MB
 `listentomyhomework-<version>-linux-x86_64.tar.gz` with the release binary,
@@ -243,7 +244,7 @@ or unavailable. The spike is on branch `prototype/09-bookmark-anchor` at
 
 ## Current tickets and pending manual checks
 
-Tickets 49, 50, 53, 55, 56, 58, 59, 66, and 67 are resolved after the user's
+Tickets 49, 50, 53, 55, 56, 58, 59, 64, 66, and 67 are resolved after the user's
 2026-12-05 manual run.
 
 - Ticket 49 `.agents/issues/listentomyhomework/issues/49-epub-reader-slice.md`
@@ -297,10 +298,11 @@ Ticket 62 `.agents/issues/listentomyhomework/issues/62-linux-package.md` is the
 next ready issue. Ticket 63
 `.agents/issues/listentomyhomework/issues/63-macos-windows-ci.md` follows it.
 Ticket 64 `.agents/issues/listentomyhomework/issues/64-reference-layout.md` is
-claimed: the chrome overhaul, bundled serif fonts, centred page card, transport
-bar, speaker/volume icon, voice labels, PDF page counter, and highlight defaults
-are implemented in `7a84b9e`. Only the manual visual and both-theme checks
-remain.
+resolved in `7a84b9e` after the user's 2026-12-05 manual pass: all checks passed
+at `1100×800`, `1600×1000`, and `800×700`, in both light and dark page themes.
+The chrome overhaul, bundled serif fonts, centred page card, transport bar,
+speaker/volume icon, voice labels, PDF page counter, and highlight defaults are
+implemented. Follow-up work is in tickets 69–73.
 
 Tickets 69–73 are the agreed follow-up split from the user's 2026-12-05 review:
 

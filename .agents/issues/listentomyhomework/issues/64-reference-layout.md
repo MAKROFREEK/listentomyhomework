@@ -10,7 +10,7 @@ Current state for comparison: `references/current-bad-ui.png`.
 
 **Blocked by:** 28 (playback paragraph and word highlights), 33 (playbar paragraph navigation)
 
-**Status:** claimed
+**Status:** resolved
 
 ## Layout contract
 
@@ -29,19 +29,19 @@ Current state for comparison: `references/current-bad-ui.png`.
 
 ## Acceptance criteria
 
-- [ ] Window layout matches the reference: dark surround, centred page card, one-row top bar, fixed bottom transport bar.
-- [ ] Page measure, margins, type size, line height, and rule placement match the reference at the default window size.
-- [ ] Paragraph and word highlights match the reference colour, extent, and layer order.
-- [ ] Top bar shows a burger icon and window controls only. No app name, no duplicate document title beside the menu.
-- [ ] Menu opens as a dropdown. Recents appears in the same dropdown surface and does not open a floating window.
-- [ ] Transport bar is centred on previous/play/next icons, with elapsed/total time, seek track, and voice control.
-- [ ] Volume slider is at the bottom right of the window.
-- [ ] A speaker icon sits at the left of the volume slider and shows a muted symbol at zero volume.
-- [ ] Page counter appears bottom left for PDFs as `92 / 151` and is absent for TXT, Markdown, and EPUB.
-- [ ] Voice trigger reads `Voice`; default choice reads `Default`.
-- [ ] Unit tests assert the new voice labels.
-- [ ] Light and dark themes keep the surround chrome dark and the page readable.
-- [ ] A manual script records window sizes and the visible result for each checklist item.
+- [x] Window layout matches the reference: dark surround, centred page card, one-row top bar, fixed bottom transport bar.
+- [x] Page measure, margins, type size, line height, and rule placement match the reference at the default window size.
+- [x] Paragraph and word highlights match the reference colour, extent, and layer order.
+- [x] Top bar shows a burger icon and window controls only. No app name, no duplicate document title beside the menu.
+- [x] Menu opens as a dropdown. Recents appears in the same dropdown surface and does not open a floating window.
+- [x] Transport bar is centred on previous/play/next icons, with elapsed/total time, seek track, and voice control.
+- [x] Volume slider is at the bottom right of the window.
+- [x] A speaker icon sits at the left of the volume slider and shows a muted symbol at zero volume.
+- [x] Page counter appears bottom left for PDFs as `92 / 151` and is absent for TXT, Markdown, and EPUB.
+- [x] Voice trigger reads `Voice`; default choice reads `Default`.
+- [x] Unit tests assert the new voice labels.
+- [x] Light and dark themes keep the surround chrome dark and the page readable.
+- [x] A manual script records window sizes and the visible result for each checklist item.
 
 ## Comments
 
@@ -87,6 +87,12 @@ Revised after a user review of `references/current-bad-ui.png`. Corrections fold
 - Manual script: `.agents/docs/manual-reference-layout.md`.
 
 `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build`
-are clean. Implementation commit: `7a84b9e`. The manual visual match and
-both-theme checks are pending; the ticket stays claimed until the user records
-them.
+are clean. Implementation commit: `7a84b9e`.
+
+2026-12-05 manual pass: the user reported all checks passing at `1100×800`,
+`1600×1000`, and `800×700`, in both light and dark page themes. PDF counter,
+muted speaker at zero volume, and Recents inside the dropdown all passed. Result
+recorded in `.agents/docs/manual-reference-layout.md`.
+
+Status changed to resolved after that report. Follow-up work is split into
+tickets 69–73 rather than reopening this one.
