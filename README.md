@@ -1,6 +1,6 @@
 # ListenToMyHomework
 
-**A keyboard-first read-aloud reader for PDF, EPUB, Markdown, and plain text.**
+**A read-aloud reader for PDF, EPUB, Markdown, and plain text.**
 Built in Rust, it speaks with Kokoro-82M on your CPU and highlights the words as
 they play.
 
@@ -30,7 +30,7 @@ way when you want to drive.
 - **Snappy replay.** Synthesized audio is cached as FLAC blocks; a cached
   paragraph starts in roughly 10 ms.
 - **Vim-style navigation.** `j`/`k`, `w`/`b`, `g`/`G`, `[`/`]`, all
-  remappable.
+  remappable. | **Standard keybinds are on the way if vim navigation isn't your cup of tea.**
 - **Faithful structure.** PDF columns, headings, verse stanzas, page-break
   stitching, and repeated header/footer/footnote removal are reconstructed
   before speech. EPUBs render semantically without a browser engine.
