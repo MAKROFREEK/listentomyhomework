@@ -77,7 +77,7 @@ Rust, local-first, PDF/EPUB/MD/TXT GUI reader with Kokoro TTS, faithful paragrap
 - **Voice menu**: default blend ships active; any single voice or blend string is selectable as an override. Cache key includes voice string + speed.
 - **Model delivery**: download on first use with size/license/progress modal; no silent multi-hundred-MB download. Pinned SHA-256, resumable.
 - **Precision**: f32 baseline v1; benchmark int8 quantization (QDQ/static) later for speed/size without regressing naturalness. fp16 is not a CPU target.
-- **Execution**: CPU-only. One dedicated inference thread; ONNX Runtime intra-op parallelism inside it, default `physical cores - 1` capped at 8, configurable. CPU inference meets the latency budget; no GPU execution provider.
+- **Execution**: CPU-only. One dedicated inference thread; ONNX Runtime intra-op parallelism inside it, default `physical cores - 1` with no static cap, configurable. CPU inference meets the latency budget; no GPU execution provider.
 
 ## Audio Pipeline / Performance
 - Per-block audio: 24 kHz mono FLAC on disk (or equivalent lossless/internal; final choice may optimize). Decode to PCM for output.

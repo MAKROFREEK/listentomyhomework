@@ -2059,6 +2059,26 @@ impl ReaderApp {
                                         }
                                     }
                                 });
+                                ui.collapsing("Advanced", |ui| {
+                                    let mut custom_threads =
+                                        threads.clamp(1, default_threads);
+                                    ui.label(format!(
+                                        "Custom override (1–{default_threads} threads):"
+                                    ));
+                                    let changed = ui
+                                        .add(
+                                            egui::Slider::new(
+                                                &mut custom_threads,
+                                                1..=default_threads,
+                                            )
+                                            .text("threads"),
+                                        )
+                                        .changed();
+                                    if changed {
+                                        threads = custom_threads;
+                                        save_threads = true;
+                                    }
+                                });
                                 let custom = !presets.iter().any(|(_, count)| *count == threads);
                                 ui.label(format!(
                                     "Configured: {threads} threads{}; default: {default_threads}.",

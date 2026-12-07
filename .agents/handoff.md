@@ -1,17 +1,18 @@
 # Handoff: reading, chapters, keymaps, cache, playback, and speech seams
 
-**Date:** 2026-12-05
+**Date:** 2026-12-06
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
 **Next focus:** ticket 70 is resolved after the user's manual pass. Tickets
-71–73 are implemented in `727ddb7` with final visual deltas in `c971f13`; they
-await a short user re-check of the flush Contents sidebar, PDF highlight
-readability, and the preset-only thread controls. Scripts:
-`.agents/docs/manual-reading-flow.md`, `manual-rendering-fidelity.md`, and
-`manual-threads.md`. The user deferred ticket 62 (Linux packaging), which stays
-claimed: the workflow is unrun because the repository has no remote. Ticket 63
-follows ticket 62. Ticket 65's parser half is resolved and the bundled serif
-bold face now supplies heading weight; list chrome remains. Ticket 68 (cold
-audio latency) is still open.
+71–72 are implemented in `727ddb7` with final visual deltas in `c971f13`; they
+await a short user re-check of the flush Contents sidebar and PDF highlight
+readability. Scripts: `.agents/docs/manual-reading-flow.md` and
+`manual-rendering-fidelity.md`. Ticket 73 is implemented and closed as GitHub
+issue #8: inference threads scale from physical cores, with 25/50/75/100%
+presets plus a collapsed Advanced slider. Script: `.agents/docs/manual-threads.md`.
+The user deferred ticket 62 (Linux packaging), which stays claimed: the
+workflow has not run yet. Ticket 63 follows ticket 62. Ticket 65's parser half
+is resolved and the bundled serif bold face now supplies heading weight; list
+chrome remains. Ticket 68 (cold audio latency) is still open.
 
 ## Human testing and remote access
 
@@ -70,8 +71,8 @@ Ticket 69 is resolved in `717e89b`. The transport bar has no voice control, the 
 - The playbar has working `Prev`/`Next` paragraph moves and a `Play`/`Pause` toggle; `Prev`/`Next` follow the spoken paragraph while a session is active, otherwise the browse cursor.
 - `PlaybackPlayer::position_seconds` exposes consumed output frames; `tests/audio_latency.rs` measures cold first audio and cached paragraph starts against an audio device.
 - Release latency baseline: cold first audio median 3.75 s (FAIL vs 1.5 s), cached paragraph worst 11.3 ms (PASS vs 150 ms). Model load is about 2.35 s of the cold total.
-- `kokoro::resolve_intra_threads` picks `LISTENTOMYHOMEWORK_THREADS`, then the saved `inference_threads` setting, then physical cores minus one capped at 8.
-- `tests/throughput.rs` measures sustained synthesis at 5.89x–6.01x real-time factor with 7 threads on the baseline (PASS vs 2x).
+- `kokoro::resolve_intra_threads` picks `LISTENTOMYHOMEWORK_THREADS`, then the saved `inference_threads` setting, then physical cores minus one. No static cap.
+- `tests/throughput.rs` measures sustained synthesis at 5.02x–5.22x real-time factor with 7 threads on the baseline (PASS vs 2x).
 - Release cold start to first frame is 206.9 ms median, 253.1 ms worst (PASS vs 300 ms), with the Kokoro model not loaded.
 - `ReaderApp::reading_view` virtualizes paragraphs: only the viewport plus 200 points of overscan are laid out; offscreen heights are estimated and visible heights are measured. Zoom scales cached heights instead of re-laying out the document.
 - `pdf::PdfEngine` exposes page count and `PdfPage { text, chars, width, height }`; `pdf::PdfiumEngine` binds a prebuilt PDFium 158.0.8125.0 binary.
@@ -331,10 +332,10 @@ Tickets 69–73 were the agreed follow-up split from the user's 2026-12-05 revie
   fixed in `c971f13`; awaiting the PDF re-check. Content-only zoom; PDF pages
   render through PDFium with source fonts plus an invisible text layer; clean
   highlight bands; dark-theme-aware highlight colours.
-- 73 `73-cpu-threads.md` — implemented in `727ddb7`, controls reduced in
-  `c971f13`; awaiting a quick confirmation. Removed the eight-thread cap;
-  defaults to physical cores minus one with 25/50/75/100% presets, no manual
-  slider.
+- 73 `73-cpu-threads.md` — implemented in `727ddb7`, final controls in
+  `c971f13` plus the Advanced slider; closed as GitHub issue #8. Removed the
+  eight-thread cap; defaults to physical cores minus one with 25/50/75/100%
+  presets and a collapsed Advanced slider capped at the usable pool.
 
 Screenshots for 69, 70, and 72 are stored beside the ticket files.
 
@@ -401,9 +402,9 @@ exit code before changing the recents path. Continue with ticket 55.
 - First-audio timing uses `PlaybackPlayer::position_seconds`, so it counts consumed output frames. Cold includes audio open, asset verification/model load, worker spawn, first synthesis, and the 400 ms prebuffer; cached excludes model load.
 - Cold first audio is a known release regression: median 3.75 s against 1.5 s. Model load is about 2.35 s; audio open plus start-to-audio is about 1.25–1.4 s. Do not reclassify this as a pass.
 - Cached paragraph starts are about 10–11 ms, well under 150 ms. Ticket 34's benchmark is `tests/audio_latency.rs`, ignored by default.
-- Inference thread precedence is `LISTENTOMYHOMEWORK_THREADS`, then the saved `inference_threads` setting, then physical cores minus one capped at 8. Physical cores come from unique `(physical id, core id)` pairs in `/proc/cpuinfo`.
-- The thread count persists in the `settings` table through `Library::set_inference_threads` and is edited in the Settings window's **Performance** section. A change applies the next time the model loads; the running inference thread is not restarted.
-- Ticket 35's throughput benchmark is `tests/throughput.rs`, ignored by default, release build, three representative blocks after a warm-up. Baseline is 5.89x–6.01x RTF with 7 threads (PASS vs 2x).
+- Inference thread precedence is `LISTENTOMYHOMEWORK_THREADS`, then the saved `inference_threads` setting, then physical cores minus one. There is no static eight-thread cap. Physical cores come from unique `(physical id, core id)` pairs in `/proc/cpuinfo`.
+- The thread count persists in the `settings` table through `Library::set_inference_threads` and is edited in the Settings window's **Performance** section. Presets are 25/50/75/100% of the usable pool; a collapsed **Advanced** slider covers 1..=usable pool for an explicit custom value. A change applies the next time the model loads; the running inference thread is not restarted.
+- Ticket 35's throughput benchmark is `tests/throughput.rs`, ignored by default, release build, three representative blocks after a warm-up. Final baseline is 5.02x–5.22x RTF with 7 threads (PASS vs 2x).
 - `LISTENTOMYHOMEWORK_STARTUP_TRACE=1` prints main-entry-to-first-frame time and closes the window; `scripts/startup-bench.sh` runs it three times. Baseline is 182.1 ms median / 190.7 ms worst first frame, and the first frame reports the model as not loaded.
 - Startup only resolves app data, checks model asset presence, opens `library.db`, reads settings and recents metadata, and reads the thread setting. Never add model load or document parsing there.
 - Reading view layout is a virtual list keyed by font size and width. Do not return to laying out every paragraph each frame; a 1.18 MB document spiked zoom frames to about 215 ms.
@@ -522,9 +523,10 @@ exit code before changing the recents path. Continue with ticket 55.
   of the stored opacity; text/EPUB/Markdown keep the full under-glyph colours.
 - `default_intra_threads` is `physical_cores - 1` with no static cap, falling
   back to logical CPUs. The environment override still clamps to
-  `MAX_INTRA_THREADS = 64`. Settings shows presets only: shares of the usable
-  pool, with 100% as the computed default. A saved non-preset value keeps
-  applying and reads `(custom)` until a preset is chosen.
+  `MAX_INTRA_THREADS = 64`. Settings shows 25/50/75/100% presets of the usable
+  pool, with 100% as the computed default, plus a collapsed Advanced slider
+  from 1 to the usable pool. A saved non-preset value keeps applying and reads
+  `(custom)` until a preset or the slider is used.
 
 ## Watch out
 
