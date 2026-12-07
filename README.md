@@ -1,29 +1,214 @@
 # ListenToMyHomework
-Simple pdf/txt/md/epub reader with snappy audio replay via Kokoro and vim keybinds made in rust.
 
+**A keyboard-first read-aloud reader for PDF, EPUB, Markdown, and plain text.**
+Built in Rust, it speaks with Kokoro-82M on your CPU and highlights the words as
+they play.
 
-## Idea
-The idea came from having ADHD, a constant hunger to learn, and always wishing someone would just read to me so I could actually follow along—because staring at a flat, lifeless page feels like rubbing sandpaper directly on my brain.
+![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)
+![Rust](https://img.shields.io/badge/rust-1.99.1-orange)
+![Version](https://img.shields.io/badge/version-0.1.0-green)
+![Platform](https://img.shields.io/badge/platform-linux%20x86__64-lightgrey)
 
+[Why](#why) · [Features](#features) · [Screenshots and demo](#screenshots-and-demo) · [How it works](#how-it-works) · [Performance](#performance) · [Storage](#storage) · [Requirements](#requirements) · [Build from source](#build-from-source) · [Package a Linux release](#package-a-linux-release) · [Keybindings](#keybindings) · [Development](#development) · [Status](#status) · [License](#license)
 
-### Stuff about file size and storage savings 
-The size of an audiobook file will depend on its length. On average, audiobook files are 28 MB per hour, and most audiobooks run for approximately 10 hours, or 280 MB.
+## Why
 
-The size of a PDF file will depend on its length and content. On average, PDF files are roughly 10 to 130 KB per page, and most books run for approximately 300 pages, or anywhere from 1 MB to 40 MB.
+The idea came from having ADHD, a constant hunger to learn, and always wishing
+someone would just read to me so I could follow along—because staring at a flat,
+lifeless page feels like rubbing sandpaper directly on my brain.
 
-Kokoro runtime is 380 MB.
+So this reads the page for you, follows along word by word, and gets out of the
+way when you want to drive.
 
-## Specs
+## Features
 
+- **Four formats.** PDF, EPUB 2/3, Markdown, and plain text; scanned PDF pages
+  render as images.
+- **Local read-aloud.** Kokoro-82M runs on the CPU through ONNX Runtime. The
+  spoken paragraph and word are highlighted as audio is consumed, and clicking a
+  passage jumps there. No cloud, no account, no network after the model download.
+- **Snappy replay.** Synthesized audio is cached as FLAC blocks; a cached
+  paragraph starts in roughly 10 ms.
+- **Vim-style navigation.** `j`/`k`, `w`/`b`, `g`/`G`, `[`/`]`, and friends, all
+  remappable.
+- **Faithful structure.** PDF columns, headings, verse stanzas, page-break
+  stitching, and repeated header/footer/footnote removal are reconstructed
+  before speech. EPUBs render semantically without a browser engine.
+- **Reading and library basics.** Chapters and nested contents, bookmarks with
+  resilient anchors, search, drag selection and copy, recents, and content-hash
+  re-linking.
+- **Comfort.** Centred page cards, light and dark page themes, content zoom,
+  fullscreen, and virtualized scrolling for very large documents.
+- **Voice control.** An eight-voice default blend, any single voice, or a custom
+  weighted blend; playback speed from 0.50× to 2.00×.
 
-### Examples
-  image
-  video
+## Screenshots and demo
 
-## Building from source
+<!-- TODO(maintainer): add hero screenshot and demo video/GIF here. -->
 
-## Installation 
+_Coming soon._
 
-  Win
-  Lin
-  Mac
+## How it works
+
+`listentomyhomework` is an `egui`/`eframe` app rendered with wgpu. Text and
+Markdown share a document model; PDFs use PDFium for text, character geometry,
+rendering, and outlines; EPUBs are unpacked into semantic display blocks.
+Paragraphs are normalized, de-hyphenated, and split into speakable blocks with
+stable word ranges.
+
+`misaki-rs` converts English text to Kokoro phonemes, and the ONNX graph returns
+a waveform plus duration frames. Those frames become word timings without a
+second alignment model. Audio is cached as checksummed 24 kHz mono FLAC, decoded
+ahead of the playhead, and played through `cpal`; highlights follow consumed
+frames. A SQLite library stores recents, bookmarks, settings, and keybindings.
+PDFium is bundled in release packages; ONNX Runtime is statically linked.
+
+## Performance
+
+Measured on the development machine with a release build. Budgets come from the
+performance sign-off in `.agents/docs/perf-signoff.md`.
+
+| Measurement | Result | Budget |
+|---|---|---|
+| Cold start to first frame | 206.9 ms median / 253.1 ms worst | 300 ms |
+| Sustained synthesis | 5.9–6.0× real time (7 threads) | 2× |
+| Cached paragraph start | ~10–11 ms | 150 ms |
+| Cold first audio | ~3.75 s | 1.5 s — **known issue** |
+| Scroll frame p95 | 1.36 ms | 16.67 ms |
+| Zoom frame p95 | 5.59 ms | 16.67 ms |
+| Peak RSS (model loaded, cold playback) | ~1.65 GB | 2.0 GB |
+
+The cold-audio miss is mostly model load (~2.35 s). Once the model is warm,
+playback is fast. This is tracked as an open issue; it is not hidden here.
+
+## Storage
+
+There is no pre-generated audiobook. Audio is synthesized on demand and cached
+only for the material you actually play.
+
+| Item | Size | Notes |
+|---|---|---|
+| Source document | KB–MB | 100 MB PDFs are handled; pages are extracted lazily |
+| Kokoro model + voices | ~315 MiB (~330 MB) | one-time download from **Settings > Model** |
+| Loaded model in RAM | ~822 MB | held while the app is running |
+| Parsed-text cache | small | keyed by content hash; corrupt entries regenerate |
+| Synthesized audio cache | 24 kHz mono FLAC | grows with listened content; clear it in **Settings > Playback** |
+
+App data lives under `~/.local/share/listentomyhomework/` on Linux. Override it
+with `LISTENTOMYHOMEWORK_DATA_DIR`.
+
+## Requirements
+
+| Platform | Status |
+|---|---|
+| Linux x86_64 | Supported and packaged; a workflow is set up to build, smoke-test, and attach a tarball on `v*` tags |
+| macOS | Untested |
+| Windows | Untested |
+
+Additional requirements:
+
+- Rust 1.99.1, pinned by `rust-toolchain.toml`.
+- Linux build dependencies listed below.
+- PDFium 158.0.8125.0 for PDF support; `scripts/install-pdfium.sh` downloads and
+  verifies the pinned Linux x64 build.
+- An audio output device.
+- About 315 MiB for the Kokoro model and voices, downloaded on request from
+  **Settings > Model**; nothing is downloaded automatically.
+
+## Build from source
+
+Use your package manager example here is using debian based package manager.
+
+```sh
+git clone https://github.com/MAKROFREEK/listentomyhomework.git
+cd listentomyhomework
+
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  build-essential pkg-config xvfb \
+  libasound2-dev libxkbcommon-dev libwayland-dev \
+  libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxinerama-dev \
+  libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri
+
+scripts/install-pdfium.sh
+export LISTENTOMYHOMEWORK_PDFIUM="$PWD/target/pdfium/lib/libpdfium.so"
+cargo run --release
+```
+
+Release builds do not search the development PDFium install, hence the export.
+A debug build (`cargo run`) finds it automatically, but it loads the Kokoro model
+synchronously on first Play, which can freeze the window. Prefer release builds
+for real reading.
+
+Then open **Settings > Model**, download the model and voices, and open a
+document with `o`.
+
+## Package a Linux release
+
+```sh
+cargo build --release
+scripts/package-linux.sh dist
+DISPLAY= WAYLAND_DISPLAY= scripts/smoke-linux-package.sh dist/*.tar.gz
+```
+
+The tarball contains the binary, bundled `libpdfium.so`, `LICENSE`,
+`THIRD_PARTY_NOTICES.md`, license files, and a `VERSION` file. The GitHub
+Actions workflow is set up to run the same build, package, and smoke steps.
+
+## Keybindings
+
+| Keys | Action |
+|---|---|
+| `j` / `k` | Next / previous paragraph |
+| `w` / `b` / `e` | Next word / previous word / end of word |
+| `g` / `G` | First / last paragraph |
+| `0` / `$`, `Ctrl+d` / `Ctrl+u` | Line start / end, half-page down / up |
+| `[` / `]`, `c` | Previous / next chapter, Contents sidebar |
+| `/`, `n` / `N` | Search, next / previous match |
+| `m`, `z` | Toggle bookmark, snap view to spoken word |
+| `Space` / `Enter` | Play-pause / restart paragraph |
+| `h` / `l` | Seek back / forward |
+| `,` / `.` | Slower / faster (0.50×–2.00×) |
+| `+` / `-` / `Ctrl+0` | Zoom in / out / reset |
+| `t`, `f`, `o` | Theme, fullscreen, open document |
+| `Ctrl+C`, `Esc` | Copy selection, clear cursor / close overlay |
+| `Shift+?`, `q` | Show bindings, quit |
+
+All bindings are remappable in **Settings > Keybinds**.
+
+## Development
+
+```sh
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo build --release
+```
+
+Tests are offline by default. PDF fixture tests print a skip line and return
+when PDFium is absent; real-model synthesis and latency tests are ignored unless
+you opt in.
+
+Useful fixtures and scripts:
+
+- `tests/fixtures/manual-reading.txt` — small chaptered text fixture.
+- `tests/fixtures/epub/` and `tests/fixtures/pdf/` — deterministic documents.
+- `scripts/startup-bench.sh`, `scripts/perf-bench.sh`, and
+  `scripts/make-perf-doc.sh` — startup, scroll, zoom, and RSS benchmarks.
+- `scripts/make-epub-fixtures.py` and `scripts/make-pdf-perf-doc.sh` —
+  regenerate fixtures.
+
+Project notes, specs, and manual test scripts live in `.agents/`.
+
+## Status
+
+Version 0.1.0, early but usable. Linux x86_64 is the supported target; the
+macOS/Windows CI work is still open. The known cold-audio startup miss above is
+the main performance item on the list.
+
+## License
+
+GPL-3.0-or-later. See `LICENSE`.
+
+Bundled and runtime components: Kokoro-82M model and voices (Apache-2.0), ONNX
+Runtime (MIT), PDFium (BSD-3-Clause), and Liberation Serif (SIL Open Font
+License 1.1). Full notices are in `THIRD_PARTY_NOTICES.md` and **Menu > About**.
