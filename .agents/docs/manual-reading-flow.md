@@ -33,6 +33,8 @@ Fixture: `tests/fixtures/manual-reading.txt` (or any chaptered EPUB/Markdown).
    - The sidebar has a compact Contents header and Close button; no chapter
      icons or three-dot menus.
    - The chapter containing the cursor has a full-width blue selected row.
+   - Long chapter titles end with an ellipsis at the sidebar edge and show the
+     full title on hover; no title paints over the page card.
 2. Press Escape or the Close button.
    - The sidebar closes; reader shortcuts work again.
 3. Press `c`, then click a different chapter.

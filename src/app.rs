@@ -1551,8 +1551,9 @@ impl ReaderApp {
                                             egui::vec2(ui.available_width(), SIDEBAR_ROW_HEIGHT),
                                             egui::Sense::click(),
                                         );
+                                        let painter = ui.painter().with_clip_rect(row);
                                         if response.hovered() {
-                                            ui.painter().rect_filled(
+                                            painter.rect_filled(
                                                 row,
                                                 0.0,
                                                 egui::Color32::from_rgba_unmultiplied(
@@ -1561,7 +1562,7 @@ impl ReaderApp {
                                             );
                                         }
                                         if active {
-                                            ui.painter().rect_filled(
+                                            painter.rect_filled(
                                                 row,
                                                 0.0,
                                                 egui::Color32::from_rgba_unmultiplied(
@@ -1569,17 +1570,34 @@ impl ReaderApp {
                                                 ),
                                             );
                                         }
-                                        ui.painter().text(
-                                            row.left_center()
-                                                + egui::vec2(
-                                                    10.0 + chapter.depth as f32 * 12.0,
-                                                    0.0,
-                                                ),
-                                            egui::Align2::LEFT_CENTER,
-                                            &chapter.title,
+                                        // One fixed-height row: long chapter titles are
+                                        // elided at the sidebar edge, never painted over
+                                        // the page card.
+                                        let text_x =
+                                            row.left() + 10.0 + chapter.depth as f32 * 12.0;
+                                        let color = if active { CHROME_TEXT } else { CHROME_WEAK };
+                                        let mut job = egui::text::LayoutJob::simple_singleline(
+                                            chapter.title.clone(),
                                             egui::FontId::proportional(14.0),
-                                            if active { CHROME_TEXT } else { CHROME_WEAK },
+                                            color,
                                         );
+                                        job.wrap.max_width = (row.right() - text_x - 8.0).max(1.0);
+                                        job.wrap.max_rows = 1;
+                                        job.wrap.break_anywhere = true;
+                                        let galley = painter.layout_job(job);
+                                        painter.galley(
+                                            egui::pos2(
+                                                text_x,
+                                                row.center().y - galley.size().y * 0.5,
+                                            ),
+                                            galley.clone(),
+                                            color,
+                                        );
+                                        let response = if galley.elided {
+                                            response.on_hover_text(&chapter.title)
+                                        } else {
+                                            response
+                                        };
                                         if response.clicked() {
                                             selected = Some(index);
                                         }
