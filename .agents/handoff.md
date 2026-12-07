@@ -1,12 +1,13 @@
 # Handoff: reading, chapters, keymaps, cache, playback, and speech seams
 
-**Date:** 2026-12-06
+**Date:** 2026-12-07
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** issue #14 is implemented: search navigation and `Z` now centre the
-word or match band, audio-follow is released by manual reading actions, and the
-Contents sidebar scrolls its active row into view. It awaits the user's manual
-pass with `.agents/docs/manual-search.md` and `manual-cursor-follow.md` (g/G at
-the document edges, `Z` resume). Tickets 71–72 are implemented in `727ddb7`
+**Next focus:** issue #14 is resolved after the user's 2026-12-07 manual pass:
+search navigation and `Z` centre the word or match band, audio-follow is
+released by manual reading actions, the outline tracks the spoken word, and the
+Contents sidebar scrolls its active row into view. Next ready GitHub issues are
+#13 (centre popout windows), #12 (volume slider), #11 (settings status strip),
+and #15 (pronunciation lexicon). Tickets 71–72 are implemented in `727ddb7`
 with final visual deltas in `c971f13`; they await a short user re-check of the
 flush Contents sidebar and PDF highlight readability. Scripts:
 `.agents/docs/manual-reading-flow.md` and `manual-rendering-fidelity.md`. Ticket
@@ -257,6 +258,11 @@ or unavailable. The spike is on branch `prototype/09-bookmark-anchor` at
 `7028b0b` as `examples/bookmark_anchor_spike.rs`.
 
 ## Issue #14: centre search matches and spoken words
+
+Resolved after the user's 2026-12-07 manual pass. Implemented in `e5a6c8f`
+(centring), `32a35d5` (audio-follow split and g/G edges), and `ee482f5` (outline
+tracks the spoken word). Manual scripts: `.agents/docs/manual-search.md` and
+`.agents/docs/manual-cursor-follow.md`.
 
 GitHub issue #14 absorbs duplicate #10. `Reveal { paragraph, range }` is the one
 target model: search navigation sets the match range, `Z` sets the spoken word
