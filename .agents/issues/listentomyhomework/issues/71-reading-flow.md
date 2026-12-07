@@ -57,3 +57,7 @@ top bar to the transport bar, keeps the Contents header and Close button, has
 no chapter icons or three-dot menus, and marks the current chapter with a
 full-width blue row. Automated checks still pass. Awaiting the user's final
 visual check.
+
+Final polish `8aab986`: chapter titles are laid out to the sidebar width with a
+single-row ellipsis and a hover tooltip for the full title, so long names cannot
+paint over the page card.
