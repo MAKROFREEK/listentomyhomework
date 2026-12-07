@@ -438,6 +438,9 @@ pub struct ReaderApp {
     scroll_offset: f32,
     follow_direction: i8,
     follow_suspended: bool,
+    /// True while the viewport should track the spoken word. Manual reading
+    /// actions turn it off; starting playback and `Z` turn it on.
+    audio_follow: bool,
     reveal: Option<Reveal>,
     contents_active: Option<usize>,
     line_edge: Option<LineEdge>,
@@ -500,6 +503,7 @@ impl Default for ReaderApp {
             scroll_offset: 0.0,
             follow_direction: 0,
             follow_suspended: false,
+            audio_follow: true,
             reveal: None,
             contents_active: None,
             line_edge: None,
@@ -875,6 +879,9 @@ impl ReaderApp {
         };
         let current = self.reading.browse_cursor().unwrap_or(paragraph);
         self.follow_direction = if paragraph < current { -1 } else { 1 };
+        self.follow_suspended = false;
+        self.audio_follow = false;
+        self.reveal = None;
         self.reading.set_cursor(paragraph, resolution.word);
         self.show_bookmarks = false;
 
@@ -1054,6 +1061,7 @@ impl ReaderApp {
         self.reading.set_cursor(search_match.paragraph, word);
         // Search navigation reveals the match itself and leaves auto-follow
         // suspended so playback cannot pull the view away from it.
+        self.audio_follow = false;
         self.follow_suspended = true;
         self.follow_direction = 0;
         self.reveal = Some(Reveal {
@@ -1305,6 +1313,7 @@ impl ReaderApp {
                 self.scroll_offset = 0.0;
                 self.follow_direction = 0;
                 self.follow_suspended = false;
+                self.audio_follow = true;
                 self.reveal = None;
                 self.contents_active = None;
                 self.show_chapters = false;
@@ -1423,6 +1432,7 @@ impl ReaderApp {
         self.reading.set_cursor(paragraph, None);
         self.follow_direction = 0;
         self.follow_suspended = false;
+        self.audio_follow = false;
         self.reveal = None;
         self.show_chapters = false;
     }
@@ -1513,6 +1523,9 @@ impl ReaderApp {
         let voice = self.voice.clone();
         if let Some(player) = self.ensure_player() {
             player.start(&content_hash, schedule, target, &voice, speed_percent);
+            self.audio_follow = true;
+            self.follow_suspended = false;
+            self.reveal = None;
         }
     }
 
@@ -2307,14 +2320,17 @@ impl ReaderApp {
         let snap =
             self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
         if snap {
+            self.audio_follow = true;
             self.follow_suspended = false;
             self.reveal = active_reveal(
                 highlight.as_ref(),
                 self.reading.browse_cursor(),
                 self.reading.word_cursor(),
                 paragraphs,
+                true,
             );
         } else if reading_wheel_scrolled(ui) {
+            self.audio_follow = false;
             self.follow_suspended = true;
             self.reveal = None;
         }
@@ -2379,8 +2395,13 @@ impl ReaderApp {
         if scroll_request.is_none()
             && !self.follow_suspended
             && reveal.is_none()
-            && let Some(target) =
-                active_reveal(highlight.as_ref(), browse_cursor, word_cursor, paragraphs)
+            && let Some(target) = active_reveal(
+                highlight.as_ref(),
+                browse_cursor,
+                word_cursor,
+                paragraphs,
+                self.audio_follow,
+            )
             && let (Some(&top), Some(&height)) =
                 (offsets.get(target.paragraph), heights.get(target.paragraph))
             && let Some(paragraph) = paragraphs.get(target.paragraph)
@@ -2676,14 +2697,17 @@ impl ReaderApp {
         let snap =
             self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
         if snap {
+            self.audio_follow = true;
             self.follow_suspended = false;
             self.reveal = active_reveal(
                 highlight.as_ref(),
                 self.reading.browse_cursor(),
                 self.reading.word_cursor(),
                 epub.paragraphs(),
+                true,
             );
         } else if reading_wheel_scrolled(ui) {
+            self.audio_follow = false;
             self.follow_suspended = true;
             self.reveal = None;
         }
@@ -2757,6 +2781,7 @@ impl ReaderApp {
                 browse_cursor,
                 word_cursor,
                 epub.paragraphs(),
+                self.audio_follow,
             )
             && let Some(index) = blocks
                 .iter()
@@ -3050,14 +3075,17 @@ impl ReaderApp {
         let snap =
             self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
         if snap {
+            self.audio_follow = true;
             self.follow_suspended = false;
             self.reveal = active_reveal(
                 highlight.as_ref(),
                 browse_cursor,
                 word_cursor,
                 pdf.paragraphs(),
+                true,
             );
         } else if reading_wheel_scrolled(ui) {
+            self.audio_follow = false;
             self.follow_suspended = true;
             self.reveal = None;
         }
@@ -3084,6 +3112,7 @@ impl ReaderApp {
                 browse_cursor,
                 word_cursor,
                 pdf.paragraphs(),
+                self.audio_follow,
             )
             && let Some(page_index) = pdf.page_of_paragraph(target.paragraph)
             && let (Some(&top), Some(&height)) =
@@ -3460,6 +3489,7 @@ impl ReaderApp {
             || input.line_end
         {
             self.follow_suspended = false;
+            self.audio_follow = false;
             self.reveal = None;
         }
         let page_height = ui.available_height();
@@ -4017,16 +4047,18 @@ fn wheel_suspends_follow(scroll_delta_y: f32) -> bool {
     scroll_delta_y.abs() > 0.0
 }
 
-/// The target that `Z` and auto-follow track: the spoken word while audio has a
-/// word highlight, otherwise the word under the browse cursor, otherwise the
-/// paragraph.
+/// The target that auto-follow tracks. While audio-follow is on, that is the
+/// spoken word; otherwise it is the word under the browse cursor, falling back
+/// to the paragraph.
 fn active_reveal(
     highlight: Option<&PlaybackPosition>,
     browse_cursor: Option<usize>,
     word_cursor: Option<usize>,
     paragraphs: &[String],
+    audio_follow: bool,
 ) -> Option<Reveal> {
-    if let Some(position) = highlight.filter(|position| !position.source.is_empty()) {
+    if audio_follow && let Some(position) = highlight.filter(|position| !position.source.is_empty())
+    {
         return Some(Reveal {
             paragraph: position.paragraph,
             range: Some(position.source.clone()),
@@ -5701,7 +5733,7 @@ mod tests {
             source: 6..10,
         };
         assert_eq!(
-            active_reveal(Some(&spoken), Some(0), Some(0), &paragraphs),
+            active_reveal(Some(&spoken), Some(0), Some(0), &paragraphs, true),
             Some(Reveal {
                 paragraph: 0,
                 range: Some(6..10)
@@ -5713,21 +5745,90 @@ mod tests {
             source: 0..0,
         };
         assert_eq!(
-            active_reveal(Some(&generating), Some(0), Some(2), &paragraphs),
+            active_reveal(Some(&generating), Some(0), Some(2), &paragraphs, true),
             Some(Reveal {
                 paragraph: 0,
                 range: Some(11..16)
             })
         );
         assert_eq!(
-            active_reveal(None, Some(0), Some(1), &paragraphs).map(|reveal| reveal.range),
+            active_reveal(None, Some(0), Some(1), &paragraphs, true).map(|reveal| reveal.range),
             Some(Some(6..10))
         );
         assert_eq!(
-            active_reveal(None, Some(0), None, &paragraphs).map(|reveal| reveal.range),
+            active_reveal(None, Some(0), None, &paragraphs, true).map(|reveal| reveal.range),
             Some(None)
         );
-        assert_eq!(active_reveal(None, None, Some(0), &paragraphs), None);
+        assert_eq!(active_reveal(None, None, Some(0), &paragraphs, true), None);
+    }
+
+    #[test]
+    fn a_manual_jump_returns_follow_to_the_browse_cursor() {
+        let paragraphs = vec!["alpha beta gamma".to_owned()];
+        let spoken = PlaybackPosition {
+            paragraph: 0,
+            source: 6..10,
+        };
+
+        assert_eq!(
+            active_reveal(Some(&spoken), Some(0), Some(2), &paragraphs, false),
+            Some(Reveal {
+                paragraph: 0,
+                range: Some(11..16)
+            }),
+            "audio-follow off must ignore the spoken word"
+        );
+    }
+
+    #[test]
+    fn audio_follow_starts_on() {
+        assert!(ReaderApp::default().audio_follow);
+    }
+
+    #[test]
+    fn g_and_shift_g_reach_the_document_edges_and_release_audio_follow() {
+        let press = |key: egui::Key, modifiers: egui::Modifiers, reverse: bool| {
+            let ctx = egui::Context::default();
+            let mut app = ReaderApp::default();
+            app.reading.open(12);
+            app.audio_follow = true;
+
+            let mut events = Vec::new();
+            if modifiers.shift {
+                events.push(egui::Event::ModifiersChanged(modifiers));
+            }
+            events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            });
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let request = app.handle_reading_input(ui, 12);
+                    if reverse {
+                        assert!(matches!(request, Some(ScrollRequest::Bottom)));
+                    } else {
+                        assert!(matches!(request, Some(ScrollRequest::Offset(0.0))));
+                    }
+                },
+            );
+            output.textures_delta.clear();
+
+            assert!(!app.audio_follow, "a manual jump releases audio-follow");
+            assert_eq!(
+                app.reading.browse_cursor(),
+                Some(if reverse { 11 } else { 0 })
+            );
+        };
+
+        press(egui::Key::G, egui::Modifiers::NONE, false);
+        press(egui::Key::G, egui::Modifiers::SHIFT, true);
     }
 
     #[test]

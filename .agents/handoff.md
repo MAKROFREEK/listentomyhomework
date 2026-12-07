@@ -3,9 +3,10 @@
 **Date:** 2026-12-06
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
 **Next focus:** issue #14 is implemented: search navigation and `Z` now centre the
-word or match band, auto-follow tracks the spoken word, and the Contents
-sidebar scrolls its active row into view. It awaits the user's manual pass with
-`.agents/docs/manual-search.md`. Tickets 71–72 are implemented in `727ddb7`
+word or match band, audio-follow is released by manual reading actions, and the
+Contents sidebar scrolls its active row into view. It awaits the user's manual
+pass with `.agents/docs/manual-search.md` and `manual-cursor-follow.md` (g/G at
+the document edges, `Z` resume). Tickets 71–72 are implemented in `727ddb7`
 with final visual deltas in `c971f13`; they await a short user re-check of the
 flush Contents sidebar and PDF highlight readability. Scripts:
 `.agents/docs/manual-reading-flow.md` and `manual-rendering-fidelity.md`. Ticket
@@ -262,21 +263,35 @@ target model: search navigation sets the match range, `Z` sets the spoken word
 or the browse-cursor word, and auto-follow uses the same target when playback
 advances.
 
-- `active_reveal` prefers a non-empty playback word, then the browse word, then
-  the paragraph. Empty generating highlights fall back to the cursor.
+- `active_reveal` prefers a non-empty playback word only while `audio_follow`
+  is on; otherwise it uses the browse word, then the paragraph. Empty
+  generating highlights fall back to the cursor.
+- `audio_follow` starts on. Starting playback and `Z` turn it on. Every manual
+  reading action (`j`/`k`, `w`/`b`, `0`/`$`, `[`/`]`, `g`/`G`, search,
+  Contents, bookmarks) and wheel scrolling turn it off. Cursor-follow still
+  works while audio-follow is off.
 - `centre_scroll` is the shared `Align::Center` helper. Search navigation,
   `Z`, and the off-screen fallback all call it.
 - Text and EPUB match bands come from `word_rects`; PDF bands come from
   `char_range_bands`, the same union-per-line geometry the highlights use.
-- `follow_scroll` now receives the word band, not the paragraph or page box, so
-  a tall paragraph or a 100% PDF page cannot pull the view back after `Z`.
+- `follow_scroll` receives the word band, not the paragraph or page box, so a
+  tall paragraph or a 100% PDF page cannot pull the view back after `Z`.
 - Search navigation suspends auto-follow so playback cannot yank the view off
   the active match. `Z` still resumes follow.
 - The Contents sidebar scrolls the active row into view with `scroll_to_me`
   when the active chapter index changes or the sidebar reopens.
 
+Regression fixed after the first #14 pass: `g`/`G` cleared `follow_suspended`,
+and auto-follow preferred the spoken highlight even in Paused and Finished
+state, so the next frame pulled the view back to the last spoken section. The
+`audio_follow` split separates “browsing now” from “following speech”. Unit
+tests cover g/G reaching the document edges and releasing audio-follow, and the
+spoken word being ignored while audio-follow is off.
+
 Manual script: `.agents/docs/manual-search.md` (centring, same-paragraph
-matches, suspended follow, contents row, and `Z` in all four formats).
+matches, suspended follow, contents row, and `Z` in all four formats) and
+`.agents/docs/manual-cursor-follow.md` (default spoken follow, manual release,
+`Z` resume, g/G at the document edges).
 
 ## Current tickets and pending manual checks
 
