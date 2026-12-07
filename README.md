@@ -14,8 +14,8 @@ they play.
 ## Why
 
 The idea came from having ADHD, a constant hunger to learn, and always wishing
-someone would just read to me so I could follow along—because staring at a flat,
-lifeless page feels like rubbing sandpaper directly on my brain.
+someone would just read to me so I could follow along because staring at a flat,
+lifeless page feels like rubbing sandpaper directly onto my brain.
 
 So this reads the page for you, follows along word by word, and gets out of the
 way when you want to drive.
@@ -23,13 +23,13 @@ way when you want to drive.
 ## Features
 
 - **Four formats.** PDF, EPUB 2/3, Markdown, and plain text; scanned PDF pages
-  render as images.
+  render as images (no reading support).
 - **Local read-aloud.** Kokoro-82M runs on the CPU through ONNX Runtime. The
   spoken paragraph and word are highlighted as audio is consumed, and clicking a
   passage jumps there. No cloud, no account, no network after the model download.
 - **Snappy replay.** Synthesized audio is cached as FLAC blocks; a cached
   paragraph starts in roughly 10 ms.
-- **Vim-style navigation.** `j`/`k`, `w`/`b`, `g`/`G`, `[`/`]`, and friends, all
+- **Vim-style navigation.** `j`/`k`, `w`/`b`, `g`/`G`, `[`/`]`, all
   remappable.
 - **Faithful structure.** PDF columns, headings, verse stanzas, page-break
   stitching, and repeated header/footer/footnote removal are reconstructed
