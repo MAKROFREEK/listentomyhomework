@@ -2,17 +2,20 @@
 
 **Date:** 2026-12-06
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 70 is resolved after the user's manual pass. Tickets
-71–72 are implemented in `727ddb7` with final visual deltas in `c971f13`; they
-await a short user re-check of the flush Contents sidebar and PDF highlight
-readability. Scripts: `.agents/docs/manual-reading-flow.md` and
-`manual-rendering-fidelity.md`. Ticket 73 is implemented and closed as GitHub
-issue #8: inference threads scale from physical cores, with 25/50/75/100%
-presets plus a collapsed Advanced slider. Script: `.agents/docs/manual-threads.md`.
-The user deferred ticket 62 (Linux packaging), which stays claimed: the
-workflow has not run yet. Ticket 63 follows ticket 62. Ticket 65's parser half
-is resolved and the bundled serif bold face now supplies heading weight; list
-chrome remains. Ticket 68 (cold audio latency) is still open.
+**Next focus:** issue #14 is implemented: search navigation and `Z` now centre the
+word or match band, auto-follow tracks the spoken word, and the Contents
+sidebar scrolls its active row into view. It awaits the user's manual pass with
+`.agents/docs/manual-search.md`. Tickets 71–72 are implemented in `727ddb7`
+with final visual deltas in `c971f13`; they await a short user re-check of the
+flush Contents sidebar and PDF highlight readability. Scripts:
+`.agents/docs/manual-reading-flow.md` and `manual-rendering-fidelity.md`. Ticket
+73 is implemented and closed as GitHub issue #8: inference threads scale from
+physical cores, with 25/50/75/100% presets plus a collapsed Advanced slider.
+Script: `.agents/docs/manual-threads.md`. The user deferred ticket 62 (Linux
+packaging), which stays claimed: the workflow has not run yet. Ticket 63 follows
+ticket 62. Ticket 65's parser half is resolved and the bundled serif bold face
+now supplies heading weight; list chrome remains. Ticket 68 (cold audio latency)
+is still open.
 
 ## Human testing and remote access
 
@@ -251,6 +254,29 @@ resolved in `da6f031`. Anchors store document hash, paragraph key, ordinal,
 word, and character offset. Resolution is exact, rekeyed, approximate, stale,
 or unavailable. The spike is on branch `prototype/09-bookmark-anchor` at
 `7028b0b` as `examples/bookmark_anchor_spike.rs`.
+
+## Issue #14: centre search matches and spoken words
+
+GitHub issue #14 absorbs duplicate #10. `Reveal { paragraph, range }` is the one
+target model: search navigation sets the match range, `Z` sets the spoken word
+or the browse-cursor word, and auto-follow uses the same target when playback
+advances.
+
+- `active_reveal` prefers a non-empty playback word, then the browse word, then
+  the paragraph. Empty generating highlights fall back to the cursor.
+- `centre_scroll` is the shared `Align::Center` helper. Search navigation,
+  `Z`, and the off-screen fallback all call it.
+- Text and EPUB match bands come from `word_rects`; PDF bands come from
+  `char_range_bands`, the same union-per-line geometry the highlights use.
+- `follow_scroll` now receives the word band, not the paragraph or page box, so
+  a tall paragraph or a 100% PDF page cannot pull the view back after `Z`.
+- Search navigation suspends auto-follow so playback cannot yank the view off
+  the active match. `Z` still resumes follow.
+- The Contents sidebar scrolls the active row into view with `scroll_to_me`
+  when the active chapter index changes or the sidebar reopens.
+
+Manual script: `.agents/docs/manual-search.md` (centring, same-paragraph
+matches, suspended follow, contents row, and `Z` in all four formats).
 
 ## Current tickets and pending manual checks
 
