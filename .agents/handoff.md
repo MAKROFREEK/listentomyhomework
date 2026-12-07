@@ -266,10 +266,15 @@ advances.
 - `active_reveal` prefers a non-empty playback word only while `audio_follow`
   is on; otherwise it uses the browse word, then the paragraph. Empty
   generating highlights fall back to the cursor.
+- While `audio_follow` is on, the browse cursor and word cursor are synced to
+  the spoken paragraph/word, so the orange outline sits on the speech. During
+  generating the outline is paragraph-only.
 - `audio_follow` starts on. Starting playback and `Z` turn it on. Every manual
   reading action (`j`/`k`, `w`/`b`, `0`/`$`, `[`/`]`, `g`/`G`, search,
-  Contents, bookmarks) and wheel scrolling turn it off. Cursor-follow still
-  works while audio-follow is off.
+  Contents, bookmarks, drag selection, `Esc`), and wheel scrolling turn it off.
+  Cursor-follow still works while audio-follow is off.
+- Space while paused starts from the browse cursor; with audio-follow on that
+  cursor is parked on the spoken word, so resume and outline agree.
 - `centre_scroll` is the shared `Align::Center` helper. Search navigation,
   `Z`, and the off-screen fallback all call it.
 - Text and EPUB match bands come from `word_rects`; PDF bands come from

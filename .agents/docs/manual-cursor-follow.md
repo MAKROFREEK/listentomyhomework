@@ -29,17 +29,24 @@ present.
 4. Move to a chapter with `[`/`]`.
    - The chapter target scrolls into view using the same rule.
    - Spoken-word follow is released.
-5. Start playback, then press `j` while the paragraph highlight is elsewhere.
+5. Start playback from the middle of the document.
+   - The outline moves onto the spoken paragraph and then onto each spoken word.
+   - The viewport follows the spoken word.
+6. Pause, then let a few seconds pass.
+   - The outline stays parked on the last spoken word.
+7. Press `j` while the paragraph highlight is elsewhere.
    - The viewport follows the browse outline.
    - The playback paragraph and word highlights stay on the spoken paragraph.
    - Spoken-word follow stays released until `z`.
-6. Press `z`.
-   - The view snaps back to the spoken word and resumes following it as
-     playback advances.
-7. Scroll the wheel, then wait for playback to advance.
+8. Press `z`.
+   - The view snaps back to the spoken word, the outline moves there, and
+     following resumes as playback advances.
+9. Scroll the wheel, then wait for playback to advance.
    - The view stays where you scrolled; `z` resumes follow.
-8. Move the cursor at the first and last paragraph.
-   - Pressing outward does not scroll or wrap.
+10. Drag-select some text during playback.
+    - Selection works and spoken-word follow is released until `z`.
+11. Move the cursor at the first and last paragraph.
+    - Pressing outward does not scroll or wrap.
 
 ## Line keys
 
@@ -75,7 +82,8 @@ present.
 - The viewport moves only after the outline leaves the frame, then advances
   about one page.
 - Upward and downward placement are directional: top for down, bottom for up.
-- While audio-follow is active, the viewport follows the spoken word.
+- While audio-follow is active, the viewport follows the spoken word and the
+  browse outline tracks the spoken paragraph/word.
 - Any manual reading action or wheel scroll releases audio-follow; `z` resumes
   it.
 - `0`/`$` select the first/last word of the current visual row.

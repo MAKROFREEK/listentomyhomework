@@ -2334,6 +2334,13 @@ impl ReaderApp {
             self.follow_suspended = true;
             self.reveal = None;
         }
+        if self.audio_follow
+            && let Some(position) = highlight.as_ref()
+            && let Some(text) = paragraphs.get(position.paragraph)
+        {
+            let word = spoken_word_index(text, &position.source);
+            self.reading.set_cursor(position.paragraph, word);
+        }
         let reveal = self.reveal.clone();
         let document_title = self
             .current
@@ -2601,6 +2608,7 @@ impl ReaderApp {
                                     && let Some(position) = hit.interact_pointer_pos()
                                 {
                                     surrender_text_focus(ui);
+                                    self.audio_follow = false;
                                     selection = Some(TextSelection::new(TextPosition::new(
                                         index,
                                         char_at(&galley, position, text_rect.min),
@@ -2710,6 +2718,13 @@ impl ReaderApp {
             self.audio_follow = false;
             self.follow_suspended = true;
             self.reveal = None;
+        }
+        if self.audio_follow
+            && let Some(position) = highlight.as_ref()
+            && let Some(text) = epub.paragraphs().get(position.paragraph)
+        {
+            let word = spoken_word_index(text, &position.source);
+            self.reading.set_cursor(position.paragraph, word);
         }
         let reveal = self.reveal.clone();
 
@@ -2917,6 +2932,7 @@ impl ReaderApp {
                     && let Some((galley, text_pos)) = &painted.text
                 {
                     surrender_text_focus(ui);
+                    self.audio_follow = false;
                     selection = Some(TextSelection::new(TextPosition::new(
                         paragraph,
                         char_at(galley, position, *text_pos),
@@ -3089,6 +3105,15 @@ impl ReaderApp {
             self.follow_suspended = true;
             self.reveal = None;
         }
+        if self.audio_follow
+            && let Some(position) = highlight.as_ref()
+            && let Some(text) = pdf.paragraphs().get(position.paragraph)
+        {
+            let word = spoken_word_index(text, &position.source);
+            self.reading.set_cursor(position.paragraph, word);
+        }
+        let browse_cursor = self.reading.browse_cursor();
+        let word_cursor = self.reading.word_cursor();
         let reveal = self.reveal.clone();
         let search = self.search.clone();
         let mut selection = self.selection.clone();
@@ -3400,6 +3425,7 @@ impl ReaderApp {
                         pdf_char_target(pdf, page, page_rect, scale, position)
                 {
                     surrender_text_focus(ui);
+                    self.audio_follow = false;
                     selection = Some(TextSelection::new(TextPosition::new(paragraph, character)));
                 } else if response.dragged()
                     && let Some(position) = response.interact_pointer_pos()
@@ -4045,6 +4071,15 @@ fn reading_wheel_scrolled(ui: &egui::Ui) -> bool {
 
 fn wheel_suspends_follow(scroll_delta_y: f32) -> bool {
     scroll_delta_y.abs() > 0.0
+}
+
+fn spoken_word_index(text: &str, source: &Range<usize>) -> Option<usize> {
+    if source.is_empty() {
+        return None;
+    }
+    word_ranges(text)
+        .iter()
+        .position(|range| range.contains(&source.start))
 }
 
 /// The target that auto-follow tracks. While audio-follow is on, that is the
@@ -5204,6 +5239,7 @@ impl eframe::App for ReaderApp {
                 self.search.close();
             } else {
                 self.reading.clear_cursor();
+                self.audio_follow = false;
             }
             self.selection = None;
         }
@@ -5783,6 +5819,20 @@ mod tests {
     #[test]
     fn audio_follow_starts_on() {
         assert!(ReaderApp::default().audio_follow);
+    }
+
+    #[test]
+    fn the_spoken_word_maps_to_the_cursor_word() {
+        let text = "alpha beta gamma";
+
+        assert_eq!(spoken_word_index(text, &(6..10)), Some(1));
+        assert_eq!(spoken_word_index(text, &(7..10)), Some(1));
+        assert_eq!(spoken_word_index(text, &(11..16)), Some(2));
+        assert_eq!(
+            spoken_word_index(text, &(0..0)),
+            None,
+            "generating has no word yet"
+        );
     }
 
     #[test]
