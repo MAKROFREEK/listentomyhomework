@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -47,7 +48,46 @@ impl std::error::Error for AudioOutputError {
 pub struct AudioOutput {
     commands: Sender<Command>,
     queue: Arc<Mutex<PlaybackQueue>>,
+    volume: Arc<AtomicU32>,
     thread: Option<JoinHandle<()>>,
+}
+
+/// Time the gain takes to cover about 63% of the distance to its target.
+const GAIN_RAMP_SECONDS: f32 = 0.015;
+
+/// One-pole gain ramp toward a target amplitude. The target is set as volume
+/// (0.0–1.0 of the slider) and converted with the perceptual square curve.
+struct GainRamp {
+    current: f32,
+    target: f32,
+    coefficient: f32,
+}
+
+impl GainRamp {
+    fn new(sample_rate: u32) -> Self {
+        let sample_rate = sample_rate.max(1) as f32;
+        Self {
+            current: 0.0,
+            target: 0.0,
+            coefficient: (1.0 - (-1.0 / (GAIN_RAMP_SECONDS * sample_rate)).exp()).clamp(0.0, 1.0),
+        }
+    }
+
+    fn set_target(&mut self, amplitude: f32) {
+        self.target = amplitude;
+    }
+
+    fn next_sample(&mut self) -> f32 {
+        self.current += (self.target - self.current) * self.coefficient;
+        self.current
+    }
+}
+
+/// Perceptual slider position to gain amplitude; half the slider is a quarter
+/// of the amplitude.
+fn volume_to_amplitude(volume: f32) -> f32 {
+    let volume = volume.clamp(0.0, 1.0);
+    volume * volume
 }
 
 enum Command {
@@ -71,9 +111,10 @@ impl AudioOutput {
         let thread = thread::spawn(move || run_output_thread(receiver, ready_sender));
 
         match ready_receiver.recv() {
-            Ok(Ok(queue)) => Ok(Self {
+            Ok(Ok(opened)) => Ok(Self {
+                volume: opened.volume,
                 commands,
-                queue,
+                queue: opened.queue,
                 thread: Some(thread),
             }),
             Ok(Err(error)) => {
@@ -117,6 +158,13 @@ impl AudioOutput {
         let _ = self.commands.send(Command::Clear);
     }
 
+    /// Sets the output gain. Takes effect on the next audio block; no restart,
+    /// no lock, no cache invalidation.
+    pub fn set_volume(&self, volume: f32) {
+        let amplitude = volume_to_amplitude(volume);
+        self.volume.store(amplitude.to_bits(), Ordering::Relaxed);
+    }
+
     /// Seconds of audio actually played since the last clear. Pauses and
     /// starvation do not advance it.
     pub fn position_seconds(&self) -> f64 {
@@ -136,13 +184,12 @@ impl Drop for AudioOutput {
     }
 }
 
-fn run_output_thread(
-    commands: Receiver<Command>,
-    ready: Sender<Result<Arc<Mutex<PlaybackQueue>>, AudioOutputError>>,
-) {
-    let setup = open_stream();
-
-    let StreamSetup { queue, stream } = match setup {
+fn run_output_thread(commands: Receiver<Command>, ready: Sender<Result<Opened, AudioOutputError>>) {
+    let StreamSetup {
+        queue,
+        stream,
+        volume,
+    } = match open_stream() {
         Ok(setup) => setup,
         Err(error) => {
             let _ = ready.send(Err(error));
@@ -150,7 +197,10 @@ fn run_output_thread(
         }
     };
 
-    let _ = ready.send(Ok(Arc::clone(&queue)));
+    let _ = ready.send(Ok(Opened {
+        queue: Arc::clone(&queue),
+        volume: Arc::clone(&volume),
+    }));
 
     while let Ok(command) = commands.recv() {
         match command {
@@ -205,6 +255,13 @@ fn run_output_thread(
 struct StreamSetup {
     queue: Arc<Mutex<PlaybackQueue>>,
     stream: StreamHandle,
+    volume: Arc<AtomicU32>,
+}
+
+/// The handles the output thread hands back to the owning `AudioOutput`.
+struct Opened {
+    queue: Arc<Mutex<PlaybackQueue>>,
+    volume: Arc<AtomicU32>,
 }
 
 struct StreamHandle {
@@ -238,6 +295,9 @@ fn open_stream() -> Result<StreamSetup, AudioOutputError> {
         config.channels,
     )));
     let callback_queue = Arc::clone(&queue);
+    let gain = Arc::new(AtomicU32::new(0.0f32.to_bits()));
+    let callback_gain = Arc::clone(&gain);
+    let mut ramp = GainRamp::new(config.sample_rate);
 
     let stream = device
         .build_output_stream::<f32, _, _>(
@@ -245,6 +305,10 @@ fn open_stream() -> Result<StreamSetup, AudioOutputError> {
             move |output: &mut [f32], _| {
                 if let Ok(mut queue) = callback_queue.lock() {
                     queue.fill(output);
+                }
+                ramp.set_target(f32::from_bits(callback_gain.load(Ordering::Relaxed)));
+                for sample in output.iter_mut() {
+                    *sample *= ramp.next_sample();
                 }
             },
             |_error| {},
@@ -255,6 +319,7 @@ fn open_stream() -> Result<StreamSetup, AudioOutputError> {
 
     Ok(StreamSetup {
         queue,
+        volume: gain,
         stream: StreamHandle {
             stream,
             sample_rate: config.sample_rate,
@@ -302,4 +367,73 @@ fn convert(
     }
 
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GainRamp, volume_to_amplitude};
+
+    #[test]
+    fn volume_curve_squares_the_slider() {
+        assert_eq!(volume_to_amplitude(0.0), 0.0);
+        assert_eq!(volume_to_amplitude(1.0), 1.0);
+        assert!((volume_to_amplitude(0.5) - 0.25).abs() < f32::EPSILON);
+        assert!(volume_to_amplitude(0.25) < volume_to_amplitude(0.5));
+        assert!(volume_to_amplitude(0.5) < volume_to_amplitude(0.75));
+    }
+
+    #[test]
+    fn volume_curve_clamps_out_of_range_values() {
+        assert_eq!(volume_to_amplitude(-0.5), 0.0);
+        assert_eq!(volume_to_amplitude(2.0), 1.0);
+    }
+
+    #[test]
+    fn gain_ramp_settles_on_the_target_within_a_few_time_constants() {
+        let rate = 48_000;
+        let mut ramp = GainRamp::new(rate);
+        ramp.set_target(1.0);
+        // Three time constants of 15 ms is about 45 ms, where the ramp should
+        // be at least 95% of the way there.
+        for _ in 0..(rate as f32 * 0.045) as usize {
+            ramp.next_sample();
+        }
+        assert!(ramp.current >= 0.95, "gain only reached {}", ramp.current);
+        assert!(ramp.current <= 1.0);
+    }
+
+    #[test]
+    fn gain_ramp_starts_silent_and_rises_toward_a_raised_target() {
+        let rate = 48_000;
+        let mut ramp = GainRamp::new(rate);
+        assert_eq!(ramp.next_sample(), 0.0);
+
+        ramp.set_target(0.25);
+        let first = ramp.next_sample();
+        assert!(first > 0.0 && first < 0.25);
+        for _ in 0..rate as usize {
+            ramp.next_sample();
+        }
+        assert!((ramp.current - 0.25).abs() < 1e-4);
+    }
+
+    #[test]
+    fn gain_ramp_falls_toward_zero_without_underflowing() {
+        let rate = 48_000;
+        let mut ramp = GainRamp::new(rate);
+        ramp.set_target(1.0);
+        for _ in 0..rate as usize {
+            ramp.next_sample();
+        }
+        ramp.set_target(0.0);
+        // Six time constants (about 90 ms) puts the gain under 1% of the start.
+        for _ in 0..(rate as f32 * 0.1) as usize {
+            ramp.next_sample();
+        }
+        assert!(
+            (0.0..0.01).contains(&ramp.current),
+            "gain stuck at {}",
+            ramp.current
+        );
+    }
 }

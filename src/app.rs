@@ -422,6 +422,8 @@ pub struct ReaderApp {
     keys_blocked: bool,
     keymap: Keymap,
     volume: f32,
+    /// Last volume above zero, for the speaker icon to restore.
+    last_volume: f32,
     speed_percent: u16,
     voice: String,
     voice_blend_input: String,
@@ -487,6 +489,7 @@ impl Default for ReaderApp {
             keys_blocked: false,
             keymap: Keymap::default(),
             volume: 1.0,
+            last_volume: 1.0,
             speed_percent: 100,
             voice: DEFAULT_VOICE_BLEND.to_owned(),
             voice_blend_input: String::new(),
@@ -639,7 +642,18 @@ impl ReaderApp {
             Ok(None) => {}
             Err(error) => self.error = Some(format!("Cannot read settings: {error}")),
         }
-
+        match library.setting(crate::library::VOLUME_KEY) {
+            Ok(Some(volume)) => {
+                if let Ok(volume) = volume.parse::<f32>() {
+                    self.volume = volume.clamp(0.0, 1.0);
+                    if self.volume > 0.0 {
+                        self.last_volume = self.volume;
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(error) => self.error = Some(format!("Cannot read settings: {error}")),
+        }
         let mut entries = Vec::new();
         for key in [
             HighlightSettings::PARAGRAPH_KEY,
@@ -665,6 +679,10 @@ impl ReaderApp {
             (
                 crate::library::SPEED_KEY.to_owned(),
                 self.speed_percent.to_string(),
+            ),
+            (
+                crate::library::VOLUME_KEY.to_owned(),
+                self.volume.to_string(),
             ),
         ];
         entries.extend(self.highlight.entries());
@@ -1457,6 +1475,7 @@ impl ReaderApp {
             return None;
         }
 
+        let threads = crate::kokoro::resolve_intra_threads(self.inference_threads);
         let output = match AudioOutput::open() {
             Ok(output) => output,
             Err(error) => {
@@ -1464,7 +1483,7 @@ impl ReaderApp {
                 return None;
             }
         };
-        let threads = crate::kokoro::resolve_intra_threads(self.inference_threads);
+        output.set_volume(self.volume);
         let synthesizer = match KokoroSynthesizer::from_data_with_threads(&data, threads) {
             Ok(synthesizer) => synthesizer,
             Err(error) => {
@@ -4421,6 +4440,34 @@ fn seek_track(
     seek
 }
 
+/// Click result for the speaker: zero mutes, anything else restores the last
+/// non-zero level.
+fn toggle_volume(volume: f32, last_volume: f32) -> f32 {
+    if volume > 0.0 {
+        0.0
+    } else {
+        last_volume.clamp(0.0, 1.0).max(0.01)
+    }
+}
+
+/// The clickable speaker: paints the tier icon and returns the click response.
+/// Mute and unmute labels come from the icon itself, so no status strip is used.
+fn speaker_icon(ui: &mut egui::Ui, center: egui::Pos2, volume: f32) -> egui::Response {
+    let rect = egui::Rect::from_center_size(center, egui::vec2(22.0, 32.0));
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with("volume-icon"),
+        egui::Sense::click(),
+    );
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 6.0, egui::Color32::from_rgb(0x2a, 0x2a, 0x2a));
+    }
+    volume_icon(ui.painter(), center, volume);
+    let action = if volume > 0.0 { "Mute" } else { "Unmute" };
+    response.on_hover_text(format!("{action} ({:.0}%)", volume * 100.0))
+}
+
 fn volume_icon(painter: &egui::Painter, center: egui::Pos2, volume: f32) {
     let color = if volume > 0.0 {
         CHROME_TEXT
@@ -5160,16 +5207,42 @@ impl ReaderApp {
             player.seek_fraction(fraction as f64);
         }
 
+        let mut volume_changed = false;
+        let mut volume_saved = false;
         ui.scope_builder(egui::UiBuilder::new().max_rect(layout.volume_rect), |ui| {
             ui.spacing_mut().slider_width = (layout.volume_rect.width() - 52.0).clamp(44.0, 108.0);
-            ui.add_sized(
+            let response = ui.add_sized(
                 layout.volume_rect.size(),
                 egui::Slider::new(&mut self.volume, 0.0..=1.0)
                     .show_value(false)
                     .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
             );
+            volume_saved = (response.changed() && !response.dragged()) || response.drag_stopped();
+            volume_changed = response.changed();
         });
-        volume_icon(ui.painter(), layout.volume_icon_center, self.volume);
+        let icon = speaker_icon(ui, layout.volume_icon_center, self.volume);
+        if icon.clicked() {
+            self.volume = toggle_volume(self.volume, self.last_volume);
+            volume_changed = true;
+            volume_saved = true;
+        }
+        if volume_changed {
+            self.apply_volume();
+        }
+        if volume_saved {
+            self.save_preferences();
+        }
+    }
+
+    /// Pushes the slider value to the running output and remembers the last
+    /// non-zero level for the mute toggle.
+    fn apply_volume(&mut self) {
+        if self.volume > 0.0 {
+            self.last_volume = self.volume;
+        }
+        if let Some(player) = self.player.as_mut() {
+            player.set_volume(self.volume);
+        }
     }
 }
 
@@ -5604,6 +5677,20 @@ fn megabytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speaker_click_mutes_and_restores_the_last_level() {
+        assert_eq!(toggle_volume(0.8, 0.8), 0.0);
+        assert!((toggle_volume(0.0, 0.8) - 0.8).abs() < f32::EPSILON);
+        assert!((toggle_volume(0.0, 1.0) - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn speaker_click_never_restores_silence() {
+        // A stored zero uncovers the 1% floor so unmute always makes a sound.
+        assert!(toggle_volume(0.0, 0.0) > 0.0);
+        assert!((toggle_volume(0.0, -1.0) - 0.01).abs() < f32::EPSILON);
+    }
 
     #[test]
     fn dark_raster_maps_paper_and_ink_into_the_theme_range() {
