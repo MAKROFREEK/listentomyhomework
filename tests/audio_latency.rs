@@ -44,7 +44,13 @@ fn cold_and_cached_first_audio_latency() {
     let cold_start = start_and_wait(&mut player, &schedule, target, Duration::from_secs(120));
     let cold_total = total_started.elapsed();
 
-    let first_key = CacheKey::new(CONTENT_HASH, &schedule[0].text, DEFAULT_VOICE_BLEND, 100);
+    let first_key = CacheKey::new(
+        CONTENT_HASH,
+        &schedule[0].text,
+        DEFAULT_VOICE_BLEND,
+        100,
+        "",
+    );
     assert!(
         AudioCache::new(&cache_root)
             .read_block(&first_key)
@@ -107,6 +113,7 @@ fn start_and_wait(
         target,
         DEFAULT_VOICE_BLEND,
         100,
+        "",
     );
 
     // `AudioOutput::clear` is asynchronous. Wait for the previous position to

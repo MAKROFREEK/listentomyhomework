@@ -28,6 +28,9 @@ pub struct CacheKey {
     block_hash: String,
     voice: String,
     speed_percent: u16,
+    /// Digest of the pronunciation overrides. Phoneme output can differ even
+    /// when the source text does not.
+    pronunciations: String,
     segmentation_version: u32,
 }
 
@@ -37,12 +40,14 @@ impl CacheKey {
         block_text: &str,
         voice: &str,
         speed_percent: u16,
+        pronunciations: &str,
     ) -> Self {
         Self {
             content_hash: content_hash.into(),
             block_hash: crate::app_data::content_hash(block_text.as_bytes()),
             voice: voice.to_owned(),
             speed_percent,
+            pronunciations: pronunciations.to_owned(),
             segmentation_version: SEGMENTATION_VERSION,
         }
     }
@@ -53,6 +58,7 @@ impl CacheKey {
             self.content_hash.as_str(),
             self.block_hash.as_str(),
             self.voice.as_str(),
+            self.pronunciations.as_str(),
         ] {
             hasher.update((part.len() as u64).to_le_bytes());
             hasher.update(part.as_bytes());
@@ -422,43 +428,47 @@ mod tests {
 
     #[test]
     fn every_cache_key_component_changes_the_digest() {
-        let base = CacheKey::new("abc", "block text", "af_heart", 100);
+        let base = CacheKey::new("abc", "block text", "af_heart", 100, "");
 
         assert_ne!(
             base.digest(),
-            CacheKey::new("abd", "block text", "af_heart", 100).digest()
+            CacheKey::new("abd", "block text", "af_heart", 100, "").digest()
         );
         assert_ne!(
             base.digest(),
-            CacheKey::new("abc", "other text", "af_heart", 100).digest()
+            CacheKey::new("abc", "other text", "af_heart", 100, "").digest()
         );
         assert_ne!(
             base.digest(),
-            CacheKey::new("abc", "block text", "am_onyx", 100).digest()
+            CacheKey::new("abc", "block text", "am_onyx", 100, "").digest()
         );
         assert_ne!(
             base.digest(),
-            CacheKey::new("abc", "block text", "af_heart", 125).digest()
+            CacheKey::new("abc", "block text", "af_heart", 125, "").digest()
+        );
+        assert_ne!(
+            base.digest(),
+            CacheKey::new("abc", "block text", "af_heart", 100, "digest").digest()
         );
         assert_eq!(
             base.digest(),
-            CacheKey::new("abc", "block text", "af_heart", 100).digest()
+            CacheKey::new("abc", "block text", "af_heart", 100, "").digest()
         );
     }
 
     #[test]
     fn cache_key_digest_matches_the_golden_value() {
-        let key = CacheKey::new("abc123", "Hello world.", "af_heart", 100);
+        let key = CacheKey::new("abc123", "Hello world.", "af_heart", 100, "");
 
         assert_eq!(
             key.digest(),
-            "9bea1ce90ee48c1f58eda0d6a021c891f1c3abac8c3408d3516a5b4c55685ed0"
+            "cea36d650bd275d7bf9b7cedb9a5bcd85f404b567ee1026e54cd1d2199a53912"
         );
     }
 
     #[test]
     fn segmentation_version_bump_changes_the_digest() {
-        let base = CacheKey::new("abc", "block text", "af_heart", 100);
+        let base = CacheKey::new("abc", "block text", "af_heart", 100, "");
         let mut bumped = base.clone();
         bumped.segmentation_version += 1;
 

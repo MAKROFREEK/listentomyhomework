@@ -2,6 +2,7 @@ use std::time::Instant;
 
 use listentomyhomework::app_data::AppData;
 use listentomyhomework::kokoro::resolve_intra_threads;
+use listentomyhomework::pronunciation::PronunciationMap;
 use listentomyhomework::tts_worker::{KokoroSynthesizer, SpeechSynthesizer};
 use listentomyhomework::voice::DEFAULT_VOICE_BLEND;
 
@@ -21,8 +22,9 @@ const BLOCKS: [&str; 3] = [
 fn kokoro_sustains_two_times_real_time() {
     let data = AppData::resolve().expect("LISTENTOMYHOMEWORK_DATA_DIR must point at the assets");
     let threads = resolve_intra_threads(None);
-    let mut synthesizer = KokoroSynthesizer::from_data_with_threads(&data, threads)
-        .expect("Kokoro assets must verify");
+    let mut synthesizer =
+        KokoroSynthesizer::from_data_with_threads(&data, threads, &PronunciationMap::default())
+            .expect("Kokoro assets must verify");
 
     // Warm the model and allocator once; the measured rounds are then steady
     // state rather than first-call overhead.

@@ -188,7 +188,7 @@ mod tests {
     }
 
     fn key() -> CacheKey {
-        CacheKey::new("content", "block text", "af_heart", 100)
+        CacheKey::new("content", "block text", "af_heart", 100, "")
     }
 
     #[test]

@@ -20,6 +20,7 @@ use crate::kokoro::{
     KokoroError, KokoroModel, SAMPLE_RATE, STYLE_DIM, SynthesisRequest, VOICE_ROWS, load_voice_row,
 };
 use crate::model_assets::ModelStore;
+use crate::pronunciation::PronunciationMap;
 use crate::timing::{TimedWord, TimingError, word_timings};
 use crate::tts::CacheKey;
 use crate::voice::VoiceMix;
@@ -40,11 +41,12 @@ impl TtsRequest {
         text: impl Into<String>,
         voice: impl Into<String>,
         speed_percent: u16,
+        pronunciations: &str,
     ) -> Self {
         let text = text.into();
         let voice = voice.into();
         Self {
-            key: CacheKey::new(content_hash, &text, &voice, speed_percent),
+            key: CacheKey::new(content_hash, &text, &voice, speed_percent, pronunciations),
             text,
             voice,
             speed_percent,
@@ -356,13 +358,21 @@ pub struct KokoroSynthesizer {
 
 impl KokoroSynthesizer {
     pub fn load(store: &ModelStore) -> Result<Self, KokoroError> {
-        Self::load_with_threads(store, crate::kokoro::resolve_intra_threads(None))
+        Self::load_with_threads(
+            store,
+            crate::kokoro::resolve_intra_threads(None),
+            &PronunciationMap::default(),
+        )
     }
 
-    pub fn load_with_threads(store: &ModelStore, threads: usize) -> Result<Self, KokoroError> {
+    pub fn load_with_threads(
+        store: &ModelStore,
+        threads: usize,
+        pronunciations: &PronunciationMap,
+    ) -> Result<Self, KokoroError> {
         Ok(Self {
             model: KokoroModel::load_with_threads(store, threads)?,
-            g2p: EnglishG2p::new(),
+            g2p: EnglishG2p::with_pronunciations(pronunciations),
             voices: store.root().join("kokoro/voices"),
         })
     }
@@ -374,8 +384,9 @@ impl KokoroSynthesizer {
     pub fn from_data_with_threads(
         data: &crate::app_data::AppData,
         threads: usize,
+        pronunciations: &PronunciationMap,
     ) -> Result<Self, KokoroError> {
-        Self::load_with_threads(&ModelStore::from_app_data(data), threads)
+        Self::load_with_threads(&ModelStore::from_app_data(data), threads, pronunciations)
     }
 }
 
@@ -633,7 +644,7 @@ mod tests {
     }
 
     fn request(text: &str) -> TtsRequest {
-        TtsRequest::new("content", text, "af_heart", 100)
+        TtsRequest::new("content", text, "af_heart", 100, "")
     }
 
     #[test]

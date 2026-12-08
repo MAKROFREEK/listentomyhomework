@@ -3,7 +3,10 @@ use std::error::Error;
 use std::fmt;
 
 use misaki_rs::fallback::FallbackError;
+use misaki_rs::lexicon::PhonemeEntry;
 use misaki_rs::{Fallback, G2P, Language};
+
+use crate::pronunciation::PronunciationMap;
 
 /// The Kokoro-82M phoneme vocabulary, copied from the upstream `config.json`
 /// pinned by `richardr1126/Kokoro-82M-OpenReader`. `tests/fixtures/kokoro_vocab.json`
@@ -175,12 +178,44 @@ impl EnglishG2p {
         inner.unk = String::new();
         Self { inner }
     }
+
+    /// Builds the G2P with reader-supplied names overriding the dictionary.
+    /// Both the lowercased key and its capitalized form are inserted, because
+    /// misaki checks an exact key before it checks the case variant: a real
+    /// key such as `March` would otherwise shadow the reader's mapping.
+    pub fn with_pronunciations(pronunciations: &PronunciationMap) -> Self {
+        let mut g2p = Self::new();
+        for (name, phonemes) in pronunciations.entries() {
+            let entry = PhonemeEntry::Simple(phonemes.to_owned());
+            g2p.inner
+                .lexicon
+                .golds
+                .insert(name.to_owned(), entry.clone());
+            if let Some(capitalized) = capitalized(name)
+                && capitalized != name
+            {
+                g2p.inner.lexicon.golds.insert(capitalized, entry);
+            }
+        }
+        g2p
+    }
 }
 
 impl Default for EnglishG2p {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn capitalized(name: &str) -> Option<String> {
+    let mut chars = name.chars();
+    let first = chars.next()?;
+    let mut capitalized = String::new();
+    for upper in first.to_uppercase() {
+        capitalized.push(upper);
+    }
+    capitalized.push_str(chars.as_str());
+    Some(capitalized)
 }
 
 impl G2p for EnglishG2p {
@@ -389,5 +424,59 @@ mod tests {
         assert!(tokenized.tokens.iter().any(|token| token.text == "said"));
         assert!(tokenized.tokens.iter().any(|token| token.text == "."));
         assert_eq!(tokenized.phonemes, "“ˌI kˈænt bəlˈiv ɪt,” ʃi sˈɛd.");
+    }
+
+    fn mapped(text: &str) -> EnglishG2p {
+        let (map, _) = PronunciationMap::parse(text).unwrap();
+        EnglishG2p::with_pronunciations(&map)
+    }
+
+    #[test]
+    fn mapped_names_replace_spell_out_for_every_casing() {
+        let g2p = mapped("nastenka = Nah-STEN-kuh");
+
+        assert_eq!(g2p.phonemes("Nastenka").unwrap(), "nɑˈstɛnkə");
+        assert_eq!(g2p.phonemes("nastenka").unwrap(), "nɑˈstɛnkə");
+        assert_eq!(g2p.phonemes("NASTENKA").unwrap(), "nɑˈstɛnkə");
+    }
+
+    #[test]
+    fn mapped_name_keeps_source_text_and_timing_tokens() {
+        let tokenized = mapped("nastenka = Nah-STEN-kuh")
+            .tokenize("Nastenka waited.")
+            .unwrap();
+
+        assert!(
+            tokenized
+                .tokens
+                .iter()
+                .any(|token| token.text == "Nastenka")
+        );
+        assert!(tokenized.phonemes.starts_with("nɑˈstɛnkə "));
+    }
+
+    #[test]
+    fn possessive_resolves_the_mapped_stem() {
+        let tokenized = mapped("nastenka = Nah-STEN-kuh")
+            .tokenize("Nastenka's coat.")
+            .unwrap();
+
+        assert!(
+            tokenized
+                .tokens
+                .iter()
+                .any(|token| token.text == "Nastenka's")
+        );
+        assert!(tokenized.phonemes.starts_with("nɑˈstɛnkəz"));
+    }
+
+    #[test]
+    fn map_overrides_a_capitalized_dictionary_entry() {
+        let default = EnglishG2p::new().phonemes("March").unwrap();
+        let g2p = mapped("march = MAH-ree");
+
+        assert_eq!(g2p.phonemes("March").unwrap(), "ˈmɑɹi");
+        assert_eq!(g2p.phonemes("march").unwrap(), "ˈmɑɹi");
+        assert_ne!(default, "ˈmɑɹi");
     }
 }

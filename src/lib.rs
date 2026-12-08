@@ -24,6 +24,7 @@ pub mod pdf_text;
 pub mod perf;
 pub mod playback;
 pub mod playback_session;
+pub mod pronunciation;
 pub mod reading;
 pub mod search;
 pub mod selection;
