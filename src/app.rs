@@ -426,6 +426,9 @@ pub struct ReaderApp {
     /// Last volume above zero, for the speaker icon to restore.
     last_volume: f32,
     speed_percent: u16,
+    /// Slider position in Settings. Applied only by the Apply button, so a
+    /// drag changes nothing until then. `None` while Settings is closed.
+    settings_speed_percent: Option<u16>,
     voice: String,
     voice_blend_input: String,
     highlight: HighlightSettings,
@@ -493,6 +496,7 @@ impl Default for ReaderApp {
             volume: 1.0,
             last_volume: 1.0,
             speed_percent: 100,
+            settings_speed_percent: None,
             voice: DEFAULT_VOICE_BLEND.to_owned(),
             voice_blend_input: String::new(),
             highlight: HighlightSettings::default(),
@@ -1596,6 +1600,7 @@ impl ReaderApp {
         self.show_chapters = true;
         self.contents_active = None;
         self.show_settings = false;
+        self.settings_speed_percent = None;
         self.capturing = None;
         self.keybind_error = None;
         self.search.close();
@@ -1736,8 +1741,12 @@ impl ReaderApp {
 
     fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.show_settings {
+            self.settings_speed_percent = None;
             return;
         }
+        let draft_speed = *self
+            .settings_speed_percent
+            .get_or_insert(self.speed_percent);
 
         let mut open = true;
         let mut close = false;
@@ -1754,12 +1763,13 @@ impl ReaderApp {
         }
         let mut save_threads = false;
         let mut save_playback = false;
+        let mut apply_speed = false;
         let mut clear_cache = false;
         let mut highlight = self.highlight;
         let mut save_highlight = false;
         let mut voice = self.voice.clone();
         let mut voice_input = self.voice_blend_input.clone();
-        let mut speed = self.speed_percent;
+        let mut speed = draft_speed;
 
         let store = self.model.clone();
         let job = self.download.as_ref().map(|download| download.state());
@@ -1931,7 +1941,7 @@ impl ReaderApp {
 
                                     ui.separator();
                                     ui.heading("Speed");
-                                    let response = ui.add(
+                                    let _ = ui.add(
                                         egui::Slider::new(
                                             &mut speed,
                                             SPEED_MIN_PERCENT..=SPEED_MAX_PERCENT,
@@ -1941,9 +1951,21 @@ impl ReaderApp {
                                         })
                                         .text("Playback speed"),
                                     );
-                                    if response.changed() {
-                                        save_playback = true;
-                                    }
+                                    ui.horizontal(|ui| {
+                                        if ui
+                                            .add_enabled(
+                                                speed != self.speed_percent,
+                                                egui::Button::new("Apply"),
+                                            )
+                                            .clicked()
+                                        {
+                                            apply_speed = true;
+                                        }
+                                        ui.label(format!(
+                                            "Current: {:.2}x",
+                                            self.speed_percent as f64 / 100.0
+                                        ));
+                                    });
                                     ui.label(
                                     "Speed is synthesized by Kokoro; pitch stays natural because \
                                      no playback-time stretcher is used.",
@@ -2240,18 +2262,17 @@ impl ReaderApp {
         self.show_settings = open && !close;
         self.voice_blend_input = voice_input;
 
-        if save_playback {
-            if voice != self.voice {
-                self.set_voice(voice);
-            }
-            if speed != self.speed_percent {
-                self.speed_percent = speed;
-                if let Some(player) = self.player.as_mut() {
-                    player.change_speed(speed);
-                }
-                self.save_preferences();
-            }
+        if save_playback && voice != self.voice {
+            self.set_voice(voice);
         }
+        if apply_speed && let Some(next) = pending_speed(speed, self.speed_percent) {
+            self.speed_percent = next;
+            if let Some(player) = self.player.as_mut() {
+                player.change_speed(next);
+            }
+            self.save_preferences();
+        }
+        self.settings_speed_percent = self.show_settings.then_some(speed);
         if save_highlight {
             self.highlight = highlight;
             self.save_preferences();
@@ -4987,6 +5008,12 @@ fn stepped_speed(current: u16, delta: i16) -> u16 {
         .clamp(i32::from(SPEED_MIN_PERCENT), i32::from(SPEED_MAX_PERCENT)) as u16
 }
 
+/// The value to commit when Apply is pressed, `None` when the draft already
+/// matches the applied speed.
+fn pending_speed(draft: u16, applied: u16) -> Option<u16> {
+    (draft != applied).then_some(draft)
+}
+
 /// Rounds a percentage of the usable thread pool, never below one thread.
 fn thread_preset_count(default_threads: usize, percent: usize) -> usize {
     ((default_threads * percent + 50) / 100).max(1)
@@ -5481,6 +5508,7 @@ impl eframe::App for ReaderApp {
             if self.keymap.action_pressed(&ctx, Action::Help) {
                 if self.show_settings && self.settings_tab == SettingsTab::Help {
                     self.show_settings = false;
+                    self.settings_speed_percent = None;
                     self.capturing = None;
                     self.keybind_error = None;
                 } else {
@@ -6018,6 +6046,12 @@ mod tests {
         assert_eq!(stepped_speed(200, SPEED_STEP_PERCENT), 200);
         assert_eq!(stepped_speed(50, -SPEED_STEP_PERCENT), 50);
         assert_eq!(stepped_speed(75, SPEED_STEP_PERCENT), 100);
+    }
+
+    #[test]
+    fn speed_draft_is_only_committed_when_it_differs() {
+        assert_eq!(pending_speed(125, 100), Some(125));
+        assert_eq!(pending_speed(100, 100), None);
     }
 
     #[test]
