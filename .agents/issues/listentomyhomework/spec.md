@@ -74,7 +74,7 @@ artifacts. There is no auth, no multi-user mode, and no cloud control plane.
 36. As a listener, I want pitch-preserved speed control, so that faster playback still sounds natural.
 37. As a listener, I want a voice menu with the default blend and overrides, so that I can choose the reading voice.
 38. As a listener, I want a minimal playbar with play/pause, previous, next, and voice, so that controls stay out of the text.
-39. As a listener, I want the first audio within 1.5 seconds cold and under 150 ms for a cached paragraph, so that playback feels immediate.
+39. As a listener, I want the first audio within 5 seconds cold and under 150 ms for a cached paragraph, so that playback feels immediate.
 
 ### PDF
 
