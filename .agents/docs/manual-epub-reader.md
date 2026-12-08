@@ -7,8 +7,7 @@ part of `cargo test`.
 
 ## Setup
 
-Use a release build. Debug builds load the model synchronously on the first
-Play and can freeze long enough for the window to close.
+Use a release build.
 
 ```sh
 cargo build --release
@@ -17,7 +16,8 @@ cargo build --release
 
 If the **Kokoro model and voices** window opens, choose **Download** and wait
 for the assets to verify. Then open
-`tests/fixtures/epub/multi.epub` from **Menu > Open**.
+`tests/fixtures/epub/multi.epub` from **Menu > Open**. The old view stays
+visible under a centred spinner while the EPUB parses.
 
 ## Steps
 

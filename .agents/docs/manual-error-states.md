@@ -70,6 +70,16 @@ Fixtures:
      another copy.
 2. The document does not narrate mojibake.
 
+## Load failure
+
+1. Start a cold Play, then remove one model file while the spinner runs.
+   - The inline error names the failure; the playbar returns to Play.
+2. Press `space` again after restoring the file.
+   - The load retries; the stale error clears when the retry starts.
+3. Open a corrupt EPUB.
+   - The dimmed overlay disappears, the old book remains usable, and the error
+     is shown inline.
+
 ## Pass criteria
 
 - Empty library, missing model, no PDF text, missing file, corrupt parsed
