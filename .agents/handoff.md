@@ -1,18 +1,23 @@
 # Handoff: reading, chapters, keymaps, cache, playback, and speech seams
 
-**Date:** 2026-12-06
+**Date:** 2026-12-07
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** ticket 70 is resolved after the user's manual pass. Tickets
-71–72 are implemented in `727ddb7` with final visual deltas in `c971f13`; they
-await a short user re-check of the flush Contents sidebar and PDF highlight
-readability. Scripts: `.agents/docs/manual-reading-flow.md` and
-`manual-rendering-fidelity.md`. Ticket 73 is implemented and closed as GitHub
-issue #8: inference threads scale from physical cores, with 25/50/75/100%
-presets plus a collapsed Advanced slider. Script: `.agents/docs/manual-threads.md`.
-The user deferred ticket 62 (Linux packaging), which stays claimed: the
-workflow has not run yet. Ticket 63 follows ticket 62. Ticket 65's parser half
-is resolved and the bundled serif bold face now supplies heading weight; list
-chrome remains. Ticket 68 (cold audio latency) is still open.
+**Next focus:** issue #14 is resolved after the user's 2026-12-07 manual pass:
+search navigation and `Z` centre the word or match band, audio-follow is
+released by manual reading actions, the outline tracks the spoken word, and the
+Contents sidebar scrolls its active row into view. Next ready GitHub issues are
+#13 (centre popout windows), #12 (volume slider), #11 (settings status strip),
+and #15 (pronunciation lexicon). Tickets 71–72 are implemented in `727ddb7`
+with final visual deltas in `c971f13`; they await a short user re-check of the
+flush Contents sidebar and PDF highlight readability. Scripts:
+`.agents/docs/manual-reading-flow.md` and `manual-rendering-fidelity.md`. Ticket
+73 is implemented and closed as GitHub issue #8: inference threads scale from
+physical cores, with 25/50/75/100% presets plus a collapsed Advanced slider.
+Script: `.agents/docs/manual-threads.md`. The user deferred ticket 62 (Linux
+packaging), which stays claimed: the workflow has not run yet. Ticket 63 follows
+ticket 62. Ticket 65's parser half is resolved and the bundled serif bold face
+now supplies heading weight; list chrome remains. Ticket 68 (cold audio latency)
+is still open.
 
 ## Human testing and remote access
 
@@ -251,6 +256,53 @@ resolved in `da6f031`. Anchors store document hash, paragraph key, ordinal,
 word, and character offset. Resolution is exact, rekeyed, approximate, stale,
 or unavailable. The spike is on branch `prototype/09-bookmark-anchor` at
 `7028b0b` as `examples/bookmark_anchor_spike.rs`.
+
+## Issue #14: centre search matches and spoken words
+
+Resolved after the user's 2026-12-07 manual pass. Implemented in `e5a6c8f`
+(centring), `32a35d5` (audio-follow split and g/G edges), and `ee482f5` (outline
+tracks the spoken word). Manual scripts: `.agents/docs/manual-search.md` and
+`.agents/docs/manual-cursor-follow.md`.
+
+GitHub issue #14 absorbs duplicate #10. `Reveal { paragraph, range }` is the one
+target model: search navigation sets the match range, `Z` sets the spoken word
+or the browse-cursor word, and auto-follow uses the same target when playback
+advances.
+
+- `active_reveal` prefers a non-empty playback word only while `audio_follow`
+  is on; otherwise it uses the browse word, then the paragraph. Empty
+  generating highlights fall back to the cursor.
+- While `audio_follow` is on, the browse cursor and word cursor are synced to
+  the spoken paragraph/word, so the orange outline sits on the speech. During
+  generating the outline is paragraph-only.
+- `audio_follow` starts on. Starting playback and `Z` turn it on. Every manual
+  reading action (`j`/`k`, `w`/`b`, `0`/`$`, `[`/`]`, `g`/`G`, search,
+  Contents, bookmarks, drag selection, `Esc`), and wheel scrolling turn it off.
+  Cursor-follow still works while audio-follow is off.
+- Space while paused starts from the browse cursor; with audio-follow on that
+  cursor is parked on the spoken word, so resume and outline agree.
+- `centre_scroll` is the shared `Align::Center` helper. Search navigation,
+  `Z`, and the off-screen fallback all call it.
+- Text and EPUB match bands come from `word_rects`; PDF bands come from
+  `char_range_bands`, the same union-per-line geometry the highlights use.
+- `follow_scroll` receives the word band, not the paragraph or page box, so a
+  tall paragraph or a 100% PDF page cannot pull the view back after `Z`.
+- Search navigation suspends auto-follow so playback cannot yank the view off
+  the active match. `Z` still resumes follow.
+- The Contents sidebar scrolls the active row into view with `scroll_to_me`
+  when the active chapter index changes or the sidebar reopens.
+
+Regression fixed after the first #14 pass: `g`/`G` cleared `follow_suspended`,
+and auto-follow preferred the spoken highlight even in Paused and Finished
+state, so the next frame pulled the view back to the last spoken section. The
+`audio_follow` split separates “browsing now” from “following speech”. Unit
+tests cover g/G reaching the document edges and releasing audio-follow, and the
+spoken word being ignored while audio-follow is off.
+
+Manual script: `.agents/docs/manual-search.md` (centring, same-paragraph
+matches, suspended follow, contents row, and `Z` in all four formats) and
+`.agents/docs/manual-cursor-follow.md` (default spoken follow, manual release,
+`Z` resume, g/G at the document edges).
 
 ## Current tickets and pending manual checks
 

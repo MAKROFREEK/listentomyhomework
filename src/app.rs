@@ -22,6 +22,7 @@ use crate::pdf::PdfBox;
 use crate::pdf_layout::PdfCharSource;
 use crate::pdf_reader::{PdfReaderDocument, ReaderPage};
 use crate::perf::{PerfAction, PerfRun};
+use crate::playback::PlaybackPosition;
 use crate::playback_session::{PlaybackBlock, PlaybackPlayer, StartTarget};
 use crate::reading::{ReadingState, word_ranges};
 use crate::search::SearchState;
@@ -131,11 +132,53 @@ fn reader_bold_font(size: f32) -> egui::FontId {
     egui::FontId::new(size, egui::FontFamily::Name(READER_SERIF_BOLD.into()))
 }
 
+/// Paper and ink for the dark reader theme. PDF page rasters are remapped into
+/// this range, so an inverted page blends with the page card instead of sitting
+/// on it as a black rectangle, and its ink matches the dark reader text colour.
+const DARK_PAGE_BG: [u8; 3] = [0x1c, 0x1c, 0x1c];
+const DARK_PAGE_INK: [u8; 3] = [0xe8, 0xe3, 0xd9];
+
+/// Turns a light PDF raster into a dark-theme one. Luma is inverted and every
+/// channel is scaled by the same factor, so hues survive while paper becomes
+/// [`DARK_PAGE_BG`] and ink becomes [`DARK_PAGE_INK`]. Alpha is left alone so
+/// scanned pages and page-transparency stay intact. Integer only: about 10 ms
+/// for a 4.5 Mpx page.
+fn remap_page_to_dark(rgba: &mut [u8]) {
+    let mut scale = [0u32; 256];
+    for luma in 1..256u32 {
+        scale[luma as usize] = (255 - luma) * 65_536 / luma;
+    }
+    let range = [
+        DARK_PAGE_INK[0] - DARK_PAGE_BG[0],
+        DARK_PAGE_INK[1] - DARK_PAGE_BG[1],
+        DARK_PAGE_INK[2] - DARK_PAGE_BG[2],
+    ];
+
+    // Pure black ink has no luma to scale by; the whole pixel is ink.
+    let (pixels, _) = rgba.as_chunks_mut::<4>();
+    for pixel in pixels {
+        let luma = ((77 * u32::from(pixel[0])
+            + 150 * u32::from(pixel[1])
+            + 29 * u32::from(pixel[2]))
+            >> 8) as usize;
+        if luma == 0 {
+            pixel[0..3].copy_from_slice(&DARK_PAGE_INK);
+            continue;
+        }
+        let factor = scale[luma];
+        for channel in 0..3 {
+            let scaled =
+                ((u32::from(pixel[channel]) * factor) >> 16).min(u32::from(range[channel]));
+            pixel[channel] = DARK_PAGE_BG[channel] + scaled as u8;
+        }
+    }
+}
+
 fn page_style(dark: bool) -> PageStyle {
     if dark {
         PageStyle {
-            fill: egui::Color32::from_rgb(0x1c, 0x1c, 0x1c),
-            text: egui::Color32::from_rgb(0xe8, 0xe3, 0xd9),
+            fill: egui::Color32::from_rgb(DARK_PAGE_BG[0], DARK_PAGE_BG[1], DARK_PAGE_BG[2]),
+            text: egui::Color32::from_rgb(DARK_PAGE_INK[0], DARK_PAGE_INK[1], DARK_PAGE_INK[2]),
             weak: egui::Color32::from_rgb(0x9a, 0x96, 0x8f),
             rule: egui::Color32::from_rgb(0x3a, 0x3a, 0x3a),
             code_bg: egui::Color32::from_rgb(0x26, 0x26, 0x26),
@@ -322,6 +365,14 @@ enum ChapterPosition {
     PdfPage(usize),
 }
 
+/// A target the reading view should bring to the centre. `range` is a
+/// character range inside the paragraph; `None` centres the paragraph itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Reveal {
+    paragraph: usize,
+    range: Option<Range<usize>>,
+}
+
 struct OpenDocument {
     record: DocumentRecord,
     content: Option<Box<dyn Document>>,
@@ -371,6 +422,8 @@ pub struct ReaderApp {
     keys_blocked: bool,
     keymap: Keymap,
     volume: f32,
+    /// Last volume above zero, for the speaker icon to restore.
+    last_volume: f32,
     speed_percent: u16,
     voice: String,
     voice_blend_input: String,
@@ -387,6 +440,11 @@ pub struct ReaderApp {
     scroll_offset: f32,
     follow_direction: i8,
     follow_suspended: bool,
+    /// True while the viewport should track the spoken word. Manual reading
+    /// actions turn it off; starting playback and `Z` turn it on.
+    audio_follow: bool,
+    reveal: Option<Reveal>,
+    contents_active: Option<usize>,
     line_edge: Option<LineEdge>,
     recents: Vec<DocumentRecord>,
     bookmarks: Vec<BookmarkRow>,
@@ -431,6 +489,7 @@ impl Default for ReaderApp {
             keys_blocked: false,
             keymap: Keymap::default(),
             volume: 1.0,
+            last_volume: 1.0,
             speed_percent: 100,
             voice: DEFAULT_VOICE_BLEND.to_owned(),
             voice_blend_input: String::new(),
@@ -447,6 +506,9 @@ impl Default for ReaderApp {
             scroll_offset: 0.0,
             follow_direction: 0,
             follow_suspended: false,
+            audio_follow: true,
+            reveal: None,
+            contents_active: None,
             line_edge: None,
             recents: Vec::new(),
             bookmarks: Vec::new(),
@@ -580,7 +642,18 @@ impl ReaderApp {
             Ok(None) => {}
             Err(error) => self.error = Some(format!("Cannot read settings: {error}")),
         }
-
+        match library.setting(crate::library::VOLUME_KEY) {
+            Ok(Some(volume)) => {
+                if let Ok(volume) = volume.parse::<f32>() {
+                    self.volume = volume.clamp(0.0, 1.0);
+                    if self.volume > 0.0 {
+                        self.last_volume = self.volume;
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(error) => self.error = Some(format!("Cannot read settings: {error}")),
+        }
         let mut entries = Vec::new();
         for key in [
             HighlightSettings::PARAGRAPH_KEY,
@@ -606,6 +679,10 @@ impl ReaderApp {
             (
                 crate::library::SPEED_KEY.to_owned(),
                 self.speed_percent.to_string(),
+            ),
+            (
+                crate::library::VOLUME_KEY.to_owned(),
+                self.volume.to_string(),
             ),
         ];
         entries.extend(self.highlight.entries());
@@ -820,6 +897,9 @@ impl ReaderApp {
         };
         let current = self.reading.browse_cursor().unwrap_or(paragraph);
         self.follow_direction = if paragraph < current { -1 } else { 1 };
+        self.follow_suspended = false;
+        self.audio_follow = false;
+        self.reveal = None;
         self.reading.set_cursor(paragraph, resolution.word);
         self.show_bookmarks = false;
 
@@ -995,17 +1075,17 @@ impl ReaderApp {
                     .iter()
                     .position(|range| range.contains(&search_match.range.start))
             });
-        let current = self
-            .reading
-            .browse_cursor()
-            .unwrap_or(search_match.paragraph);
-        self.follow_direction = if search_match.paragraph < current {
-            -1
-        } else {
-            1
-        };
         self.selection = None;
         self.reading.set_cursor(search_match.paragraph, word);
+        // Search navigation reveals the match itself and leaves auto-follow
+        // suspended so playback cannot pull the view away from it.
+        self.audio_follow = false;
+        self.follow_suspended = true;
+        self.follow_direction = 0;
+        self.reveal = Some(Reveal {
+            paragraph: search_match.paragraph,
+            range: Some(search_match.range),
+        });
     }
 
     fn relink_window(&mut self, ctx: &egui::Context) {
@@ -1251,6 +1331,9 @@ impl ReaderApp {
                 self.scroll_offset = 0.0;
                 self.follow_direction = 0;
                 self.follow_suspended = false;
+                self.audio_follow = true;
+                self.reveal = None;
+                self.contents_active = None;
                 self.show_chapters = false;
                 self.paragraph_heights.clear();
                 self.layout_font_size = 0.0;
@@ -1367,6 +1450,8 @@ impl ReaderApp {
         self.reading.set_cursor(paragraph, None);
         self.follow_direction = 0;
         self.follow_suspended = false;
+        self.audio_follow = false;
+        self.reveal = None;
         self.show_chapters = false;
     }
 
@@ -1390,6 +1475,7 @@ impl ReaderApp {
             return None;
         }
 
+        let threads = crate::kokoro::resolve_intra_threads(self.inference_threads);
         let output = match AudioOutput::open() {
             Ok(output) => output,
             Err(error) => {
@@ -1397,7 +1483,7 @@ impl ReaderApp {
                 return None;
             }
         };
-        let threads = crate::kokoro::resolve_intra_threads(self.inference_threads);
+        output.set_volume(self.volume);
         let synthesizer = match KokoroSynthesizer::from_data_with_threads(&data, threads) {
             Ok(synthesizer) => synthesizer,
             Err(error) => {
@@ -1456,6 +1542,9 @@ impl ReaderApp {
         let voice = self.voice.clone();
         if let Some(player) = self.ensure_player() {
             player.start(&content_hash, schedule, target, &voice, speed_percent);
+            self.audio_follow = true;
+            self.follow_suspended = false;
+            self.reveal = None;
         }
     }
 
@@ -1492,6 +1581,7 @@ impl ReaderApp {
 
     fn open_contents(&mut self) {
         self.show_chapters = true;
+        self.contents_active = None;
         self.show_settings = false;
         self.capturing = None;
         self.keybind_error = None;
@@ -1510,6 +1600,9 @@ impl ReaderApp {
             .and_then(|document| self.current_chapter_position(document));
         let mut selected = None;
         let mut close = false;
+        let active_index = current_chapter_index(&chapters, current);
+        let scroll_active = active_index != self.contents_active;
+        self.contents_active = active_index;
 
         let screen = ctx.content_rect();
         let width = SIDEBAR_WIDTH.min((screen.width() - 24.0).max(160.0));
@@ -1593,6 +1686,9 @@ impl ReaderApp {
                                             galley.clone(),
                                             color,
                                         );
+                                        if scroll_active && Some(index) == active_index {
+                                            response.scroll_to_me(Some(egui::Align::Center));
+                                        }
                                         let response = if galley.elided {
                                             response.on_hover_text(&chapter.title)
                                         } else {
@@ -2235,16 +2331,36 @@ impl ReaderApp {
             |offset| Some(ScrollRequest::Offset(offset)),
         );
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
-        let snap_to_spoken =
-            self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
-        if snap_to_spoken || reading_wheel_scrolled(ui) {
-            self.follow_suspended = !snap_to_spoken;
-        }
         let Some(document) = self.current.as_ref().and_then(|open| open.content.as_ref()) else {
             return;
         };
 
         let paragraphs = document.paragraphs();
+        let snap =
+            self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
+        if snap {
+            self.audio_follow = true;
+            self.follow_suspended = false;
+            self.reveal = active_reveal(
+                highlight.as_ref(),
+                self.reading.browse_cursor(),
+                self.reading.word_cursor(),
+                paragraphs,
+                true,
+            );
+        } else if reading_wheel_scrolled(ui) {
+            self.audio_follow = false;
+            self.follow_suspended = true;
+            self.reveal = None;
+        }
+        if self.audio_follow
+            && let Some(position) = highlight.as_ref()
+            && let Some(text) = paragraphs.get(position.paragraph)
+        {
+            let word = spoken_word_index(text, &position.source);
+            self.reading.set_cursor(position.paragraph, word);
+        }
+        let reveal = self.reveal.clone();
         let document_title = self
             .current
             .as_ref()
@@ -2304,18 +2420,49 @@ impl ReaderApp {
 
         if scroll_request.is_none()
             && !self.follow_suspended
-            && let Some(cursor) = browse_cursor
-            && let (Some(&top), Some(&height)) = (offsets.get(cursor), heights.get(cursor))
-            && let Some(offset) = follow_scroll(
+            && reveal.is_none()
+            && let Some(target) = active_reveal(
+                highlight.as_ref(),
+                browse_cursor,
+                word_cursor,
+                paragraphs,
+                self.audio_follow,
+            )
+            && let (Some(&top), Some(&height)) =
+                (offsets.get(target.paragraph), heights.get(target.paragraph))
+            && let Some(paragraph) = paragraphs.get(target.paragraph)
+        {
+            let paragraph_top = top + READING_PADDING + PAGE_PADDING_Y;
+            let word_box = target.range.and_then(|range| {
+                let job = reader_text_job(
+                    paragraph,
+                    font_size,
+                    style.text,
+                    (layout_width - 12.0).max(1.0),
+                    chapter_targets_paragraph(&chapters, target.paragraph),
+                );
+                let galley = ui.painter().layout_job(job);
+                range_rect(word_rects(&galley, egui::Pos2::ZERO, range))
+            });
+            let (follow_top, follow_bottom) = word_box.map_or(
+                (paragraph_top, paragraph_top + height.max(row_height)),
+                |rect| {
+                    (
+                        paragraph_top + 6.0 + rect.top(),
+                        paragraph_top + 6.0 + rect.bottom(),
+                    )
+                },
+            );
+            if let Some(offset) = follow_scroll(
                 self.scroll_offset,
                 ui.available_height(),
-                top + PAGE_PADDING_Y,
-                top + PAGE_PADDING_Y + height.max(row_height),
+                follow_top,
+                follow_bottom,
                 self.follow_direction,
                 total_height,
-            )
-        {
-            scroll_request = Some(ScrollRequest::Offset(offset));
+            ) {
+                scroll_request = Some(ScrollRequest::Offset(offset));
+            }
         }
         self.follow_direction = 0;
 
@@ -2332,7 +2479,8 @@ impl ReaderApp {
 
         let mut click_action = None;
         let mut measured = Vec::new();
-        let mut spoken_rect = None;
+        let mut reveal_rect = None;
+        let mut reveal_seen = false;
         let output = scroll.show_viewport(ui, |ui, viewport| {
             ui.set_height(total_height);
             let origin = ui.max_rect().top();
@@ -2402,6 +2550,25 @@ impl ReaderApp {
                                 let (text_rect, response) =
                                     ui.allocate_exact_size(size, egui::Sense::click());
 
+                                if let Some(target) =
+                                    reveal.as_ref().filter(|target| target.paragraph == index)
+                                {
+                                    reveal_rect = Some(
+                                        target
+                                            .range
+                                            .as_ref()
+                                            .and_then(|range| {
+                                                range_rect(word_rects(
+                                                    &galley,
+                                                    text_rect.min,
+                                                    range.clone(),
+                                                ))
+                                            })
+                                            .unwrap_or(text_rect),
+                                    );
+                                    reveal_seen = true;
+                                }
+
                                 if playback_paragraph {
                                     ui.painter().rect_filled(
                                         text_rect.expand(4.0),
@@ -2410,13 +2577,10 @@ impl ReaderApp {
                                     );
                                 }
 
-                                let mut word_rect = None;
                                 if let Some(range) = playback_word {
-                                    let rects = word_rects(&galley, text_rect.min, range);
-                                    for rect in &rects {
+                                    for rect in word_rects(&galley, text_rect.min, range) {
                                         ui.painter().rect_filled(rect.expand(1.0), 2.0, word_color);
                                     }
-                                    word_rect = rects.iter().copied().reduce(egui::Rect::union);
                                 }
 
                                 if let Some(range) = &selection_range {
@@ -2463,6 +2627,7 @@ impl ReaderApp {
                                     && let Some(position) = hit.interact_pointer_pos()
                                 {
                                     surrender_text_focus(ui);
+                                    self.audio_follow = false;
                                     selection = Some(TextSelection::new(TextPosition::new(
                                         index,
                                         char_at(&galley, position, text_rect.min),
@@ -2503,26 +2668,21 @@ impl ReaderApp {
                                     ));
                                 }
 
-                                (response, word_rect)
+                                response
                             })
                             .inner
                     });
 
-                if playback_paragraph && snap_to_spoken {
-                    spoken_rect = frame_response.inner.1;
-                }
-
-                measured.push((index, frame_response.inner.0.rect.height().max(row_height)));
+                measured.push((index, frame_response.inner.rect.height().max(row_height)));
             }
 
-            if snap_to_spoken
-                && spoken_rect.is_none()
-                && let Some(highlight) = &highlight
-                && let Some(&top) = offsets.get(highlight.paragraph)
+            if let Some(target) = &reveal
+                && !reveal_seen
+                && let Some(&top) = offsets.get(target.paragraph)
             {
                 let rect = egui::Rect::from_min_size(
                     egui::pos2(left, origin + top + READING_PADDING + PAGE_PADDING_Y),
-                    egui::vec2(layout_width, heights[highlight.paragraph].max(row_height)),
+                    egui::vec2(layout_width, heights[target.paragraph].max(row_height)),
                 );
                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
             }
@@ -2535,8 +2695,9 @@ impl ReaderApp {
         self.selection = selection;
         self.scroll_offset = output.state.unclamped_offset().y;
 
-        if snap_to_spoken && let Some(rect) = spoken_rect {
-            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+        if let Some(rect) = reveal_rect {
+            centre_scroll(ui, rect);
+            self.reveal = None;
         }
 
         if let Some((paragraph, word)) = click_action {
@@ -2550,12 +2711,6 @@ impl ReaderApp {
             || self.handle_reading_input(ui, count),
             |offset| Some(ScrollRequest::Offset(offset)),
         );
-        let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
-        let snap_to_spoken =
-            self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
-        if snap_to_spoken || reading_wheel_scrolled(ui) {
-            self.follow_suspended = !snap_to_spoken;
-        }
         let Some(epub) = self
             .current
             .as_ref()
@@ -2564,6 +2719,33 @@ impl ReaderApp {
         else {
             return;
         };
+
+        let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
+        let snap =
+            self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
+        if snap {
+            self.audio_follow = true;
+            self.follow_suspended = false;
+            self.reveal = active_reveal(
+                highlight.as_ref(),
+                self.reading.browse_cursor(),
+                self.reading.word_cursor(),
+                epub.paragraphs(),
+                true,
+            );
+        } else if reading_wheel_scrolled(ui) {
+            self.audio_follow = false;
+            self.follow_suspended = true;
+            self.reveal = None;
+        }
+        if self.audio_follow
+            && let Some(position) = highlight.as_ref()
+            && let Some(text) = epub.paragraphs().get(position.paragraph)
+        {
+            let word = spoken_word_index(text, &position.source);
+            self.reading.set_cursor(position.paragraph, word);
+        }
+        let reveal = self.reveal.clone();
 
         let blocks = epub.blocks();
         let document_title = self
@@ -2594,24 +2776,7 @@ impl ReaderApp {
             let (_, _, left, right) = epub_block_padding(block);
             let indent = epub_block_indent(block);
             let text_width = (layout_width - left - right - indent).max(1.0);
-            let job = if let BlockKind::Code(code) = &block.kind {
-                egui::text::LayoutJob::simple(
-                    code.clone(),
-                    egui::FontId::monospace(size),
-                    style.text,
-                    text_width,
-                )
-            } else if let Some(spans) = block.kind.spans() {
-                epub_layout_job(
-                    ui,
-                    spans,
-                    size,
-                    text_width,
-                    matches!(block.kind, BlockKind::Quote(_)),
-                    style,
-                    matches!(block.kind, BlockKind::Heading { .. }),
-                )
-            } else {
+            let Some(job) = epub_block_job(ui, block, size, text_width, style) else {
                 return;
             };
             let galley = ui.painter().layout_job(job);
@@ -2644,21 +2809,47 @@ impl ReaderApp {
 
         if scroll_request.is_none()
             && !self.follow_suspended
-            && let Some(cursor) = browse_cursor
-            && let Some(block) = blocks
+            && reveal.is_none()
+            && let Some(target) = active_reveal(
+                highlight.as_ref(),
+                browse_cursor,
+                word_cursor,
+                epub.paragraphs(),
+                self.audio_follow,
+            )
+            && let Some(index) = blocks
                 .iter()
-                .position(|block| block.paragraph == Some(cursor))
-            && let (Some(&top), Some(&height)) = (offsets.get(block), heights.get(block))
-            && let Some(offset) = follow_scroll(
+                .position(|block| block.paragraph == Some(target.paragraph))
+            && let (Some(&top), Some(&height)) = (offsets.get(index), heights.get(index))
+        {
+            let block = &blocks[index];
+            let block_top = top + READING_PADDING + PAGE_PADDING_Y;
+            let size = epub_block_font_size(block, font_size);
+            let (pad_top, _, left, right) = epub_block_padding(block);
+            let indent = epub_block_indent(block);
+            let text_width = (layout_width - left - right - indent).max(1.0);
+            let word_box = target.range.and_then(|range| {
+                let job = epub_block_job(ui, block, size, text_width, style)?;
+                let galley = ui.painter().layout_job(job);
+                range_rect(word_rects(&galley, egui::Pos2::ZERO, range))
+            });
+            let (follow_top, follow_bottom) =
+                word_box.map_or((block_top, block_top + height.max(row_height)), |rect| {
+                    (
+                        block_top + pad_top + rect.top(),
+                        block_top + pad_top + rect.bottom(),
+                    )
+                });
+            if let Some(offset) = follow_scroll(
                 self.scroll_offset,
                 ui.available_height(),
-                top + PAGE_PADDING_Y,
-                top + PAGE_PADDING_Y + height.max(row_height),
+                follow_top,
+                follow_bottom,
                 self.follow_direction,
                 total_height,
-            )
-        {
-            scroll_request = Some(ScrollRequest::Offset(offset));
+            ) {
+                scroll_request = Some(ScrollRequest::Offset(offset));
+            }
         }
         self.follow_direction = 0;
 
@@ -2675,7 +2866,8 @@ impl ReaderApp {
 
         let mut click_action = None;
         let mut measured = Vec::new();
-        let mut spoken_rect = None;
+        let mut reveal_rect = None;
+        let mut reveal_seen = false;
         let output = scroll.show_viewport(ui, |ui, viewport| {
             ui.set_height(total_height);
             let origin = ui.max_rect().top();
@@ -2759,6 +2951,7 @@ impl ReaderApp {
                     && let Some((galley, text_pos)) = &painted.text
                 {
                     surrender_text_focus(ui);
+                    self.audio_follow = false;
                     selection = Some(TextSelection::new(TextPosition::new(
                         paragraph,
                         char_at(galley, position, *text_pos),
@@ -2795,25 +2988,33 @@ impl ReaderApp {
                     click_action = Some((paragraph, word_at_position(&painted, &words, position)));
                 }
 
-                if playback.is_some() && snap_to_spoken {
-                    spoken_rect = Some(painted.rect);
+                if let Some(target) = reveal
+                    .as_ref()
+                    .filter(|target| block.paragraph == Some(target.paragraph))
+                {
+                    let band = target.range.as_ref().and_then(|range| {
+                        painted.text.as_ref().and_then(|(galley, text_pos)| {
+                            range_rect(word_rects(galley, *text_pos, range.clone()))
+                        })
+                    });
+                    reveal_rect = Some(band.unwrap_or(painted.rect));
+                    reveal_seen = true;
                 }
                 measured.push((index, painted.rect.height()));
             }
 
-            if snap_to_spoken
-                && spoken_rect.is_none()
-                && let Some(highlight) = &highlight
-                && let Some(block) = blocks
+            if let Some(target) = &reveal
+                && !reveal_seen
+                && let Some(index) = blocks
                     .iter()
-                    .position(|block| block.paragraph == Some(highlight.paragraph))
+                    .position(|block| block.paragraph == Some(target.paragraph))
             {
                 let rect = egui::Rect::from_min_size(
                     egui::pos2(
                         left,
-                        origin + offsets[block] + READING_PADDING + PAGE_PADDING_Y,
+                        origin + offsets[index] + READING_PADDING + PAGE_PADDING_Y,
                     ),
-                    egui::vec2(layout_width, heights[block].max(row_height)),
+                    egui::vec2(layout_width, heights[index].max(row_height)),
                 );
                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
             }
@@ -2826,8 +3027,9 @@ impl ReaderApp {
         self.selection = selection;
         self.scroll_offset = output.state.unclamped_offset().y;
 
-        if snap_to_spoken && let Some(rect) = spoken_rect {
-            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+        if let Some(rect) = reveal_rect {
+            centre_scroll(ui, rect);
+            self.reveal = None;
         }
 
         if let Some((paragraph, word)) = click_action {
@@ -2842,11 +3044,6 @@ impl ReaderApp {
             |offset| Some(ScrollRequest::Offset(offset)),
         );
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
-        let snap_to_spoken =
-            self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
-        if snap_to_spoken || reading_wheel_scrolled(ui) {
-            self.follow_suspended = !snap_to_spoken;
-        }
         let zoom = self.reading.zoom();
         let (card_width, _) = page_geometry(ui.available_width());
         let page_width = (card_width * zoom).max(1.0);
@@ -2910,6 +3107,33 @@ impl ReaderApp {
             self.reading.set_cursor(cursor, Some(word));
         }
         let word_cursor = self.reading.word_cursor();
+        let snap =
+            self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
+        if snap {
+            self.audio_follow = true;
+            self.follow_suspended = false;
+            self.reveal = active_reveal(
+                highlight.as_ref(),
+                browse_cursor,
+                word_cursor,
+                pdf.paragraphs(),
+                true,
+            );
+        } else if reading_wheel_scrolled(ui) {
+            self.audio_follow = false;
+            self.follow_suspended = true;
+            self.reveal = None;
+        }
+        if self.audio_follow
+            && let Some(position) = highlight.as_ref()
+            && let Some(text) = pdf.paragraphs().get(position.paragraph)
+        {
+            let word = spoken_word_index(text, &position.source);
+            self.reading.set_cursor(position.paragraph, word);
+        }
+        let browse_cursor = self.reading.browse_cursor();
+        let word_cursor = self.reading.word_cursor();
+        let reveal = self.reveal.clone();
         let search = self.search.clone();
         let mut selection = self.selection.clone();
         let highlight_settings = self.highlight;
@@ -2926,20 +3150,62 @@ impl ReaderApp {
 
         if scroll_request.is_none()
             && !self.follow_suspended
-            && let Some(cursor) = browse_cursor
-            && let Some(page_index) = pdf.page_of_paragraph(cursor)
+            && reveal.is_none()
+            && let Some(target) = active_reveal(
+                highlight.as_ref(),
+                browse_cursor,
+                word_cursor,
+                pdf.paragraphs(),
+                self.audio_follow,
+            )
+            && let Some(page_index) = pdf.page_of_paragraph(target.paragraph)
             && let (Some(&top), Some(&height)) =
                 (offsets.get(page_index), page_heights.get(page_index))
-            && let Some(offset) = follow_scroll(
+        {
+            let page = &pages[page_index];
+            let page_rect = egui::Rect::from_min_size(
+                egui::pos2(0.0, top + READING_PADDING + PAGE_PADDING_Y),
+                egui::vec2(page_width, height),
+            );
+            let scale = if page.width > 0.0 {
+                page_width / page.width
+            } else {
+                1.0
+            };
+            let band = target
+                .range
+                .as_ref()
+                .and_then(|range| {
+                    pdf_char_band(
+                        page,
+                        page_rect,
+                        scale,
+                        pdf.paragraph_sources(target.paragraph),
+                        range.clone(),
+                    )
+                })
+                .or_else(|| {
+                    page.paragraphs
+                        .iter()
+                        .find(|paragraph| paragraph.paragraph == target.paragraph)
+                        .and_then(|paragraph| {
+                            pdf_lines_band(page, page_rect, scale, &paragraph.lines)
+                        })
+                });
+            let (follow_top, follow_bottom) = band
+                .map_or((page_rect.top(), page_rect.bottom()), |rect| {
+                    (rect.top(), rect.bottom())
+                });
+            if let Some(offset) = follow_scroll(
                 self.scroll_offset,
                 viewport_height,
-                top + PAGE_PADDING_Y,
-                top + PAGE_PADDING_Y + height,
+                follow_top,
+                follow_bottom,
                 self.follow_direction,
                 total_height,
-            )
-        {
-            scroll_request = Some(ScrollRequest::Offset(offset));
+            ) {
+                scroll_request = Some(ScrollRequest::Offset(offset));
+            }
         }
         self.follow_direction = 0;
 
@@ -2978,7 +3244,8 @@ impl ReaderApp {
         }
 
         let mut click_action = None;
-        let mut spoken_rect = None;
+        let mut reveal_rect = None;
+        let mut reveal_seen = false;
         let output = scroll.show_viewport(ui, |ui, viewport| {
             ui.set_width(content_width);
             ui.set_height(total_height);
@@ -3020,11 +3287,14 @@ impl ReaderApp {
                 // texture. The PDFium image keeps the source fonts, spacing,
                 // and line positions; text below is an invisible hit layer.
                 let texture = textures.entry(page.index).or_insert_with(|| {
-                    let (width, height, rgba) =
+                    let (width, height, mut rgba) =
                         match pdf.render_page_image(page.index, target_width) {
                             Some(image) => (image.width, image.height, image.rgba),
                             None => (1, 1, vec![255, 255, 255, 255]),
                         };
+                    if dark {
+                        remap_page_to_dark(&mut rgba);
+                    }
                     let pixels = egui::ColorImage::from_rgba_unmultiplied(
                         [width as usize, height as usize],
                         &rgba,
@@ -3121,8 +3391,26 @@ impl ReaderApp {
                         );
                     }
 
-                    if playback.is_some() && snap_to_spoken {
-                        spoken_rect = Some(page_rect);
+                    if let Some(target) = reveal
+                        .as_ref()
+                        .filter(|target| target.paragraph == paragraph)
+                    {
+                        let band = target.range.as_ref().and_then(|range| {
+                            pdf_char_band(
+                                page,
+                                page_rect,
+                                scale,
+                                pdf.paragraph_sources(paragraph),
+                                range.clone(),
+                            )
+                        });
+                        reveal_rect = Some(
+                            band.or_else(|| {
+                                pdf_lines_band(page, page_rect, scale, &page_paragraph.lines)
+                            })
+                            .unwrap_or(page_rect),
+                        );
+                        reveal_seen = true;
                     }
                 }
 
@@ -3156,6 +3444,7 @@ impl ReaderApp {
                         pdf_char_target(pdf, page, page_rect, scale, position)
                 {
                     surrender_text_focus(ui);
+                    self.audio_follow = false;
                     selection = Some(TextSelection::new(TextPosition::new(paragraph, character)));
                 } else if response.dragged()
                     && let Some(position) = response.interact_pointer_pos()
@@ -3173,10 +3462,9 @@ impl ReaderApp {
                 }
             }
 
-            if snap_to_spoken
-                && spoken_rect.is_none()
-                && let Some(highlight) = &highlight
-                && let Some(page_index) = pdf.page_of_paragraph(highlight.paragraph)
+            if let Some(target) = &reveal
+                && !reveal_seen
+                && let Some(page_index) = pdf.page_of_paragraph(target.paragraph)
                 && let Some(&top) = offsets.get(page_index)
             {
                 let rect = egui::Rect::from_min_size(
@@ -3194,8 +3482,9 @@ impl ReaderApp {
         self.selection = selection;
         self.scroll_offset = output.state.unclamped_offset().y;
 
-        if snap_to_spoken && let Some(rect) = spoken_rect {
-            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+        if let Some(rect) = reveal_rect {
+            centre_scroll(ui, rect);
+            self.reveal = None;
         }
 
         if let Some((paragraph, word)) = click_action {
@@ -3245,6 +3534,8 @@ impl ReaderApp {
             || input.line_end
         {
             self.follow_suspended = false;
+            self.audio_follow = false;
+            self.reveal = None;
         }
         let page_height = ui.available_height();
         if input.next {
@@ -3510,6 +3801,35 @@ struct EpubHighlights {
     cursor_color: egui::Color32,
 }
 
+/// Builds the laid-out text job for an EPUB block, shared by painting, line
+/// edges, and follow targeting. Images and rules have no text job.
+fn epub_block_job(
+    ui: &egui::Ui,
+    block: &EpubBlock,
+    size: f32,
+    text_width: f32,
+    style: PageStyle,
+) -> Option<egui::text::LayoutJob> {
+    match &block.kind {
+        BlockKind::Code(text) => Some(egui::text::LayoutJob::simple(
+            text.clone(),
+            egui::FontId::monospace(size),
+            style.text,
+            text_width,
+        )),
+        BlockKind::Quote(spans) => Some(epub_layout_job(
+            ui, spans, size, text_width, true, style, false,
+        )),
+        BlockKind::Heading { spans, .. } => Some(epub_layout_job(
+            ui, spans, size, text_width, false, style, true,
+        )),
+        BlockKind::Paragraph(spans) | BlockKind::ListItem { spans, .. } => Some(epub_layout_job(
+            ui, spans, size, text_width, false, style, false,
+        )),
+        BlockKind::Image { .. } | BlockKind::Rule => None,
+    }
+}
+
 fn paint_epub_block(
     ui: &mut egui::Ui,
     block: &EpubBlock,
@@ -3564,21 +3884,8 @@ fn paint_epub_block(
     let (top, bottom, left, right) = epub_block_padding(block);
     let indent = epub_block_indent(block);
     let text_width = (rect.width() - left - right - indent).max(1.0);
-    let job = match &block.kind {
-        BlockKind::Code(text) => egui::text::LayoutJob::simple(
-            text.clone(),
-            egui::FontId::monospace(size),
-            text_color,
-            text_width,
-        ),
-        BlockKind::Quote(spans) => epub_layout_job(ui, spans, size, text_width, true, style, false),
-        BlockKind::Heading { spans, .. } => {
-            epub_layout_job(ui, spans, size, text_width, false, style, true)
-        }
-        BlockKind::Paragraph(spans) | BlockKind::ListItem { spans, .. } => {
-            epub_layout_job(ui, spans, size, text_width, false, style, false)
-        }
-        BlockKind::Image { .. } | BlockKind::Rule => unreachable!(),
+    let Some(job) = epub_block_job(ui, block, size, text_width, style) else {
+        return PaintedEpubBlock { rect, text: None };
     };
     let galley = ui.painter().layout_job(job);
     let height = (galley.size().y + top + bottom).max(size * 1.2);
@@ -3783,6 +4090,50 @@ fn reading_wheel_scrolled(ui: &egui::Ui) -> bool {
 
 fn wheel_suspends_follow(scroll_delta_y: f32) -> bool {
     scroll_delta_y.abs() > 0.0
+}
+
+fn spoken_word_index(text: &str, source: &Range<usize>) -> Option<usize> {
+    if source.is_empty() {
+        return None;
+    }
+    word_ranges(text)
+        .iter()
+        .position(|range| range.contains(&source.start))
+}
+
+/// The target that auto-follow tracks. While audio-follow is on, that is the
+/// spoken word; otherwise it is the word under the browse cursor, falling back
+/// to the paragraph.
+fn active_reveal(
+    highlight: Option<&PlaybackPosition>,
+    browse_cursor: Option<usize>,
+    word_cursor: Option<usize>,
+    paragraphs: &[String],
+    audio_follow: bool,
+) -> Option<Reveal> {
+    if audio_follow && let Some(position) = highlight.filter(|position| !position.source.is_empty())
+    {
+        return Some(Reveal {
+            paragraph: position.paragraph,
+            range: Some(position.source.clone()),
+        });
+    }
+    let paragraph = browse_cursor?;
+    let range = word_cursor
+        .and_then(|word| paragraphs.get(paragraph).map(|text| (text, word)))
+        .and_then(|(text, word)| word_ranges(text).get(word).cloned());
+    Some(Reveal { paragraph, range })
+}
+
+/// Smallest rect covering a set of painted rows.
+fn range_rect(rects: impl IntoIterator<Item = egui::Rect>) -> Option<egui::Rect> {
+    rects.into_iter().reduce(egui::Rect::union)
+}
+
+/// Brings a target rect to the middle of the reading viewport. Shared by
+/// search navigation, `Z`, and the follow fallback.
+fn centre_scroll(ui: &egui::Ui, rect: egui::Rect) {
+    ui.scroll_to_rect(rect, Some(egui::Align::Center));
 }
 
 fn follow_scroll(
@@ -4089,6 +4440,34 @@ fn seek_track(
     seek
 }
 
+/// Click result for the speaker: zero mutes, anything else restores the last
+/// non-zero level.
+fn toggle_volume(volume: f32, last_volume: f32) -> f32 {
+    if volume > 0.0 {
+        0.0
+    } else {
+        last_volume.clamp(0.0, 1.0).max(0.01)
+    }
+}
+
+/// The clickable speaker: paints the tier icon and returns the click response.
+/// Mute and unmute labels come from the icon itself, so no status strip is used.
+fn speaker_icon(ui: &mut egui::Ui, center: egui::Pos2, volume: f32) -> egui::Response {
+    let rect = egui::Rect::from_center_size(center, egui::vec2(22.0, 32.0));
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with("volume-icon"),
+        egui::Sense::click(),
+    );
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 6.0, egui::Color32::from_rgb(0x2a, 0x2a, 0x2a));
+    }
+    volume_icon(ui.painter(), center, volume);
+    let action = if volume > 0.0 { "Mute" } else { "Unmute" };
+    response.on_hover_text(format!("{action} ({:.0}%)", volume * 100.0))
+}
+
 fn volume_icon(painter: &egui::Painter, center: egui::Pos2, volume: f32) {
     let color = if volume > 0.0 {
         CHROME_TEXT
@@ -4253,13 +4632,25 @@ fn paint_char_range(
     // Union the character boxes per visual line so a word paints as one
     // rounded band instead of a string of per-glyph fragments. A word that
     // wraps or a multi-line selection produces one band per line run.
-    let mut bands: Vec<PdfBox> = Vec::new();
-    for source in sources
+    let boxes = sources
         .iter()
         .flatten()
         .filter(|source| source.page_index == page.index)
-    {
-        let bounds = source.bounds;
+        .map(|source| source.bounds);
+
+    for band in char_range_bands(boxes) {
+        painter.rect_filled(
+            pdf_rect(page, page_rect, scale, band).expand(1.0),
+            3.0,
+            color,
+        );
+    }
+}
+
+/// Merges per-character boxes into one band per visual line.
+fn char_range_bands(bounds: impl IntoIterator<Item = PdfBox>) -> Vec<PdfBox> {
+    let mut bands: Vec<PdfBox> = Vec::new();
+    for bounds in bounds {
         let merged = bands.last_mut().is_some_and(|band| {
             let vertical_overlap = bounds.bottom < band.top && bounds.top > band.bottom;
             let gap = (bounds.left - band.right).max(band.left - bounds.right);
@@ -4275,14 +4666,44 @@ fn paint_char_range(
             bands.push(bounds);
         }
     }
+    bands
+}
 
-    for band in bands {
-        painter.rect_filled(
-            pdf_rect(page, page_rect, scale, band).expand(1.0),
-            3.0,
-            color,
-        );
-    }
+/// Screen rect covering a character range's PDF source boxes, unioned across
+/// the visual lines the range touches.
+fn pdf_char_band(
+    page: &ReaderPage,
+    page_rect: egui::Rect,
+    scale: f32,
+    sources: Option<&[Option<PdfCharSource>]>,
+    range: Range<usize>,
+) -> Option<egui::Rect> {
+    let sources = sources?.get(range)?;
+    range_rect(
+        char_range_bands(
+            sources
+                .iter()
+                .flatten()
+                .filter(|source| source.page_index == page.index)
+                .map(|source| source.bounds),
+        )
+        .into_iter()
+        .map(|band| pdf_rect(page, page_rect, scale, band)),
+    )
+}
+
+/// Screen rect covering every reconstructed line of one paragraph.
+fn pdf_lines_band(
+    page: &ReaderPage,
+    page_rect: egui::Rect,
+    scale: f32,
+    lines: &[crate::pdf_layout::PdfLine],
+) -> Option<egui::Rect> {
+    range_rect(
+        lines
+            .iter()
+            .map(|line| pdf_rect(page, page_rect, scale, line.bounds)),
+    )
 }
 
 fn paint_paragraph_cursor(
@@ -4544,6 +4965,15 @@ fn chapter_is_current(
     start <= current && next.is_none_or(|next| current < next)
 }
 
+/// The chapter row that `current` belongs to, if any.
+fn current_chapter_index(chapters: &[Chapter], current: Option<ChapterPosition>) -> Option<usize> {
+    let current = current?;
+    chapters
+        .iter()
+        .enumerate()
+        .find_map(|(index, _)| chapter_is_current(chapters, index, Some(current)).then_some(index))
+}
+
 fn chapter_position(target: ChapterTarget) -> ChapterPosition {
     match target {
         ChapterTarget::Paragraph(paragraph) => ChapterPosition::Paragraph(paragraph),
@@ -4777,16 +5207,42 @@ impl ReaderApp {
             player.seek_fraction(fraction as f64);
         }
 
+        let mut volume_changed = false;
+        let mut volume_saved = false;
         ui.scope_builder(egui::UiBuilder::new().max_rect(layout.volume_rect), |ui| {
             ui.spacing_mut().slider_width = (layout.volume_rect.width() - 52.0).clamp(44.0, 108.0);
-            ui.add_sized(
+            let response = ui.add_sized(
                 layout.volume_rect.size(),
                 egui::Slider::new(&mut self.volume, 0.0..=1.0)
                     .show_value(false)
                     .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
             );
+            volume_saved = (response.changed() && !response.dragged()) || response.drag_stopped();
+            volume_changed = response.changed();
         });
-        volume_icon(ui.painter(), layout.volume_icon_center, self.volume);
+        let icon = speaker_icon(ui, layout.volume_icon_center, self.volume);
+        if icon.clicked() {
+            self.volume = toggle_volume(self.volume, self.last_volume);
+            volume_changed = true;
+            volume_saved = true;
+        }
+        if volume_changed {
+            self.apply_volume();
+        }
+        if volume_saved {
+            self.save_preferences();
+        }
+    }
+
+    /// Pushes the slider value to the running output and remembers the last
+    /// non-zero level for the mute toggle.
+    fn apply_volume(&mut self) {
+        if self.volume > 0.0 {
+            self.last_volume = self.volume;
+        }
+        if let Some(player) = self.player.as_mut() {
+            player.set_volume(self.volume);
+        }
     }
 }
 
@@ -4856,6 +5312,7 @@ impl eframe::App for ReaderApp {
                 self.search.close();
             } else {
                 self.reading.clear_cursor();
+                self.audio_follow = false;
             }
             self.selection = None;
         }
@@ -4904,6 +5361,9 @@ impl eframe::App for ReaderApp {
             }
             if self.keymap.action_pressed(&ctx, Action::Theme) {
                 self.reading.toggle_theme();
+                // Page textures are baked for one theme; re-render the visible
+                // pages on the next frame.
+                self.pdf_textures.clear();
             }
             if self.keymap.action_pressed(&ctx, Action::Search) {
                 if self.search.is_open() {
@@ -5219,6 +5679,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn speaker_click_mutes_and_restores_the_last_level() {
+        assert_eq!(toggle_volume(0.8, 0.8), 0.0);
+        assert!((toggle_volume(0.0, 0.8) - 0.8).abs() < f32::EPSILON);
+        assert!((toggle_volume(0.0, 1.0) - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn speaker_click_never_restores_silence() {
+        // A stored zero uncovers the 1% floor so unmute always makes a sound.
+        assert!(toggle_volume(0.0, 0.0) > 0.0);
+        assert!((toggle_volume(0.0, -1.0) - 0.01).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn dark_raster_maps_paper_and_ink_into_the_theme_range() {
+        let mut rgba = vec![
+            255, 255, 255, 255, // white paper
+            0, 0, 0, 255, // black ink
+            0, 0, 255, 40, // coloured mark with transparency
+        ];
+
+        remap_page_to_dark(&mut rgba);
+
+        assert_eq!(&rgba[0..3], &DARK_PAGE_BG);
+        assert_eq!(rgba[3], 255);
+        assert_eq!(&rgba[4..7], &DARK_PAGE_INK);
+        assert_eq!(rgba[7], 255);
+        assert_eq!(rgba[11], 40, "alpha stays untouched");
+        assert!(
+            rgba[10] > rgba[8] && rgba[10] > rgba[9],
+            "hue survives the lightness flip"
+        );
+    }
+
+    #[test]
+    fn a_blank_dark_page_sits_inside_the_ink_range() {
+        let mut rgba = vec![255u8; 4 * 64];
+        remap_page_to_dark(&mut rgba);
+
+        let (pixels, _) = rgba.as_chunks::<4>();
+        for pixel in pixels {
+            for channel in &pixel[0..3] {
+                assert!(
+                    *channel >= DARK_PAGE_BG[0] && *channel <= DARK_PAGE_INK[0],
+                    "channel {channel} outside the dark page range"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn ctrl_c_clipboard_event_counts_as_copy() {
         let ctx = egui::Context::default();
         let app = ReaderApp::default();
@@ -5335,6 +5846,182 @@ mod tests {
     fn voice_labels_show_default_and_custom_blends() {
         assert_eq!(voice_label(DEFAULT_VOICE_BLEND), "Default");
         assert_eq!(voice_label("af_heart"), "af_heart");
+    }
+
+    #[test]
+    fn active_reveal_prefers_the_spoken_word_then_the_cursor_word() {
+        let paragraphs = vec!["alpha beta gamma".to_owned()];
+        let spoken = PlaybackPosition {
+            paragraph: 0,
+            source: 6..10,
+        };
+        assert_eq!(
+            active_reveal(Some(&spoken), Some(0), Some(0), &paragraphs, true),
+            Some(Reveal {
+                paragraph: 0,
+                range: Some(6..10)
+            })
+        );
+
+        let generating = PlaybackPosition {
+            paragraph: 0,
+            source: 0..0,
+        };
+        assert_eq!(
+            active_reveal(Some(&generating), Some(0), Some(2), &paragraphs, true),
+            Some(Reveal {
+                paragraph: 0,
+                range: Some(11..16)
+            })
+        );
+        assert_eq!(
+            active_reveal(None, Some(0), Some(1), &paragraphs, true).map(|reveal| reveal.range),
+            Some(Some(6..10))
+        );
+        assert_eq!(
+            active_reveal(None, Some(0), None, &paragraphs, true).map(|reveal| reveal.range),
+            Some(None)
+        );
+        assert_eq!(active_reveal(None, None, Some(0), &paragraphs, true), None);
+    }
+
+    #[test]
+    fn a_manual_jump_returns_follow_to_the_browse_cursor() {
+        let paragraphs = vec!["alpha beta gamma".to_owned()];
+        let spoken = PlaybackPosition {
+            paragraph: 0,
+            source: 6..10,
+        };
+
+        assert_eq!(
+            active_reveal(Some(&spoken), Some(0), Some(2), &paragraphs, false),
+            Some(Reveal {
+                paragraph: 0,
+                range: Some(11..16)
+            }),
+            "audio-follow off must ignore the spoken word"
+        );
+    }
+
+    #[test]
+    fn audio_follow_starts_on() {
+        assert!(ReaderApp::default().audio_follow);
+    }
+
+    #[test]
+    fn the_spoken_word_maps_to_the_cursor_word() {
+        let text = "alpha beta gamma";
+
+        assert_eq!(spoken_word_index(text, &(6..10)), Some(1));
+        assert_eq!(spoken_word_index(text, &(7..10)), Some(1));
+        assert_eq!(spoken_word_index(text, &(11..16)), Some(2));
+        assert_eq!(
+            spoken_word_index(text, &(0..0)),
+            None,
+            "generating has no word yet"
+        );
+    }
+
+    #[test]
+    fn g_and_shift_g_reach_the_document_edges_and_release_audio_follow() {
+        let press = |key: egui::Key, modifiers: egui::Modifiers, reverse: bool| {
+            let ctx = egui::Context::default();
+            let mut app = ReaderApp::default();
+            app.reading.open(12);
+            app.audio_follow = true;
+
+            let mut events = Vec::new();
+            if modifiers.shift {
+                events.push(egui::Event::ModifiersChanged(modifiers));
+            }
+            events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            });
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let request = app.handle_reading_input(ui, 12);
+                    if reverse {
+                        assert!(matches!(request, Some(ScrollRequest::Bottom)));
+                    } else {
+                        assert!(matches!(request, Some(ScrollRequest::Offset(0.0))));
+                    }
+                },
+            );
+            output.textures_delta.clear();
+
+            assert!(!app.audio_follow, "a manual jump releases audio-follow");
+            assert_eq!(
+                app.reading.browse_cursor(),
+                Some(if reverse { 11 } else { 0 })
+            );
+        };
+
+        press(egui::Key::G, egui::Modifiers::NONE, false);
+        press(egui::Key::G, egui::Modifiers::SHIFT, true);
+    }
+
+    #[test]
+    fn character_range_bands_merge_per_line_and_split_on_wrap() {
+        let glyph = |left: f32, bottom: f32| PdfBox {
+            left,
+            bottom,
+            right: left + 4.0,
+            top: bottom + 8.0,
+        };
+
+        let same_line = char_range_bands(vec![glyph(10.0, 100.0), glyph(15.0, 100.0)]);
+        assert_eq!(same_line.len(), 1);
+        assert_eq!((same_line[0].left, same_line[0].right), (10.0, 19.0));
+
+        let wrapped = char_range_bands(vec![glyph(10.0, 100.0), glyph(12.0, 90.0)]);
+        assert_eq!(wrapped.len(), 2);
+    }
+
+    #[test]
+    fn range_rect_unions_the_visual_line_bands() {
+        let rects = [
+            egui::Rect::from_min_max(egui::pos2(10.0, 20.0), egui::pos2(40.0, 30.0)),
+            egui::Rect::from_min_max(egui::pos2(12.0, 34.0), egui::pos2(20.0, 44.0)),
+        ];
+
+        let union = range_rect(rects).unwrap();
+
+        assert_eq!(union.top(), 20.0);
+        assert_eq!(union.bottom(), 44.0);
+        assert_eq!(union.left(), 10.0);
+        assert_eq!(union.right(), 40.0);
+    }
+
+    #[test]
+    fn current_chapter_index_finds_the_last_chapter_at_or_before_the_cursor() {
+        let chapter = |title: &str, paragraph: usize| Chapter {
+            title: title.to_owned(),
+            depth: 0,
+            target: ChapterTarget::Paragraph(paragraph),
+        };
+        let chapters = vec![chapter("One", 0), chapter("Two", 5), chapter("Three", 10)];
+
+        assert_eq!(
+            current_chapter_index(&chapters, Some(ChapterPosition::Paragraph(0))),
+            Some(0)
+        );
+        assert_eq!(
+            current_chapter_index(&chapters, Some(ChapterPosition::Paragraph(6))),
+            Some(1)
+        );
+        assert_eq!(
+            current_chapter_index(&chapters, Some(ChapterPosition::Paragraph(11))),
+            Some(2)
+        );
+        assert_eq!(current_chapter_index(&chapters, None), None);
     }
 
     #[test]

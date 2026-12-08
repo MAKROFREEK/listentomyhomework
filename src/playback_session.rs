@@ -97,6 +97,11 @@ enum State {
 }
 
 impl PlaybackPlayer {
+    /// Sets the output gain without touching playback, positions, or the cache.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.output.set_volume(volume);
+    }
+
     pub fn new(worker: TtsWorker, output: AudioOutput) -> Self {
         Self {
             worker,

@@ -67,6 +67,7 @@ pub struct BookmarkRow {
 pub const INFERENCE_THREADS_KEY: &str = "inference_threads";
 pub const VOICE_KEY: &str = "voice";
 pub const SPEED_KEY: &str = "speed_percent";
+pub const VOLUME_KEY: &str = "volume";
 
 const MIGRATIONS: &[&str] = &[
     r#"
@@ -530,6 +531,37 @@ mod tests {
         assert_eq!(library.inference_threads().unwrap(), None);
         library.set_inference_threads(6).unwrap();
         assert_eq!(library.inference_threads().unwrap(), Some(6));
+
+        drop(library);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn volume_setting_round_trips_and_ignores_malformed_values() {
+        let (dir, path) = temp_db("volume");
+        let library = Library::open(&path).unwrap();
+
+        assert_eq!(library.setting(VOLUME_KEY).unwrap(), None);
+        library.set_setting(VOLUME_KEY, "loud").unwrap();
+        assert!(
+            library
+                .setting(VOLUME_KEY)
+                .unwrap()
+                .unwrap()
+                .parse::<f32>()
+                .is_err()
+        );
+
+        library
+            .set_setting(VOLUME_KEY, &0.65f32.to_string())
+            .unwrap();
+        let stored: f32 = library
+            .setting(VOLUME_KEY)
+            .unwrap()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((stored - 0.65).abs() < 1e-6);
 
         drop(library);
         fs::remove_dir_all(dir).unwrap();

@@ -23,17 +23,30 @@ present.
 2. Press `k` repeatedly.
    - The same rule applies upward; the outline lands near the bottom after the
      view jumps back.
-3. Press `g` then `G`.
-   - The view still jumps to the document edges.
+3. Press `g` then `G` while audio is playing.
+   - The view jumps to the absolute document top/bottom and stays there.
+   - Playback continues, but spoken-word follow is released.
 4. Move to a chapter with `[`/`]`.
    - The chapter target scrolls into view using the same rule.
-5. Start playback, then press `j` while the paragraph highlight is elsewhere.
+   - Spoken-word follow is released.
+5. Start playback from the middle of the document.
+   - The outline moves onto the spoken paragraph and then onto each spoken word.
+   - The viewport follows the spoken word.
+6. Pause, then let a few seconds pass.
+   - The outline stays parked on the last spoken word.
+7. Press `j` while the paragraph highlight is elsewhere.
    - The viewport follows the browse outline.
    - The playback paragraph and word highlights stay on the spoken paragraph.
-6. Press `z`.
-   - The view snaps back to the spoken word.
-7. Move the cursor at the first and last paragraph.
-   - Pressing outward does not scroll or wrap.
+   - Spoken-word follow stays released until `z`.
+8. Press `z`.
+   - The view snaps back to the spoken word, the outline moves there, and
+     following resumes as playback advances.
+9. Scroll the wheel, then wait for playback to advance.
+   - The view stays where you scrolled; `z` resumes follow.
+10. Drag-select some text during playback.
+    - Selection works and spoken-word follow is released until `z`.
+11. Move the cursor at the first and last paragraph.
+    - Pressing outward does not scroll or wrap.
 
 ## Line keys
 
@@ -69,7 +82,10 @@ present.
 - The viewport moves only after the outline leaves the frame, then advances
   about one page.
 - Upward and downward placement are directional: top for down, bottom for up.
-- The follow rule never follows the spoken word instead of the browse outline.
+- While audio-follow is active, the viewport follows the spoken word and the
+  browse outline tracks the spoken paragraph/word.
+- Any manual reading action or wheel scroll releases audio-follow; `z` resumes
+  it.
 - `0`/`$` select the first/last word of the current visual row.
 - The old bare-`0` reset-zoom binding does not remain after loading or reset.
 - No animation or smooth scrolling is used.
