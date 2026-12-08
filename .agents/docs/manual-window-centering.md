@@ -27,13 +27,16 @@ cargo run
 5. Open the Re-link window by opening a document whose file has moved.
    - It centres on its first open of the session.
    - Closing it and re-linking another missing document does not re-centre.
-6. Drag every window towards each screen edge and corner.
+6. Switch between Settings tabs, including Help and Keybinds.
+   - The window keeps the same size on every tab; tall content scrolls.
+7. Drag every window towards each screen edge and corner.
    - Windows stay fully inside the viewport and never leave the screen.
    - Windows remain draggable after their first open.
-7. Resize the app window, then close and reopen a popup.
-   - The popup keeps its remembered position; it is not re-centred to the new
-     content area.
-8. Quit and relaunch.
+8. Resize the app window, then close and reopen a dragged popup.
+   - The popup keeps its remembered position; it is not re-centred.
+9. Resize the app window smaller than 760×560, then open a popup.
+   - The popup shrinks to fit the content area.
+10. Quit and relaunch.
    - Popups open centred again, because eframe has no `persistence` feature.
 
 ## Recorded geometry
@@ -47,10 +50,13 @@ cargo test --lib -- --ignored --nocapture popup_geometry_for_the_manual_script
 
 | Window | Content centre | Window centre | Size |
 |---|---|---|---|
-| About | (800, 500) | (800, 500) | 480×252 |
-| Licenses and notices | (800, 500) | (800, 500) | 720×560 |
-| Settings | (800, 500) | (800, 500) | 760×420 |
-| Bookmarks | (800, 500) | (800, 500) | 560×82 |
+| About | (800, 500) | (800, 500) | 760×560 |
+| Licenses and notices | (800, 500) | (800, 500) | 760×560 |
+| Settings (every tab) | (800, 500) | (800, 500) | 760×560 |
+| Bookmarks | (800, 500) | (800, 500) | 760×560 |
+
+Every popup shares one outer size of 760×560, clamped to the content area when
+the app window is smaller. Content that does not fit scrolls inside the window.
 
 Re-link needs a missing-file record to paint, so it is not included in that
 table. It uses the same helper and is covered by the transition unit tests.
@@ -59,6 +65,8 @@ table. It uses the same helper and is covered by the transition unit tests.
 
 - Settings, About, Licenses, Bookmarks, and Re-link open centred in the
   content area on their first open of the session.
+- Every popup uses the same 760×560 outer size, clamped to the content area,
+  and does not change size when a Settings tab changes.
 - No one-frame jump or flicker on the opening frame.
 - A dragged window keeps its position when closed and reopened.
 - Windows stay draggable and constrained inside the viewport.

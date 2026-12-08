@@ -843,16 +843,15 @@ impl ReaderApp {
 
         centred_window(egui::Window::new("Bookmarks"), centre, ctx)
             .open(&mut open)
-            .resizable(false)
-            .default_width(560.0)
             .show(ctx, |ui| {
+                popup_body(ui);
                 if rows.is_empty() {
                     ui.label("No bookmarks in this document.");
                     ui.label("Move the cursor and press m to add one.");
                     return;
                 }
                 egui::ScrollArea::vertical()
-                    .max_height(420.0)
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
                         for (index, row) in rows.iter().enumerate() {
                             let resolution = &resolutions[index];
@@ -1112,9 +1111,8 @@ impl ReaderApp {
 
         centred_window(egui::Window::new("Re-link document"), centre, ctx)
             .open(&mut open)
-            .resizable(false)
-            .default_width(520.0)
             .show(ctx, |ui| {
+                popup_body(ui);
                 ui.label(format!("The file for \"{}\" is missing.", record.title));
                 ui.monospace(&record.path);
                 ui.label("Choose the same file at its new location. The content hash must match.");
@@ -1788,9 +1786,9 @@ impl ReaderApp {
         centred_window(egui::Window::new("Settings"), centre, ctx)
             .open(&mut open)
             .collapsible(false)
-            .resizable(false)
-            .default_width(760.0)
             .show(ctx, |ui| {
+                popup_body(ui);
+                let body_height = ui.available_height();
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_min_width(120.0);
@@ -1808,415 +1806,431 @@ impl ReaderApp {
                     });
                     ui.separator();
                     ui.vertical(|ui| {
-                        ui.set_min_width(560.0);
-                        match tab {
-                            SettingsTab::Keybinds => {
-                                ui.label(
-                                    "Click a binding, then press the new key. Escape cancels.",
-                                );
-                                if let Some(error) = &self.keybind_error {
-                                    ui.colored_label(egui::Color32::RED, error);
-                                }
-                                egui::ScrollArea::vertical()
-                                    .max_height(420.0)
-                                    .show(ui, |ui| {
-                                        egui::Grid::new("keybind_rows")
-                                            .num_columns(3)
-                                            .spacing([16.0, 5.0])
-                                            .striped(true)
-                                            .show(ui, |ui| {
-                                                for action in Action::ALL {
-                                                    ui.label(action.label());
-                                                    let label = if self.capturing == Some(*action) {
-                                                        "Press a key...".to_owned()
-                                                    } else {
-                                                        self.keymap.binding(*action).label()
-                                                    };
-                                                    if ui
-                                                        .add_sized(
-                                                            [160.0, 22.0],
-                                                            egui::Button::new(label),
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        capture = Some(*action);
-                                                    }
-                                                    if ui.small_button("Reset").clicked() {
-                                                        reset = Some(*action);
-                                                    }
-                                                    ui.end_row();
+                        ui.set_width(ui.available_width());
+                        egui::ScrollArea::vertical()
+                            .id_salt("settings_body")
+                            .auto_shrink([false, false])
+                            .max_height(body_height)
+                            .show(ui, |ui| match tab {
+                                SettingsTab::Keybinds => {
+                                    ui.label(
+                                        "Click a binding, then press the new key. Escape cancels.",
+                                    );
+                                    if let Some(error) = &self.keybind_error {
+                                        ui.colored_label(egui::Color32::RED, error);
+                                    }
+                                    egui::Grid::new("keybind_rows")
+                                        .num_columns(3)
+                                        .spacing([16.0, 5.0])
+                                        .striped(true)
+                                        .show(ui, |ui| {
+                                            for action in Action::ALL {
+                                                ui.label(action.label());
+                                                let label = if self.capturing == Some(*action) {
+                                                    "Press a key...".to_owned()
+                                                } else {
+                                                    self.keymap.binding(*action).label()
+                                                };
+                                                if ui
+                                                    .add_sized(
+                                                        [160.0, 22.0],
+                                                        egui::Button::new(label),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    capture = Some(*action);
                                                 }
-                                            });
-                                    });
-                                if ui.button("Reset all").clicked() {
-                                    reset_all = true;
-                                }
-                            }
-                            SettingsTab::Help => {
-                                egui::ScrollArea::vertical()
-                                    .max_height(520.0)
-                                    .show(ui, |ui| {
-                                        ui.heading("How to use listentomyhomework");
-                                        ui.label(
-                                            "Open a document from the burger menu with Open, or \
-                                             pick a recent file from Recents.",
-                                        );
-                                        ui.add_space(8.0);
-                                        ui.label(
-                                            "Put the cursor on a paragraph and press space or the \
-                                             play button to listen from there. The spoken paragraph \
-                                             and word are highlighted as audio plays.",
-                                        );
-                                        ui.add_space(8.0);
-                                        ui.label(
-                                            "Move with j and k for paragraphs, w and b for words, \
-                                             g and G for the start and end. Use the mouse wheel or \
-                                             the scrollbar to scroll.",
-                                        );
-                                        ui.add_space(8.0);
-                                        ui.label(
-                                            "Use [ and ] for chapters, / to search, and m to \
-                                             toggle a bookmark. Press c for the Contents \
-                                             sidebar. Open the burger menu for Bookmarks, \
-                                             Settings, and About.",
-                                        );
-                                        ui.add_space(8.0);
-                                        ui.label(
-                                            "Choose the voice and speed in Settings > Playback. \
-                                             Change read-aloud colours in Settings > Highlights.",
-                                        );
-                                        ui.add_space(8.0);
-                                        ui.label(
-                                            "Every shortcut can be changed in Settings > Keybinds. \
-                                             This Help tab stays a quick usage guide.",
-                                        );
-                                    });
-                            }
-                            SettingsTab::Playback => {
-                                ui.heading("Voice");
-                                ui.label(format!("Active: {}", voice_label(&voice)));
-                                if ui
-                                    .selectable_label(voice == DEFAULT_VOICE_BLEND, "Default")
-                                    .on_hover_text("Eight-voice default blend")
-                                    .clicked()
-                                {
-                                    voice = DEFAULT_VOICE_BLEND.to_owned();
-                                    save_playback = true;
-                                }
-                                for candidate in AVAILABLE_VOICES {
-                                    if ui.selectable_label(voice == candidate, candidate).clicked()
-                                    {
-                                        voice = (*candidate).to_owned();
-                                        save_playback = true;
+                                                if ui.small_button("Reset").clicked() {
+                                                    reset = Some(*action);
+                                                }
+                                                ui.end_row();
+                                            }
+                                        });
+                                    if ui.button("Reset all").clicked() {
+                                        reset_all = true;
                                     }
                                 }
-                                ui.label("Custom blend");
-                                let response = ui.add(
-                                    egui::TextEdit::singleline(&mut voice_input)
-                                        .hint_text("af_heart(0.5)+am_onyx(0.5)"),
-                                );
-                                if ui.button("Apply blend").clicked()
-                                    || (response.lost_focus()
-                                        && ui.input(|input| input.key_pressed(egui::Key::Enter)))
-                                {
-                                    match VoiceMix::parse(voice_input.trim()) {
-                                        Ok(_) => {
-                                            voice = voice_input.trim().to_owned();
-                                            save_playback = true;
-                                        }
-                                        Err(error) => {
-                                            self.error =
-                                                Some(format!("Invalid voice blend: {error}"));
-                                        }
-                                    }
+                                SettingsTab::Help => {
+                                    ui.heading("How to use listentomyhomework");
+                                    ui.label(
+                                        "Open a document from the burger menu with Open, or \
+                                         pick a recent file from Recents.",
+                                    );
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        "Put the cursor on a paragraph and press space or the \
+                                         play button to listen from there. The spoken paragraph \
+                                         and word are highlighted as audio plays.",
+                                    );
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        "Move with j and k for paragraphs, w and b for words, \
+                                         g and G for the start and end. Use the mouse wheel or \
+                                         the scrollbar to scroll.",
+                                    );
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        "Use [ and ] for chapters, / to search, and m to \
+                                         toggle a bookmark. Press c for the Contents \
+                                         sidebar. Open the burger menu for Bookmarks, \
+                                         Settings, and About.",
+                                    );
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        "Choose the voice and speed in Settings > Playback. \
+                                         Change read-aloud colours in Settings > Highlights.",
+                                    );
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        "Every shortcut can be changed in Settings > Keybinds. \
+                                         This Help tab stays a quick usage guide.",
+                                    );
                                 }
 
-                                ui.separator();
-                                ui.heading("Speed");
-                                let response = ui.add(
-                                    egui::Slider::new(
-                                        &mut speed,
-                                        SPEED_MIN_PERCENT..=SPEED_MAX_PERCENT,
-                                    )
-                                    .custom_formatter(|value, _| format!("{:.2}x", value / 100.0))
-                                    .text("Playback speed"),
-                                );
-                                if response.changed() {
-                                    save_playback = true;
-                                }
-                                ui.label(
+                                SettingsTab::Playback => {
+                                    ui.heading("Voice");
+                                    ui.label(format!("Active: {}", voice_label(&voice)));
+                                    if ui
+                                        .selectable_label(voice == DEFAULT_VOICE_BLEND, "Default")
+                                        .on_hover_text("Eight-voice default blend")
+                                        .clicked()
+                                    {
+                                        voice = DEFAULT_VOICE_BLEND.to_owned();
+                                        save_playback = true;
+                                    }
+                                    for candidate in AVAILABLE_VOICES {
+                                        if ui
+                                            .selectable_label(voice == candidate, candidate)
+                                            .clicked()
+                                        {
+                                            voice = (*candidate).to_owned();
+                                            save_playback = true;
+                                        }
+                                    }
+                                    ui.label("Custom blend");
+                                    let response = ui.add(
+                                        egui::TextEdit::singleline(&mut voice_input)
+                                            .hint_text("af_heart(0.5)+am_onyx(0.5)"),
+                                    );
+                                    if ui.button("Apply blend").clicked()
+                                        || (response.lost_focus()
+                                            && ui
+                                                .input(|input| input.key_pressed(egui::Key::Enter)))
+                                    {
+                                        match VoiceMix::parse(voice_input.trim()) {
+                                            Ok(_) => {
+                                                voice = voice_input.trim().to_owned();
+                                                save_playback = true;
+                                            }
+                                            Err(error) => {
+                                                self.error =
+                                                    Some(format!("Invalid voice blend: {error}"));
+                                            }
+                                        }
+                                    }
+
+                                    ui.separator();
+                                    ui.heading("Speed");
+                                    let response = ui.add(
+                                        egui::Slider::new(
+                                            &mut speed,
+                                            SPEED_MIN_PERCENT..=SPEED_MAX_PERCENT,
+                                        )
+                                        .custom_formatter(|value, _| {
+                                            format!("{:.2}x", value / 100.0)
+                                        })
+                                        .text("Playback speed"),
+                                    );
+                                    if response.changed() {
+                                        save_playback = true;
+                                    }
+                                    ui.label(
                                     "Speed is synthesized by Kokoro; pitch stays natural because \
                                      no playback-time stretcher is used.",
                                 );
 
-                                ui.separator();
-                                ui.heading("Cache and model");
-                                if let Some(path) = &audio_cache_path {
-                                    ui.label(format!("Audio cache: {path}"));
-                                }
-                                if ui
-                                    .button("Clear audio cache")
-                                    .on_hover_text(
-                                        "Removes synthesized audio only. Parsed text, models, \
+                                    ui.separator();
+                                    ui.heading("Cache and model");
+                                    if let Some(path) = &audio_cache_path {
+                                        ui.label(format!("Audio cache: {path}"));
+                                    }
+                                    if ui
+                                        .button("Clear audio cache")
+                                        .on_hover_text(
+                                            "Removes synthesized audio only. Parsed text, models, \
                                          and bookmarks are kept.",
-                                    )
-                                    .clicked()
-                                {
-                                    clear_cache = true;
-                                }
-                                if let Some(path) = &model_path {
-                                    ui.label(format!("Model path: {path}"));
-                                }
-                                ui.label(if missing_assets == 0 {
-                                    "Model status: ready".to_owned()
-                                } else {
-                                    format!("Model status: {missing_assets} assets missing")
-                                });
-                                if let Some(rtf) = real_time_factor {
-                                    ui.label(format!(
-                                        "Real-time factor (last synthesis): {rtf:.2}x"
-                                    ));
-                                } else {
-                                    ui.label(
-                                        "Real-time factor: not measured yet; play a paragraph.",
-                                    );
-                                }
-                                if let Some(active) = active_threads {
-                                    ui.label(format!(
-                                        "Inference threads: {active} active, {} configured",
-                                        threads
-                                    ));
-                                } else {
-                                    ui.label(format!(
+                                        )
+                                        .clicked()
+                                    {
+                                        clear_cache = true;
+                                    }
+                                    if let Some(path) = &model_path {
+                                        ui.label(format!("Model path: {path}"));
+                                    }
+                                    ui.label(if missing_assets == 0 {
+                                        "Model status: ready".to_owned()
+                                    } else {
+                                        format!("Model status: {missing_assets} assets missing")
+                                    });
+                                    if let Some(rtf) = real_time_factor {
+                                        ui.label(format!(
+                                            "Real-time factor (last synthesis): {rtf:.2}x"
+                                        ));
+                                    } else {
+                                        ui.label(
+                                            "Real-time factor: not measured yet; play a paragraph.",
+                                        );
+                                    }
+                                    if let Some(active) = active_threads {
+                                        ui.label(format!(
+                                            "Inference threads: {active} active, {} configured",
+                                            threads
+                                        ));
+                                    } else {
+                                        ui.label(format!(
                                         "Inference threads: {threads} configured, model not loaded"
                                     ));
+                                    }
                                 }
-                            }
-                            SettingsTab::Highlights => {
-                                ui.heading("Overlay colours");
-                                if ui
-                                    .button("Reset to defaults")
-                                    .on_hover_text("Restores the reference palette and full opacity.")
-                                    .clicked()
-                                {
-                                    highlight.reset();
-                                    save_highlight = true;
-                                }
-                                ui.horizontal(|ui| {
-                                    ui.label("Playback paragraph");
-                                    let mut color = highlight.paragraph.color32(1.0);
-                                    if ui.color_edit_button_srgba(&mut color).changed() {
-                                        highlight.paragraph =
-                                            Rgb::new(color.r(), color.g(), color.b());
+                                SettingsTab::Highlights => {
+                                    ui.heading("Overlay colours");
+                                    if ui
+                                        .button("Reset to defaults")
+                                        .on_hover_text(
+                                            "Restores the reference palette and full opacity.",
+                                        )
+                                        .clicked()
+                                    {
+                                        highlight.reset();
                                         save_highlight = true;
                                     }
-                                });
-                                ui.horizontal(|ui| {
-                                    ui.label("Playback word");
-                                    let mut color = highlight.word.color32(1.0);
-                                    if ui.color_edit_button_srgba(&mut color).changed() {
-                                        highlight.word = Rgb::new(color.r(), color.g(), color.b());
-                                        save_highlight = true;
-                                    }
-                                });
-                                ui.horizontal(|ui| {
-                                    ui.label("Browse cursor");
-                                    let mut color = highlight.cursor.color32(1.0);
-                                    if ui.color_edit_button_srgba(&mut color).changed() {
-                                        highlight.cursor =
-                                            Rgb::new(color.r(), color.g(), color.b());
-                                        save_highlight = true;
-                                    }
-                                });
-                                let response = ui.add(
-                                    egui::Slider::new(&mut highlight.opacity, 0.05..=1.0)
-                                        .text("Opacity")
-                                        .custom_formatter(|value, _| {
-                                            format!("{:.0}%", value * 100.0)
-                                        }),
-                                );
-                                if response.changed() {
-                                    save_highlight = true;
-                                }
-                                ui.separator();
-                                ui.label("Preview");
-                                let (rect, _) = ui.allocate_exact_size(
-                                    egui::vec2(360.0, 90.0),
-                                    egui::Sense::hover(),
-                                );
-                                ui.painter()
-                                    .rect_filled(rect, 4.0, highlight.paragraph_color());
-                                ui.painter().rect_filled(
-                                    egui::Rect::from_min_size(
-                                        rect.left_top() + egui::vec2(12.0, 12.0),
-                                        egui::vec2(150.0, 24.0),
-                                    ),
-                                    3.0,
-                                    highlight.word_color(),
-                                );
-                                ui.painter().rect_stroke(
-                                    egui::Rect::from_min_size(
-                                        rect.left_bottom() + egui::vec2(12.0, -48.0),
-                                        egui::vec2(180.0, 28.0),
-                                    ),
-                                    3.0,
-                                    egui::Stroke::new(2.0, highlight.cursor_color()),
-                                    egui::StrokeKind::Inside,
-                                );
-                                ui.label(
-                                    "Colours and opacity apply immediately and persist across \
-                                     relaunch.",
-                                );
-                            }
-                            SettingsTab::Model => {
-                                let Some(store) = &store else {
-                                    ui.label("The app data directory is unavailable.");
-                                    return;
-                                };
-
-                                if !store.present() {
-                                    ui.colored_label(
-                                        egui::Color32::RED,
-                                        "Download the Kokoro model and voices before playing.",
+                                    ui.horizontal(|ui| {
+                                        ui.label("Playback paragraph");
+                                        let mut color = highlight.paragraph.color32(1.0);
+                                        if ui.color_edit_button_srgba(&mut color).changed() {
+                                            highlight.paragraph =
+                                                Rgb::new(color.r(), color.g(), color.b());
+                                            save_highlight = true;
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.label("Playback word");
+                                        let mut color = highlight.word.color32(1.0);
+                                        if ui.color_edit_button_srgba(&mut color).changed() {
+                                            highlight.word =
+                                                Rgb::new(color.r(), color.g(), color.b());
+                                            save_highlight = true;
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.label("Browse cursor");
+                                        let mut color = highlight.cursor.color32(1.0);
+                                        if ui.color_edit_button_srgba(&mut color).changed() {
+                                            highlight.cursor =
+                                                Rgb::new(color.r(), color.g(), color.b());
+                                            save_highlight = true;
+                                        }
+                                    });
+                                    let response = ui.add(
+                                        egui::Slider::new(&mut highlight.opacity, 0.05..=1.0)
+                                            .text("Opacity")
+                                            .custom_formatter(|value, _| {
+                                                format!("{:.0}%", value * 100.0)
+                                            }),
                                     );
+                                    if response.changed() {
+                                        save_highlight = true;
+                                    }
                                     ui.separator();
-                                }
-
-                                let ready = store.present() && !running;
-                                ui.label(format!("Model path: {}", store.root().display()));
-                                if ready {
-                                    ui.label("Kokoro model and voice assets are ready.");
-                                    ui.label(format!("License: {MODEL_LICENSE}"));
-                                    ui.hyperlink_to("License and provenance", MODEL_LICENSE_URL);
-                                } else {
+                                    ui.label("Preview");
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(360.0, 90.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        4.0,
+                                        highlight.paragraph_color(),
+                                    );
+                                    ui.painter().rect_filled(
+                                        egui::Rect::from_min_size(
+                                            rect.left_top() + egui::vec2(12.0, 12.0),
+                                            egui::vec2(150.0, 24.0),
+                                        ),
+                                        3.0,
+                                        highlight.word_color(),
+                                    );
+                                    ui.painter().rect_stroke(
+                                        egui::Rect::from_min_size(
+                                            rect.left_bottom() + egui::vec2(12.0, -48.0),
+                                            egui::vec2(180.0, 28.0),
+                                        ),
+                                        3.0,
+                                        egui::Stroke::new(2.0, highlight.cursor_color()),
+                                        egui::StrokeKind::Inside,
+                                    );
                                     ui.label(
+                                        "Colours and opacity apply immediately and persist across \
+                                     relaunch.",
+                                    );
+                                }
+                                SettingsTab::Model => {
+                                    let Some(store) = &store else {
+                                        ui.label("The app data directory is unavailable.");
+                                        return;
+                                    };
+
+                                    if !store.present() {
+                                        ui.colored_label(
+                                            egui::Color32::RED,
+                                            "Download the Kokoro model and voices before playing.",
+                                        );
+                                        ui.separator();
+                                    }
+
+                                    let ready = store.present() && !running;
+                                    ui.label(format!("Model path: {}", store.root().display()));
+                                    if ready {
+                                        ui.label("Kokoro model and voice assets are ready.");
+                                        ui.label(format!("License: {MODEL_LICENSE}"));
+                                        ui.hyperlink_to(
+                                            "License and provenance",
+                                            MODEL_LICENSE_URL,
+                                        );
+                                    } else {
+                                        ui.label(
                                         "Kokoro-82M ONNX (duration export) and the eight default \
                                          voice packs.",
                                     );
-                                    ui.hyperlink_to(
-                                        format!("License: {MODEL_LICENSE}"),
-                                        MODEL_LICENSE_URL,
-                                    );
-                                    ui.label(format!(
-                                        "Download size: {} (model {}, voices {})",
-                                        megabytes(total_size()),
-                                        megabytes(crate::model_assets::MODEL.size),
-                                        megabytes(total_size() - crate::model_assets::MODEL.size),
-                                    ));
-                                    ui.label("Nothing downloads until you choose Download.");
-
-                                    if let Some(job) = &job {
-                                        let progress = &job.progress;
-                                        let fraction = if progress.overall_total == 0 {
-                                            0.0
-                                        } else {
-                                            progress.overall_bytes as f32
-                                                / progress.overall_total as f32
-                                        };
-                                        ui.add(
-                                            egui::ProgressBar::new(fraction)
-                                                .show_percentage()
-                                                .text(format!(
-                                                    "{} of {}",
-                                                    megabytes(progress.overall_bytes),
-                                                    megabytes(if progress.overall_total == 0 {
-                                                        total_size()
-                                                    } else {
-                                                        progress.overall_total
-                                                    })
-                                                )),
+                                        ui.hyperlink_to(
+                                            format!("License: {MODEL_LICENSE}"),
+                                            MODEL_LICENSE_URL,
                                         );
+                                        ui.label(format!(
+                                            "Download size: {} (model {}, voices {})",
+                                            megabytes(total_size()),
+                                            megabytes(crate::model_assets::MODEL.size),
+                                            megabytes(
+                                                total_size() - crate::model_assets::MODEL.size
+                                            ),
+                                        ));
+                                        ui.label("Nothing downloads until you choose Download.");
 
-                                        if job.running {
-                                            ui.label(format!("Downloading {}", progress.asset));
-                                        }
-                                        if let Some(error) = &job.error {
-                                            ui.colored_label(egui::Color32::RED, error);
-                                        } else if job.finished {
-                                            ui.label(
+                                        if let Some(job) = &job {
+                                            let progress = &job.progress;
+                                            let fraction = if progress.overall_total == 0 {
+                                                0.0
+                                            } else {
+                                                progress.overall_bytes as f32
+                                                    / progress.overall_total as f32
+                                            };
+                                            ui.add(
+                                                egui::ProgressBar::new(fraction)
+                                                    .show_percentage()
+                                                    .text(format!(
+                                                        "{} of {}",
+                                                        megabytes(progress.overall_bytes),
+                                                        megabytes(if progress.overall_total == 0 {
+                                                            total_size()
+                                                        } else {
+                                                            progress.overall_total
+                                                        })
+                                                    )),
+                                            );
+
+                                            if job.running {
+                                                ui.label(format!("Downloading {}", progress.asset));
+                                            }
+                                            if let Some(error) = &job.error {
+                                                ui.colored_label(egui::Color32::RED, error);
+                                            } else if job.finished {
+                                                ui.label(
                                                 "Downloaded files verified against their pinned \
                                                  SHA-256.",
                                             );
+                                            }
+                                        }
+
+                                        if !running {
+                                            let label =
+                                                if job.as_ref().is_some_and(|job| job.finished) {
+                                                    "Download again"
+                                                } else {
+                                                    "Download"
+                                                };
+                                            if ui.button(label).clicked() {
+                                                start_download = true;
+                                            }
                                         }
                                     }
 
-                                    if !running {
-                                        let label = if job.as_ref().is_some_and(|job| job.finished)
-                                        {
-                                            "Download again"
-                                        } else {
-                                            "Download"
-                                        };
-                                        if ui.button(label).clicked() {
-                                            start_download = true;
-                                        }
-                                    }
-                                }
-
-                                ui.separator();
-                                ui.heading("Performance");
-                                ui.label(format!(
-                                    "Default: {default_threads} threads (physical cores minus \
+                                    ui.separator();
+                                    ui.heading("Performance");
+                                    ui.label(format!(
+                                        "Default: {default_threads} threads (physical cores minus \
                                      one for the UI and audio)."
-                                ));
-                                let presets = [25, 50, 75, 100]
-                                    .map(|percent| (percent, thread_preset_count(default_threads, percent)));
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label("Presets:");
-                                    for (percent, count) in presets {
-                                        if ui
-                                            .selectable_label(
-                                                threads == count,
-                                                format!("{percent}% — {count} threads"),
+                                    ));
+                                    let presets = [25, 50, 75, 100].map(|percent| {
+                                        (percent, thread_preset_count(default_threads, percent))
+                                    });
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label("Presets:");
+                                        for (percent, count) in presets {
+                                            if ui
+                                                .selectable_label(
+                                                    threads == count,
+                                                    format!("{percent}% — {count} threads"),
+                                                )
+                                                .clicked()
+                                            {
+                                                threads = count;
+                                                save_threads = true;
+                                            }
+                                        }
+                                    });
+                                    ui.collapsing("Advanced", |ui| {
+                                        let mut custom_threads = threads.clamp(1, default_threads);
+                                        ui.label(format!(
+                                            "Custom override (1–{default_threads} threads):"
+                                        ));
+                                        let changed = ui
+                                            .add(
+                                                egui::Slider::new(
+                                                    &mut custom_threads,
+                                                    1..=default_threads,
+                                                )
+                                                .text("threads"),
                                             )
-                                            .clicked()
-                                        {
-                                            threads = count;
+                                            .changed();
+                                        if changed {
+                                            threads = custom_threads;
                                             save_threads = true;
                                         }
-                                    }
-                                });
-                                ui.collapsing("Advanced", |ui| {
-                                    let mut custom_threads =
-                                        threads.clamp(1, default_threads);
+                                    });
+                                    let custom =
+                                        !presets.iter().any(|(_, count)| *count == threads);
                                     ui.label(format!(
-                                        "Custom override (1–{default_threads} threads):"
-                                    ));
-                                    let changed = ui
-                                        .add(
-                                            egui::Slider::new(
-                                                &mut custom_threads,
-                                                1..=default_threads,
-                                            )
-                                            .text("threads"),
-                                        )
-                                        .changed();
-                                    if changed {
-                                        threads = custom_threads;
-                                        save_threads = true;
-                                    }
-                                });
-                                let custom = !presets.iter().any(|(_, count)| *count == threads);
-                                ui.label(format!(
                                     "Configured: {threads} threads{}; default: {default_threads}.",
                                     if custom { " (custom)" } else { "" }
                                 ));
-                                if let Some(active) = active_threads {
-                                    ui.label(format!("Active in this session: {active} threads"));
-                                } else {
-                                    ui.label("Active in this session: model not loaded");
-                                }
-                                if active_threads.is_some() {
-                                    ui.label(
+                                    if let Some(active) = active_threads {
+                                        ui.label(format!(
+                                            "Active in this session: {active} threads"
+                                        ));
+                                    } else {
+                                        ui.label("Active in this session: model not loaded");
+                                    }
+                                    if active_threads.is_some() {
+                                        ui.label(
                                         "A thread change applies the next time the model loads.",
                                     );
-                                }
+                                    }
 
-                                if ready && ui.button("Close").clicked() {
-                                    close = true;
+                                    if ready && ui.button("Close").clicked() {
+                                        close = true;
+                                    }
                                 }
-                            }
-                        }
+                            });
                     });
                 });
             });
@@ -4521,6 +4535,27 @@ fn popup_centre(state: PopupPlacement, open_now: bool, rerun: bool) -> (bool, Po
     )
 }
 
+/// The shared outer size of every popup: 760×560, clamped to the content area
+/// so small screens still fit.
+const POPUP_SIZE: egui::Vec2 = egui::vec2(760.0, 560.0);
+
+fn popup_size(ctx: &egui::Context) -> egui::Vec2 {
+    let content = ctx.content_rect().size();
+    egui::vec2(POPUP_SIZE.x.min(content.x), POPUP_SIZE.y.min(content.y))
+}
+
+/// Applies the shared popup size to a window builder.
+fn sized_window<'a>(window: egui::Window<'a>, ctx: &egui::Context) -> egui::Window<'a> {
+    window.resizable(false).fixed_size(popup_size(ctx))
+}
+
+/// Pins a popup body to the space the fixed window gives it, so short content
+/// does not shrink the window below the shared size.
+fn popup_body(ui: &mut egui::Ui) {
+    let available = ui.available_size();
+    ui.set_min_size(egui::vec2(available.x.max(1.0), available.y.max(1.0)));
+}
+
 /// Applies the first-open centre position to a window builder. The pivot is
 /// always CENTER_CENTER so the position egui remembers for the session is the
 /// window centre; only the first open sets an explicit position.
@@ -4529,7 +4564,7 @@ fn centred_window<'a>(
     centre: bool,
     ctx: &egui::Context,
 ) -> egui::Window<'a> {
-    let window = window.pivot(egui::Align2::CENTER_CENTER);
+    let window = sized_window(window, ctx).pivot(egui::Align2::CENTER_CENTER);
     if centre {
         window.current_pos(ctx.content_rect().center())
     } else {
@@ -5662,9 +5697,8 @@ impl ReaderApp {
         }
         centred_window(egui::Window::new("About"), centre, ctx)
             .open(&mut self.show_about)
-            .resizable(false)
-            .default_width(480.0)
             .show(ctx, |ui| {
+                popup_body(ui);
                 ui.heading("listentomyhomework");
                 ui.label(format!("Version {} · GPL-3.0-or-later", about::APP_VERSION));
                 ui.separator();
@@ -5718,10 +5752,8 @@ impl ReaderApp {
 
         centred_window(egui::Window::new("Licenses and notices"), centre, ctx)
             .open(&mut open)
-            .resizable(true)
-            .default_width(720.0)
-            .default_height(560.0)
             .show(ctx, |ui| {
+                popup_body(ui);
                 ui.horizontal(|ui| {
                     for (candidate, label) in [
                         (LicenseView::Application, "Application"),
@@ -6532,6 +6564,66 @@ mod tests {
                 None => println!("{name}: no window shown"),
             }
         }
+    }
+
+    #[test]
+    fn every_popup_opens_at_the_shared_size() {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1600.0, 1000.0),
+            )),
+            ..Default::default()
+        };
+        for tab in [
+            SettingsTab::Keybinds,
+            SettingsTab::Help,
+            SettingsTab::Playback,
+            SettingsTab::Highlights,
+            SettingsTab::Model,
+        ] {
+            let ctx = egui::Context::default();
+            let mut app = ReaderApp {
+                show_settings: true,
+                settings_tab: tab,
+                ..ReaderApp::default()
+            };
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(input.clone(), |ui| app.settings_window(ui.ctx()));
+                output.textures_delta.clear();
+            }
+            let size = ctx
+                .memory(|memory| {
+                    memory.layer_ids().find_map(|layer| {
+                        (layer.order == egui::Order::Middle)
+                            .then(|| memory.area_rect(layer.id))
+                            .flatten()
+                    })
+                })
+                .expect("the Settings window is remembered")
+                .size();
+            assert_eq!(size, POPUP_SIZE, "a Settings tab is not the standard size");
+        }
+        let ctx = egui::Context::default();
+        let mut app = ReaderApp {
+            show_about: true,
+            ..ReaderApp::default()
+        };
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(input.clone(), |ui| app.about_window(ui.ctx()));
+            output.textures_delta.clear();
+        }
+        let size = ctx
+            .memory(|memory| {
+                memory.layer_ids().find_map(|layer| {
+                    (layer.order == egui::Order::Middle)
+                        .then(|| memory.area_rect(layer.id))
+                        .flatten()
+                })
+            })
+            .expect("the About window is remembered")
+            .size();
+        assert_eq!(size, POPUP_SIZE, "About is not the standard size");
     }
 
     #[test]
