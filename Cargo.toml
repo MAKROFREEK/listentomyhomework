@@ -25,3 +25,9 @@ ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 hound = "3.5.1"
+
+# Asset verification hashes the 326 MB model on every load. Unoptimized sha2
+# turns that into ~14 s in the debug build, so keep just this crate optimized
+# while the app itself stays debuggable.
+[profile.dev.package.sha2]
+opt-level = 3
