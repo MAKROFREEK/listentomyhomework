@@ -1,4 +1,4 @@
-use listentomyhomework::g2p::{phoneme_tokens, token_id, EnglishG2p, G2p};
+use listentomyhomework::g2p::{EnglishG2p, G2p, phoneme_tokens, token_id};
 
 fn fixtures() -> Vec<(String, String)> {
     let value: serde_json::Value = serde_json::from_str(include_str!("fixtures/g2p.json")).unwrap();

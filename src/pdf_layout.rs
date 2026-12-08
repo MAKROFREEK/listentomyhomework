@@ -366,7 +366,12 @@ impl LineGroup {
 
     fn recompute(&mut self) {
         self.baseline = median(self.members.iter().map(|(_, item)| item.origin_y).collect());
-        self.font_size = median(self.members.iter().map(|(_, item)| item.font_size).collect());
+        self.font_size = median(
+            self.members
+                .iter()
+                .map(|(_, item)| item.font_size)
+                .collect(),
+        );
         self.left = self
             .members
             .iter()
