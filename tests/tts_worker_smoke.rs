@@ -17,6 +17,7 @@ fn a_real_block_is_synthesized_cached_and_replayed() {
         "The quick brown fox jumps over the lazy dog.",
         "af_alloy",
         100,
+        "",
     );
 
     let started = Instant::now();
@@ -52,6 +53,7 @@ fn a_real_block_is_synthesized_cached_and_replayed() {
             "The quick brown fox jumps over the lazy dog.",
             DEFAULT_VOICE_BLEND,
             100,
+            "",
         ))
         .wait()
         .unwrap();
@@ -67,6 +69,7 @@ fn a_real_block_is_synthesized_cached_and_replayed() {
             &long,
             "af_heart",
             100,
+            "",
         ))
         .wait()
         .unwrap();

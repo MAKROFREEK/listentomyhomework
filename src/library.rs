@@ -68,6 +68,7 @@ pub const INFERENCE_THREADS_KEY: &str = "inference_threads";
 pub const VOICE_KEY: &str = "voice";
 pub const SPEED_KEY: &str = "speed_percent";
 pub const VOLUME_KEY: &str = "volume";
+pub const PRONUNCIATIONS_KEY: &str = "pronunciations";
 
 const MIGRATIONS: &[&str] = &[
     r#"
@@ -369,6 +370,16 @@ impl Library {
         self.set_setting(INFERENCE_THREADS_KEY, &threads.to_string())
     }
 
+    /// The pronunciation editor text. `None` until the reader saves a map;
+    /// an empty string is a deliberately cleared map.
+    pub fn pronunciations(&self) -> Result<Option<String>> {
+        self.setting(PRONUNCIATIONS_KEY)
+    }
+
+    pub fn set_pronunciations(&self, text: &str) -> Result<()> {
+        self.set_setting(PRONUNCIATIONS_KEY, text)
+    }
+
     pub fn keybinds(&self) -> Result<Vec<(String, String)>> {
         let mut statement = self
             .conn
@@ -516,6 +527,26 @@ mod tests {
             library.keybinds().unwrap(),
             [("quit".to_owned(), "Ctrl+Q".to_owned())]
         );
+
+        drop(library);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pronunciation_setting_round_trips_and_clears() {
+        let (dir, path) = temp_db("pronunciations");
+        let library = Library::open(&path).unwrap();
+
+        assert_eq!(library.pronunciations().unwrap(), None);
+        library
+            .set_pronunciations("nastenka = Nah-STEN-kuh")
+            .unwrap();
+        assert_eq!(
+            library.pronunciations().unwrap().as_deref(),
+            Some("nastenka = Nah-STEN-kuh")
+        );
+        library.set_pronunciations("").unwrap();
+        assert_eq!(library.pronunciations().unwrap().as_deref(), Some(""));
 
         drop(library);
         fs::remove_dir_all(dir).unwrap();

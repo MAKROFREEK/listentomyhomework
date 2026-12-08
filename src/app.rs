@@ -24,6 +24,7 @@ use crate::pdf_reader::{PdfReaderDocument, ReaderPage};
 use crate::perf::{PerfAction, PerfRun};
 use crate::playback::PlaybackPosition;
 use crate::playback_session::{PlaybackBlock, PlaybackPlayer, StartTarget};
+use crate::pronunciation::{ParseError, PronunciationMap};
 use crate::reading::{ReadingState, word_ranges};
 use crate::search::SearchState;
 use crate::selection::{TextPosition, TextSelection};
@@ -355,6 +356,7 @@ enum SettingsTab {
     Keybinds,
     Help,
     Playback,
+    Pronunciation,
     Highlights,
     Model,
 }
@@ -431,6 +433,16 @@ pub struct ReaderApp {
     settings_speed_percent: Option<u16>,
     voice: String,
     voice_blend_input: String,
+    /// Parsed name overrides. Empty when the setting is missing or invalid.
+    pronunciations: PronunciationMap,
+    /// Stored editor text; also the baseline for the Save-enabled check.
+    pronunciation_text: String,
+    /// Editor draft while Settings is open. Discarded when Settings closes.
+    settings_pronunciation: Option<String>,
+    /// Inline editor errors; cleared only by a successful save.
+    pronunciation_error: Option<String>,
+    /// True when a saved map differs from the one the live player uses.
+    pronunciation_stale: bool,
     highlight: HighlightSettings,
     inference_threads: Option<usize>,
     active_threads: Option<usize>,
@@ -499,6 +511,11 @@ impl Default for ReaderApp {
             settings_speed_percent: None,
             voice: DEFAULT_VOICE_BLEND.to_owned(),
             voice_blend_input: String::new(),
+            pronunciations: PronunciationMap::default(),
+            pronunciation_text: String::new(),
+            settings_pronunciation: None,
+            pronunciation_error: None,
+            pronunciation_stale: false,
             highlight: HighlightSettings::default(),
             inference_threads: None,
             active_threads: None,
@@ -645,6 +662,24 @@ impl ReaderApp {
                     self.speed_percent = speed;
                 }
             }
+            Ok(None) => {}
+            Err(error) => self.error = Some(format!("Cannot read settings: {error}")),
+        }
+        match library.pronunciations() {
+            Ok(Some(text)) => match PronunciationMap::parse(&text) {
+                Ok((map, normalized)) => {
+                    self.pronunciations = map;
+                    self.pronunciation_text = normalized;
+                }
+                Err(errors) => {
+                    self.pronunciation_text = text;
+                    self.pronunciation_error = Some(join_parse_errors(&errors));
+                    let first = errors.first().map_or_else(String::new, ToString::to_string);
+                    self.error = Some(format!(
+                        "Pronunciation map is invalid; names fall back to spelling. {first}"
+                    ));
+                }
+            },
             Ok(None) => {}
             Err(error) => self.error = Some(format!("Cannot read settings: {error}")),
         }
@@ -1473,6 +1508,10 @@ impl ReaderApp {
     }
 
     fn ensure_player(&mut self) -> Option<&mut PlaybackPlayer> {
+        if self.pronunciation_stale {
+            self.player = None;
+            self.pronunciation_stale = false;
+        }
         if self.player.is_some() {
             return self.player.as_mut();
         }
@@ -1501,13 +1540,14 @@ impl ReaderApp {
             }
         };
         output.set_volume(self.volume);
-        let synthesizer = match KokoroSynthesizer::from_data_with_threads(&data, threads) {
-            Ok(synthesizer) => synthesizer,
-            Err(error) => {
-                self.error = Some(error.to_string());
-                return None;
-            }
-        };
+        let synthesizer =
+            match KokoroSynthesizer::from_data_with_threads(&data, threads, &self.pronunciations) {
+                Ok(synthesizer) => synthesizer,
+                Err(error) => {
+                    self.error = Some(error.to_string());
+                    return None;
+                }
+            };
         self.active_threads = Some(threads);
         let worker = TtsWorker::spawn(synthesizer, AudioCache::from_app_data(&data));
 
@@ -1557,8 +1597,16 @@ impl ReaderApp {
 
         let speed_percent = self.speed_percent;
         let voice = self.voice.clone();
+        let pronunciations = self.pronunciations.digest();
         if let Some(player) = self.ensure_player() {
-            player.start(&content_hash, schedule, target, &voice, speed_percent);
+            player.start(
+                &content_hash,
+                schedule,
+                target,
+                &voice,
+                speed_percent,
+                &pronunciations,
+            );
             self.audio_follow = true;
             self.follow_suspended = false;
             self.reveal = None;
@@ -1601,6 +1649,7 @@ impl ReaderApp {
         self.contents_active = None;
         self.show_settings = false;
         self.settings_speed_percent = None;
+        self.settings_pronunciation = None;
         self.capturing = None;
         self.keybind_error = None;
         self.search.close();
@@ -1742,11 +1791,16 @@ impl ReaderApp {
     fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.show_settings {
             self.settings_speed_percent = None;
+            self.settings_pronunciation = None;
             return;
         }
         let draft_speed = *self
             .settings_speed_percent
             .get_or_insert(self.speed_percent);
+        let mut pronunciation_text = self
+            .settings_pronunciation
+            .get_or_insert_with(|| self.pronunciation_text.clone())
+            .clone();
 
         let mut open = true;
         let mut close = false;
@@ -1764,6 +1818,7 @@ impl ReaderApp {
         let mut save_threads = false;
         let mut save_playback = false;
         let mut apply_speed = false;
+        let mut save_pronunciation = false;
         let mut clear_cache = false;
         let mut highlight = self.highlight;
         let mut save_highlight = false;
@@ -1806,6 +1861,7 @@ impl ReaderApp {
                             (SettingsTab::Keybinds, "Keybinds"),
                             (SettingsTab::Help, "Help"),
                             (SettingsTab::Playback, "Playback"),
+                            (SettingsTab::Pronunciation, "Pronunciation"),
                             (SettingsTab::Highlights, "Highlights"),
                             (SettingsTab::Model, "Model"),
                         ] {
@@ -1877,6 +1933,11 @@ impl ReaderApp {
                                         "Move with j and k for paragraphs, w and b for words, \
                                          g and G for the start and end. Use the mouse wheel or \
                                          the scrollbar to scroll.",
+                                    );
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        "Map unfamiliar names under Settings > Pronunciation so \
+                                         they are spoken instead of spelled.",
                                     );
                                     ui.add_space(8.0);
                                     ui.label(
@@ -2013,6 +2074,48 @@ impl ReaderApp {
                                         "Inference threads: {threads} configured, model not loaded"
                                     ));
                                     }
+                                }
+                                SettingsTab::Pronunciation => {
+                                    ui.heading("Pronunciation");
+                                    ui.label(
+                                        "A name the dictionary does not know is spelled letter by \
+                                         letter. Map it to a friendly respelling to speak it.",
+                                    );
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut pronunciation_text)
+                                            .desired_rows(8)
+                                            .hint_text("nastenka = Nah-STEN-kuh")
+                                            .code_editor(),
+                                    );
+                                    ui.label(
+                                        "One `name = respelling` per line. Syllables split on `-`; \
+                                         an uppercase letter marks the stressed syllable (a \
+                                         name's leading capital is ignored), and the first \
+                                         syllable is stressed when none is marked.",
+                                    );
+                                    ui.label(
+                                        "Vowels: a ah air ar aw ay e ee eer er eye i o oh oo oor or \
+                                         ow oy u uh ur. Consonants: b ch d dh f g h j k l m n ng p r \
+                                         s sh t th v w y z zh. Example: Nah-STEN-kuh gives \
+                                         nɑˈstɛnkə.",
+                                    );
+                                    ui.label(
+                                        "A mapped name also overrides its capitalized dictionary \
+                                         form, so `march` changes `March` too.",
+                                    );
+                                    if let Some(error) = &self.pronunciation_error {
+                                        ui.colored_label(egui::Color32::RED, error);
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            pronunciation_text != self.pronunciation_text,
+                                            egui::Button::new("Save"),
+                                        )
+                                        .clicked()
+                                    {
+                                        save_pronunciation = true;
+                                    }
+                                    ui.label("A saved change applies from the next playback.");
                                 }
                                 SettingsTab::Highlights => {
                                     ui.heading("Overlay colours");
@@ -2272,6 +2375,39 @@ impl ReaderApp {
             }
             self.save_preferences();
         }
+        if save_pronunciation {
+            match PronunciationMap::parse(&pronunciation_text) {
+                Ok((map, normalized)) => {
+                    let digest_changed = map.digest() != self.pronunciations.digest();
+                    let saved = self
+                        .library
+                        .as_ref()
+                        .map_or(Ok(()), |library| library.set_pronunciations(&normalized));
+                    match saved {
+                        Ok(()) => {
+                            self.pronunciations = map;
+                            self.pronunciation_text = normalized.clone();
+                            pronunciation_text = normalized;
+                            self.pronunciation_error = None;
+                            if digest_changed && self.player.is_some() {
+                                self.pronunciation_stale = true;
+                                self.notice = Some(
+                                    "Pronunciation changes apply from the next playback."
+                                        .to_owned(),
+                                );
+                            }
+                        }
+                        Err(error) => {
+                            self.error = Some(format!("Cannot save pronunciations: {error}"));
+                        }
+                    }
+                }
+                Err(errors) => {
+                    self.pronunciation_error = Some(join_parse_errors(&errors));
+                }
+            }
+        }
+        self.settings_pronunciation = self.show_settings.then_some(pronunciation_text);
         self.settings_speed_percent = self.show_settings.then_some(speed);
         if save_highlight {
             self.highlight = highlight;
@@ -5014,6 +5150,14 @@ fn pending_speed(draft: u16, applied: u16) -> Option<u16> {
     (draft != applied).then_some(draft)
 }
 
+fn join_parse_errors(errors: &[ParseError]) -> String {
+    errors
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Rounds a percentage of the usable thread pool, never below one thread.
 fn thread_preset_count(default_threads: usize, percent: usize) -> usize {
     ((default_threads * percent + 50) / 100).max(1)
@@ -5509,6 +5653,7 @@ impl eframe::App for ReaderApp {
                 if self.show_settings && self.settings_tab == SettingsTab::Help {
                     self.show_settings = false;
                     self.settings_speed_percent = None;
+                    self.settings_pronunciation = None;
                     self.capturing = None;
                     self.keybind_error = None;
                 } else {

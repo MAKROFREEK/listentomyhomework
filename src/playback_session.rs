@@ -63,6 +63,8 @@ pub struct PlaybackPlayer {
     content_hash: String,
     voice: String,
     speed_percent: u16,
+    /// Digest of the pronunciation overrides the synthesizer was built with.
+    pronunciations: String,
     jobs: BTreeMap<usize, TtsJob>,
     timeline: Timeline,
     queued: VecDeque<QueuedBlock>,
@@ -110,6 +112,7 @@ impl PlaybackPlayer {
             content_hash: String::new(),
             voice: String::new(),
             speed_percent: 100,
+            pronunciations: String::new(),
             jobs: BTreeMap::new(),
             timeline: Timeline::new(),
             queued: VecDeque::new(),
@@ -135,6 +138,7 @@ impl PlaybackPlayer {
         target: StartTarget,
         voice: &str,
         speed_percent: u16,
+        pronunciations: &str,
     ) {
         self.cancel_jobs();
         let Some(start) = find_start_block(&schedule, target) else {
@@ -152,6 +156,7 @@ impl PlaybackPlayer {
         self.content_hash = content_hash.to_owned();
         self.voice = voice.to_owned();
         self.speed_percent = speed_percent;
+        self.pronunciations = pronunciations.to_owned();
         self.rewind(start, 0.0, target.source, false);
     }
 
@@ -391,6 +396,7 @@ impl PlaybackPlayer {
                 &block.text,
                 &self.voice,
                 self.speed_percent,
+                &self.pronunciations,
             ));
             self.jobs.insert(index, job);
         }
