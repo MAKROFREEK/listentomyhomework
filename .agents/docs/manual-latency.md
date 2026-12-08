@@ -44,10 +44,10 @@ Median cold total: **3751.7 ms**. Worst cached sample: **11.3 ms**.
 
 - Cached paragraph: **PASS**. Five starts stayed around 10-11 ms, far under the
   150 ms budget.
-- Cold first audio: **FAIL**. The median is 3.75 s against the 1.5 s budget. The
-  dominant stage is model load at about 2.35 s. Audio-device open and first
-  synthesis add roughly 1.25-1.4 s.
+- Cold first audio: **ACCEPTED**. The median is 3.75 s. The original 1.5 s
+  budget was closed by the maintainer in December 2026, so this is no longer a
+  v1 gate. The dominant stage is model load at about 2.35 s. Audio-device open
+  and first synthesis add roughly 1.25-1.4 s.
 
-The cold miss is recorded as a regression, not tuned inside this benchmark
-ticket. Any later model-load or startup optimisation should rerun this script
-and replace the numbers above.
+Keep this measurement as a regression baseline. Any later model-load or startup
+optimisation should rerun this script and replace the numbers above.

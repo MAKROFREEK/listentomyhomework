@@ -81,7 +81,7 @@ Rust, local-first, PDF/EPUB/MD/TXT GUI reader with Kokoro TTS, faithful paragrap
 
 ## Audio Pipeline / Performance
 - Per-block audio: 24 kHz mono FLAC on disk (or equivalent lossless/internal; final choice may optimize). Decode to PCM for output.
-- **Startup latency targets**: first audio <= 1.5s cold, <150ms when paragraph cached.
+- **Startup latency targets**: first audio <150ms when paragraph cached. Cold first audio is not a v1 budget; measure it for regressions.
 - **Playback readiness**: wait for 400 ms decoded audio before starting.
 - **Generation window**: generate 6 blocks ahead; keep 2 decoded ahead; refill when under 2. Tune by measurement.
 - **Seek**: cancels generation past target, prioritizes target block.
@@ -92,7 +92,7 @@ Rust, local-first, PDF/EPUB/MD/TXT GUI reader with Kokoro TTS, faithful paragrap
 Measured on baseline CPU class: 8-core x86-64 (no AVX-512 assumption, Linux).
 - Cold start < 300 ms.
 - First PDF page visible < 1.5 s for 100 MB file.
-- First audio <= 1.5 s cold, < 150 ms cached paragraph.
+- First audio < 150 ms cached paragraph. Cold first audio was relaxed from the original 1.5 s budget in December 2026; keep measuring it.
 - Kokoro throughput >= 2x real-time factor on baseline hardware.
 - 60 fps scroll/zoom.
 - Steady-state RSS < 2.0 GB with model loaded.

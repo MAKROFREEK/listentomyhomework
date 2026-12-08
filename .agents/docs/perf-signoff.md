@@ -28,18 +28,20 @@ certification.
 | Sustained synthesis | 5.57x–5.66x real-time, 7 threads | >= 2x | PASS | `tests/throughput.rs`, this sign-off |
 | Steady-state RSS with model | 1645.9 MB peak, cold-cache playback | < 2.0 GB | PASS | `.agents/handoff.md` ticket 37 run |
 | Cached paragraph start | 11.3 ms worst | < 150 ms | PASS | `.agents/handoff.md` ticket 34 run |
-| Cold first audio | 3.75 s median | < 1.5 s | **FAIL** | `.agents/handoff.md` ticket 34 run |
+| Cold first audio | 3.75 s median | no longer a v1 budget | ACCEPTED | `.agents/handoff.md` ticket 34 run |
 
 The first cold-start invocation after a fresh login took 5002.0 ms while the
 dynamic loader and shader cache warmed. After the release rebuild the next four
 runs were 185.6–253.1 ms; the budget applies to a normal relaunch, so the warm
 figures are reported and the cold-cache run is noted separately.
 
-## Budget misses
+## Accepted exceptions
 
-Cold first audio is the only miss: 3.75 s median against the 1.5 s budget.
-Model loading accounts for about 2.35 s. The follow-up is ticket
-`.agents/issues/listentomyhomework/issues/68-cold-audio-latency.md`.
+Cold first audio measured 3.75 s median against the original 1.5 s budget.
+The maintainer closed that requirement in December 2026: the latency is fast
+enough for v1, so it is an accepted measurement rather than a miss. Model
+loading accounts for about 2.35 s. Keep measuring it so later work can detect
+regressions; cold-audio latency is still a tuning target, not a release gate.
 
 ## Reproduction
 
