@@ -78,6 +78,7 @@ tar -C "$output" -czf "$archive" "$name"
   cd "$output"
   sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256"
 )
+rm -rf "$stage"
 
 echo "package: $archive"
 echo "checksum: $archive.sha256"
