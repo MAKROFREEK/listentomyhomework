@@ -19,7 +19,7 @@ Open **Menu > About**.
    - Model: `Kokoro-82M (OpenReader ONNX export)`
    - Source: `richardr1126/Kokoro-82M-OpenReader`
    - Model pin: `d81c0d8e89a7…`
-   - ONNX Runtime: `1.22.0 (ort 2.0.0-rc.15)`
+   - ONNX Runtime: `1.31.0 (ort 2.0.0-rc.15)`
    - PDFium: `158.0.8125.0 (chromium/8125)`
 
 ## Licenses and notices

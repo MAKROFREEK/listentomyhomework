@@ -67,9 +67,9 @@ The OpenReader export scripts are BSD-3-Clause; see the upstream
 
 ## Build-time runtime
 
-`ort` 2.0.0-rc.15 downloads the ONNX Runtime 1.22.0 CPU binaries at build time
-from the `ort` project's pinned release. Packaging copies the dynamic library
-beside the executable. ONNX Runtime is MIT-licensed.
+`ort` 2.0.0-rc.15 downloads the ONNX Runtime 1.31.0 CPU binaries at build time
+from the `ort` project's pinned release. The static library is linked into the
+executable. ONNX Runtime is MIT-licensed.
 
 ## Attribution
 

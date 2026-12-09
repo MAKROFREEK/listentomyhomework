@@ -11,7 +11,9 @@ permissions:
 
 jobs:
   package:
-    runs-on: ubuntu-22.04
+    # The prebuilt static ONNX Runtime needs glibc 2.38 and GCC 12 symbols, so
+    # ubuntu-22.04 (glibc 2.35, GCC 11) cannot link the release binary.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -21,7 +23,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config \
-            libasound2-dev libxkbcommon-dev libwayland-dev \
+            libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev \
             libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxinerama-dev \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri xvfb
 

@@ -55,7 +55,7 @@ version: $version
 commit: $commit
 platform: linux-x86_64
 license: GPL-3.0-or-later
-onnxruntime: 1.22.0 (statically linked)
+onnxruntime: 1.31.0 (statically linked)
 pdfium: 158.0.8125.0
 EOF
 

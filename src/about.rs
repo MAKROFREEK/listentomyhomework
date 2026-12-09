@@ -7,7 +7,7 @@ pub const MODEL_SOURCE: &str = "richardr1126/Kokoro-82M-OpenReader";
 
 /// ONNX Runtime binary linked through `ort` 2.0.0-rc.15. Keep this in step
 /// with the `ort` build configuration and `THIRD_PARTY_NOTICES.md`.
-pub const ONNX_RUNTIME_VERSION: &str = "1.22.0";
+pub const ONNX_RUNTIME_VERSION: &str = "1.31.0";
 pub const ORT_VERSION: &str = "2.0.0-rc.15";
 
 /// Prebuilt runtime installed by `scripts/install-pdfium.sh`.

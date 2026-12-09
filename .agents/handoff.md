@@ -37,14 +37,15 @@ manual or interactive check as passed unless the user reports the result.
 
 Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 01, 02, 03, 05, 07–09, 16–48, 54, 57, 60, 61, and 69 are resolved. Tickets 49, 50, 53, 55, 56, 58, 59, 64, 66, and 67 are resolved after the user's 2026-12-05 manual run: EPUB read-aloud, chapter navigation, bookmarks, highlight settings, playback settings, re-link, error states, cursor follow, the reference layout, and all five ticket 67 checks passed. Ticket 67's implementation is `505d247`, so tickets 62 and 63 are unblocked.
 Tickets 51 and 52 are resolved. Ticket 52's `n`/`N` navigation was fixed in `01fae7d` and confirmed. Ticket 51's drag selection passed; `Ctrl+C` needed both the `Event::Copy` path in `01fae7d` and eframe's `clipboard` feature in `80bfb47`, which was missing and kept copies in an in-process buffer. The user confirmed external paste works on 2026-12-05.
-Ticket 62 is claimed in `019a05c`. `scripts/package-linux.sh` produces a 34 MB
+Ticket 62 is resolved. `scripts/package-linux.sh` produces a 34 MB
 `listentomyhomework-<version>-linux-x86_64.tar.gz` with the release binary,
 bundled pinned PDFium, `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `VERSION`. ONNX
-Runtime 1.22.0 is statically linked through `ort`. `scripts/smoke-linux-package.sh`
-extracts and launches it under `xvfb`; local first frame was 259.9 ms with the
-model unloaded. `.github/workflows/linux-package.yml` builds, packages,
-smoke-tests, uploads, and attaches the release artifact on `v*` tags. The
-workflow is unrun because the repository has no remote.
+Runtime 1.31.0 is statically linked through `ort`. `scripts/smoke-linux-package.sh`
+extracts and launches it under `xvfb`. Run 48212549705 passed on a clean
+`ubuntu-24.04` runner: first frame 5416.9 ms, model unloaded, no missing
+libraries. The package needs glibc 2.39 (Ubuntu 24.04) or newer.
+`.github/workflows/linux-package.yml` builds, packages, smoke-tests, uploads,
+and attaches the release artifact on `v*` tags.
 
 Ticket 65's parser half landed in `505d247`; only visual heading weight and list chrome remain. Ticket 65 is still claimed. Ticket 60 is resolved by automated cache-integrity tests. Ticket 61 is resolved by `.agents/docs/perf-signoff.md`, and its one budget miss is filed as ticket 68. `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build`, and `cargo build --release` are clean.
 
@@ -525,7 +526,7 @@ exit code before changing the recents path. Continue with ticket 55.
 - Viewport follow uses `follow_scroll`: visible outlines do not move the view; an out-of-frame outline advances one viewport page and lands near the top when moving down or bottom when moving up. It tracks the browse cursor, never the spoken word.
 - `0`/`$` use `line_edge_word` for text/EPUB galleys and source-box vertical overlap with `PdfLine` for PDFs. Scanned PDF pages are no-ops. Reset zoom is `Ctrl+0`; bare `0` is line start.
 - `KokoroSynthesizer` splits text above the 510-row voice limit at a word boundary, then concatenates waveform and timing with sample/source offsets. Do not reintroduce a hard error at that limit.
-- `about::APPLICATION_LICENSE` and `about::THIRD_PARTY_NOTICES` embed the top-level files with `include_str!`; the About window also shows the pinned model SHA-256 prefix and the ONNX Runtime 1.22.0 / PDFium 158.0.8125.0 versions. Keep those constants in step with `Cargo.lock`, `scripts/install-pdfium.sh`, and `THIRD_PARTY_NOTICES.md` when a runtime moves.
+- `about::APPLICATION_LICENSE` and `about::THIRD_PARTY_NOTICES` embed the top-level files with `include_str!`; the About window also shows the pinned model SHA-256 prefix and the ONNX Runtime 1.31.0 / PDFium 158.0.8125.0 versions. Keep those constants in step with `Cargo.lock`, `scripts/install-pdfium.sh`, and `THIRD_PARTY_NOTICES.md` when a runtime moves.
 - The About window opens the Licenses and notices window; its text tabs use selectable monospace labels inside a 480 px scroll area. PDFium and Kokoro full license text stays upstream, linked from their tabs.
 - Library schema version 2 adds `document_hash`, `paragraph_key`, `char_offset`, and `snippet` to `bookmarks`. Existing rows migrate with empty anchors and resolve through the ordinal as `approx` until rewritten.
 - `bookmark::resolve` never guesses across a changed document silently. Exact requires both the stored document hash and paragraph key; a key match is `Rekeyed`, an in-range ordinal is `Approximate`, and a missing file is `Unavailable`.
@@ -537,7 +538,7 @@ exit code before changing the recents path. Continue with ticket 55.
 - Settings tabs are Keybinds, Help, Playback, Highlights, and Model. Playback persists `voice` and `speed_percent`; the RTF row reads the worker's most recent cache-miss synthesis.
 - `TtsWorker::real_time_factor` is measured around synthesis plus FLAC encode on a cache miss; cache hits do not update it. A running player exposes it through `PlaybackPlayer::real_time_factor`.
 
-- Linux packaging ships a tarball, not an AppImage. `ort` links ONNX Runtime 1.22.0 statically into the binary; PDFium 158.0.8125.0 is the only bundled shared library. Keep `libpdfium.so` beside the executable so `pdf::library_candidates` finds it. The package smoke uses `LISTENTOMYHOMEWORK_STARTUP_TRACE=1` and must see `startup first-frame:`.
+- Linux packaging ships a tarball, not an AppImage. `ort` links ONNX Runtime 1.31.0 statically into the binary; PDFium 158.0.8125.0 is the only bundled shared library. Keep `libpdfium.so` beside the executable so `pdf::library_candidates` finds it. The package smoke uses `LISTENTOMYHOMEWORK_STARTUP_TRACE=1` and must see `startup first-frame:`. Build on `ubuntu-24.04` or newer; the static ORT cannot link on `ubuntu-22.04`.
 
 - The app chrome is always dark (`#111111` surround, `#171717` panels); the page card follows the reading theme (`#ffffff` light, `#1c1c1c` dark). `page_style` owns page, text, rule, code, and quote colours, and `page_geometry` owns the 80% card / 72% measure.
 - Reader text uses the embedded Liberation Serif `reader-serif` family; headings use `reader-serif-bold`. The four OTFs and the OFL license live in `assets/fonts/` and ship inside the binary; packaging also copies the OFL text.
