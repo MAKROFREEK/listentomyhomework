@@ -34,6 +34,11 @@ use crate::tts_worker::{KokoroSynthesizer, TtsWorker};
 use crate::voice::{AVAILABLE_VOICES, DEFAULT_VOICE_BLEND, VoiceMix};
 
 const PLAYBACK_REPAINT: Duration = Duration::from_millis(16);
+/// Ordinary starts hide the spinner for this long, so cached blocks do not
+/// flash a one-frame spinner.
+const START_SPINNER_DELAY: Duration = Duration::from_millis(150);
+/// Minimum time from the start request before a shown spinner may disappear.
+const START_SPINNER_MIN: Duration = Duration::from_millis(250);
 /// UI work per frame for a full PDF extraction. At least one page always
 /// completes, so a slow page still makes progress.
 const PDF_EXTRACT_BUDGET: Duration = Duration::from_millis(8);
@@ -399,6 +404,13 @@ struct PendingPlayback {
     threads: usize,
 }
 
+/// Tracks the ordinary-start spinner. It first appears after
+/// `START_SPINNER_DELAY` and stays until the minimum has passed.
+struct PlaybackSpin {
+    since: Instant,
+    shown: bool,
+}
+
 /// A full PDF extraction that resumes one user action when it finishes.
 #[derive(Clone, Copy)]
 enum PendingPdfAction {
@@ -484,6 +496,7 @@ pub struct ReaderApp {
     pending_document: Option<PendingDocument>,
     loading_player: Loading<PlaybackPlayer>,
     pending_playback: Option<PendingPlayback>,
+    playback_spin: Option<PlaybackSpin>,
     pending_pdf: Option<PendingPdfAction>,
     scroll_offset: f32,
     follow_direction: i8,
@@ -562,6 +575,7 @@ impl Default for ReaderApp {
             pending_document: None,
             loading_player: Loading::default(),
             pending_playback: None,
+            playback_spin: None,
             pending_pdf: None,
             scroll_offset: 0.0,
             follow_direction: 0,
@@ -1460,6 +1474,7 @@ impl ReaderApp {
         self.pending_document = None;
         self.loading_player.cancel();
         self.pending_playback = None;
+        self.playback_spin = None;
         self.pending_pdf = None;
         if let Some(player) = self.player.as_mut() {
             player.pause();
@@ -1492,6 +1507,7 @@ impl ReaderApp {
         if let Some(player) = self.player.take() {
             discard_player(player);
         }
+        self.playback_spin = None;
         self.current = Some(OpenDocument { record, content });
         self.reload_bookmarks();
     }
@@ -1698,9 +1714,11 @@ impl ReaderApp {
         schedule: Vec<PlaybackBlock>,
         content_hash: String,
     ) {
-        let Some(player) = self.player.as_mut() else {
+        if self.player.is_none() {
             return;
-        };
+        }
+        self.begin_playback_spin();
+        let player = self.player.as_mut().expect("player checked above");
         let pronunciations = self.pronunciations.digest();
         player.start(
             &content_hash,
@@ -1713,6 +1731,47 @@ impl ReaderApp {
         self.audio_follow = true;
         self.follow_suspended = false;
         self.reveal = None;
+    }
+
+    fn begin_playback_spin(&mut self) {
+        let shown = self.start_spinner_visible();
+        self.playback_spin = Some(PlaybackSpin {
+            since: Instant::now(),
+            shown,
+        });
+    }
+
+    /// True while the playbar glyph should be a spinner. A cold player load
+    /// shows immediately; an ordinary start waits out the delay.
+    fn start_spinner_visible(&self) -> bool {
+        if self.player_load_pending() {
+            return true;
+        }
+        self.playback_spin.as_ref().is_some_and(|spin| spin.shown)
+    }
+
+    fn update_playback_spin(&mut self) {
+        if self.player_load_pending() {
+            if let Some(spin) = self.playback_spin.as_mut() {
+                spin.shown = true;
+            }
+            return;
+        }
+        let Some(spin) = self.playback_spin.as_ref() else {
+            return;
+        };
+        let generating = self
+            .player
+            .as_ref()
+            .is_some_and(PlaybackPlayer::is_generating);
+        match spin_should_show(spin.shown, generating, spin.since.elapsed()) {
+            Some(shown) => {
+                if let Some(spin) = self.playback_spin.as_mut() {
+                    spin.shown = shown;
+                }
+            }
+            None => self.playback_spin = None,
+        }
     }
 
     /// Builds the player off the UI thread. The thread opens audio, verifies
@@ -1741,6 +1800,7 @@ impl ReaderApp {
         let threads = crate::kokoro::resolve_intra_threads(self.inference_threads);
         let pronunciations = self.pronunciations.clone();
         let volume = self.volume;
+        self.begin_playback_spin();
         let generation = self.loading_player.begin(move || {
             let output = AudioOutput::open().map_err(|error| error.to_string())?;
             output.set_volume(volume);
@@ -1792,6 +1852,7 @@ impl ReaderApp {
             }
             Err(error) => {
                 self.error = Some(error);
+                self.playback_spin = None;
                 if let Some(perf) = self.perf.as_mut() {
                     perf.model_ready(false);
                 }
@@ -1802,14 +1863,17 @@ impl ReaderApp {
     fn cancel_player_load(&mut self) {
         self.loading_player.cancel();
         self.pending_playback = None;
+        self.playback_spin = None;
     }
 
     fn poll_background_loads(&mut self, ctx: &egui::Context) {
         self.finish_document_load();
         self.finish_player_load();
         self.advance_pdf_action();
+        self.update_playback_spin();
         if self.loading_document.is_active()
             || self.player_load_pending()
+            || self.playback_spin.is_some()
             || self.pending_pdf.is_some()
         {
             ctx.request_repaint();
@@ -2793,7 +2857,7 @@ impl ReaderApp {
     }
 
     fn toggle_playback(&mut self) {
-        if self.player_load_pending() {
+        if self.player_load_pending() || self.start_spinner_visible() {
             return;
         }
         if self.player.as_mut().is_some_and(PlaybackPlayer::toggle) {
@@ -4844,6 +4908,25 @@ fn discard_player(player: PlaybackPlayer) {
         .spawn(move || drop(player));
 }
 
+/// Decides whether the ordinary-start spinner is visible. `None` drops the
+/// timer. A start that already produced audio before the delay never shows a
+/// spinner; one that showed keeps the minimum display time.
+fn spin_should_show(shown: bool, generating: bool, elapsed: Duration) -> Option<bool> {
+    if shown {
+        if !generating && elapsed >= START_SPINNER_MIN {
+            None
+        } else {
+            Some(true)
+        }
+    } else if elapsed < START_SPINNER_DELAY {
+        Some(false)
+    } else if generating {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 /// Dims the reading area and centres an indeterminate load indicator.
 fn loading_overlay(ui: &mut egui::Ui, label: &str) {
     let rect = ui.max_rect();
@@ -5831,7 +5914,8 @@ impl ReaderApp {
 
         let playing = self.player.as_ref().is_some_and(PlaybackPlayer::is_playing);
         let generating = self.player.as_ref().is_some_and(PlaybackPlayer::is_busy);
-        let loading = self.player_load_pending();
+        let cold_loading = self.player_load_pending();
+        let loading = self.start_spinner_visible();
         let interactive = !self.file_load_active();
         if transport_icon(ui, layout.prev_center, TransportIcon::Prev).clicked() && interactive {
             self.move_playback_to_adjacent_paragraph(-1);
@@ -5856,7 +5940,7 @@ impl ReaderApp {
             self.move_playback_to_adjacent_paragraph(1);
         }
 
-        if loading {
+        if cold_loading {
             painter.text(
                 layout.time_pos,
                 egui::Align2::CENTER_CENTER,
@@ -7428,6 +7512,38 @@ mod tests {
     }
 
     #[test]
+    fn start_spinner_waits_for_the_delay_and_respects_the_minimum() {
+        assert_eq!(
+            spin_should_show(false, true, Duration::from_millis(100)),
+            Some(false)
+        );
+        assert_eq!(
+            spin_should_show(false, true, START_SPINNER_DELAY),
+            Some(true)
+        );
+        assert_eq!(
+            spin_should_show(false, false, START_SPINNER_DELAY),
+            None,
+            "a start that already produced audio never shows a spinner"
+        );
+        assert_eq!(
+            spin_should_show(true, false, Duration::from_millis(200)),
+            Some(true),
+            "a shown spinner holds through the minimum"
+        );
+        assert_eq!(
+            spin_should_show(true, false, START_SPINNER_MIN),
+            None,
+            "the minimum has passed once audio is playing"
+        );
+        assert_eq!(
+            spin_should_show(true, true, Duration::from_secs(2)),
+            Some(true),
+            "generation keeps the spinner past the minimum"
+        );
+    }
+
+    #[test]
     fn a_pending_player_owns_the_playbar_spinner() {
         let app = ReaderApp {
             pending_playback: Some(PendingPlayback {
@@ -7444,6 +7560,7 @@ mod tests {
         };
 
         assert!(app.player_load_pending());
+        assert!(app.start_spinner_visible());
         assert_eq!(app.loading_overlay_label(), None);
     }
 

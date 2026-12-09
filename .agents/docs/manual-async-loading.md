@@ -32,6 +32,9 @@ Fixtures:
    - The cursor moves, but the load still starts at the original target.
 4. Press `Play` after the first run.
    - Cached playback starts immediately; no spinner.
+5. Click an uncached word or paragraph. If the first block takes longer than
+   150 ms, the Play glyph becomes a spinner until audio starts. The time text
+   stays. Retargeting with another click or `Enter` keeps the spinner running.
 
 ## Cancellation
 

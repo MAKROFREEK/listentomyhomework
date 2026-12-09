@@ -33,3 +33,9 @@ Kokoro assets from ticket 23.
     the pending start.
 13. Start a cold playback, then open another document. The pending player is
     discarded and the new document does not auto-play.
+14. Click a word or paragraph whose audio is not cached. If the first block
+    takes longer than 150 ms, the Play glyph becomes a spinner until audio
+    starts; the elapsed/total time stays visible. `Play` and `space` are
+    ignored while that spinner is visible. Clicking another word, pressing
+    `Enter`, or using `Next`/`Prev` retargets playback and keeps the spinner
+    running until the newest start produces audio.

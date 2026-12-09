@@ -322,6 +322,11 @@ impl PlaybackPlayer {
         self.state == State::Playing
     }
 
+    /// True until the first decoded block reaches the output prebuffer.
+    pub fn is_generating(&self) -> bool {
+        self.state == State::Generating
+    }
+
     /// Seconds of audio consumed by the output device since the last rewind.
     pub fn position_seconds(&self) -> f64 {
         self.output.position_seconds()
