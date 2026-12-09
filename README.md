@@ -9,7 +9,7 @@ they play.
 ![Version](https://img.shields.io/badge/version-0.1.0-green)
 ![Platform](https://img.shields.io/badge/platform-linux%20x86__64-lightgrey)
 
-[Why](#why) · [Features](#features) · [Screenshots and demo](#screenshots-and-demo) · [How it works](#how-it-works) · [Performance](#performance) · [Storage](#storage) · [Requirements](#requirements) · [Build from source](#build-from-source) · [Package a Linux release](#package-a-linux-release) · [Keybindings](#keybindings) · [Development](#development) · [Status](#status) · [License](#license)
+[Why](#why) · [Features](#features) · [Screenshots and demo](#screenshots-and-demo) · [How it works](#how-it-works) · [Performance](#performance) · [Storage](#storage) · [Installation](#installation) · [Package a Linux release](#package-a-linux-release) · [Keybindings](#keybindings) · [Development](#development) · [Status](#status) · [License](#license)
 
 ## Why
 
@@ -98,7 +98,7 @@ only for the material you actually play.
 App data lives under `~/.local/share/listentomyhomework/` on Linux. Override it
 with `LISTENTOMYHOMEWORK_DATA_DIR`.
 
-## Requirements
+## Installation
 
 | Platform | Status |
 |---|---|
@@ -106,19 +106,26 @@ with `LISTENTOMYHOMEWORK_DATA_DIR`.
 | macOS | Untested |
 | Windows | Untested |
 
-Additional requirements:
+### Linux
 
-- Rust 1.99.1, pinned by `rust-toolchain.toml`.
-- Linux build dependencies listed below.
-- PDFium 158.0.8125.0 for PDF support; `scripts/install-pdfium.sh` downloads and
-  verifies the pinned Linux x64 build.
-- An audio output device.
-- About 315 MiB for the Kokoro model and voices, downloaded on request from
-  **Settings > Model**; nothing is downloaded automatically.
+#### From a release tarball (recommended)
 
-## Build from source
+Download `listentomyhomework-<version>-linux-x86_64.tar.gz` and its `.sha256`
+from [Releases](https://github.com/MAKROFREEK/listentomyhomework/releases), then:
 
-Use your package manager example here is using debian based package manager.
+```sh
+sha256sum -c listentomyhomework-*.tar.gz.sha256
+tar -xzf listentomyhomework-*.tar.gz
+./listentomyhomework-*/listentomyhomework
+```
+
+The extraction directory holds the binary, `libpdfium.so` beside it, `LICENSE`,
+`THIRD_PARTY_NOTICES.md`, licence files, and a `VERSION` file. Nothing is
+installed system-wide: run it from where you unpacked it, or move the whole
+directory elsewhere. You need glibc 2.39 or newer, an audio output device, and
+the Vulkan or GL drivers your desktop already ships.
+
+#### From source
 
 ```sh
 git clone https://github.com/MAKROFREEK/listentomyhomework.git
@@ -136,26 +143,30 @@ export LISTENTOMYHOMEWORK_PDFIUM="$PWD/target/pdfium/lib/libpdfium.so"
 cargo run --release
 ```
 
-Release builds do not search the development PDFium install, hence the export.
-A debug build (`cargo run`) finds it automatically, but it loads the Kokoro model
-synchronously on first Play, which can freeze the window. Prefer release builds
-for real reading.
+The apt list is for Debian/Ubuntu; substitute your distribution's package names
+elsewhere. This needs Rust 1.99.1, pinned by `rust-toolchain.toml`.
+`scripts/install-pdfium.sh` downloads and verifies the pinned Linux x64 PDFium
+build. Release builds do not search the development PDFium install, hence the
+export.
 
-Then open **Settings > Model**, download the model and voices, and open a
-document with `o`.
+A debug build (`cargo run`) finds PDFium automatically, but it loads the Kokoro
+model synchronously on first Play, which can freeze the window. Prefer release
+builds for real reading.
 
-## Package a Linux release
+#### First run
 
-```sh
-cargo build --release
-scripts/package-linux.sh dist
-DISPLAY= WAYLAND_DISPLAY= scripts/smoke-linux-package.sh dist/*.tar.gz
-```
+Open **Settings > Model**, download the Kokoro model and voices (~315 MiB, the
+only download), then open a document with `o`.
 
-The tarball contains the binary, bundled `libpdfium.so`, `LICENSE`,
-`THIRD_PARTY_NOTICES.md`, license files, and a `VERSION` file. The GitHub
-Actions workflow runs the same build, package, and smoke steps on a clean
-`ubuntu-24.04` runner. The package needs glibc 2.39 (Ubuntu 24.04) or newer.
+### macOS
+
+Not tested or packaged yet. There is no prebuilt binary. Building from source is
+untested and expected to need changes.
+
+### Windows
+
+Not tested or packaged yet. There is no prebuilt binary. Building from source is
+untested and expected to need changes.
 
 ## Keybindings
 
