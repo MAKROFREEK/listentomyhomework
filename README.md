@@ -127,7 +127,7 @@ cd listentomyhomework
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   build-essential pkg-config xvfb \
-  libasound2-dev libxkbcommon-dev libwayland-dev \
+  libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev \
   libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxinerama-dev \
   libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri
 
