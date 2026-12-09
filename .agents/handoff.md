@@ -41,9 +41,9 @@ Ticket 62 is resolved. `scripts/package-linux.sh` produces a 34 MB
 `listentomyhomework-<version>-linux-x86_64.tar.gz` with the release binary,
 bundled pinned PDFium, `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `VERSION`. ONNX
 Runtime 1.31.0 is statically linked through `ort`. `scripts/smoke-linux-package.sh`
-extracts and launches it under `xvfb`. Run 48212549705 passed on a clean
-`ubuntu-24.04` runner: first frame 5416.9 ms, model unloaded, no missing
-libraries. The package needs glibc 2.39 (Ubuntu 24.04) or newer.
+extracts and launches it under `xvfb`. Release `v0.1.0` passed on a clean
+`ubuntu-24.04` runner (run 48216187741): first frame 5077.9 ms, model unloaded,
+no missing libraries. The package needs glibc 2.39 (Ubuntu 24.04) or newer.
 `.github/workflows/linux-package.yml` builds, packages, smoke-tests, uploads,
 and attaches the release artifact on `v*` tags.
 
