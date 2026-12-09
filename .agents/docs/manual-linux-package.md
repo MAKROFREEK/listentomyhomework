@@ -63,14 +63,15 @@ loads it through `xkbcommon-dl` after the window starts.
 
 ## Clean-machine record
 
-Run [48212549705](https://github.com/MAKROFREEK/listentomyhomework/actions/runs/48212549705)
-on 2026-12-09, GitHub-hosted `ubuntu-24.04` (`workflow_dispatch` from
-`fix/1-linux-package-ci`, commit `bb7a483`):
+Run [48216187741](https://github.com/MAKROFREEK/listentomyhomework/actions/runs/48216187741)
+on 2026-12-09, GitHub-hosted `ubuntu-24.04` (tag `v0.1.0`, commit `1867fbe`):
 
-- Tarball: `listentomyhomework-0.1.0-linux-x86_64.tar.gz` (35,864,074 bytes)
-- SHA-256: `41db9a56abef5c78970acc790f5a1f92e860eea56ed8069961fbc4fc434a218a`
-- Smoke log: `startup first-frame: 5416.9 ms; model loaded: false`
+- Release: https://github.com/MAKROFREEK/listentomyhomework/releases/tag/v0.1.0
+- Tarball: `listentomyhomework-0.1.0-linux-x86_64.tar.gz` (35,867,846 bytes)
+- SHA-256: `c93df7d3cff994fa2bfa975fbfde3be4367bb2c20bef86ecc580e80e2620e244`
+- Smoke log: `startup first-frame: 5077.9 ms; model loaded: false`
 - `ldd`: no missing shared libraries; smoke script passed.
+- Downloaded release asset passes `sha256sum -c`.
 
 The package needs glibc 2.39 (Ubuntu 24.04) or newer and libstdc++ from GCC 12
 or newer. `objdump -T` on the CI binary reports `GLIBC_2.39` as its highest
