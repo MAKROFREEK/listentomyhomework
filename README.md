@@ -102,7 +102,7 @@ with `LISTENTOMYHOMEWORK_DATA_DIR`.
 
 | Platform | Status |
 |---|---|
-| Linux x86_64 | Supported and packaged; a workflow is set up to build, smoke-test, and attach a tarball on `v*` tags |
+| Linux x86_64 | Supported and packaged; a workflow builds, smoke-tests, and attaches a tarball on `v*` tags. Requires glibc 2.39 (Ubuntu 24.04) or newer |
 | macOS | Untested |
 | Windows | Untested |
 
@@ -154,7 +154,8 @@ DISPLAY= WAYLAND_DISPLAY= scripts/smoke-linux-package.sh dist/*.tar.gz
 
 The tarball contains the binary, bundled `libpdfium.so`, `LICENSE`,
 `THIRD_PARTY_NOTICES.md`, license files, and a `VERSION` file. The GitHub
-Actions workflow is set up to run the same build, package, and smoke steps.
+Actions workflow runs the same build, package, and smoke steps on a clean
+`ubuntu-24.04` runner. The package needs glibc 2.39 (Ubuntu 24.04) or newer.
 
 ## Keybindings
 

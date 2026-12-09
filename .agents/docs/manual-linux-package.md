@@ -48,13 +48,30 @@ Pass criteria:
 `.github/workflows/linux-package.yml` runs on `v*` tags and
 `workflow_dispatch`. It installs the Linux build dependencies, builds release,
 packages the tarball, runs the smoke script, uploads the artifact, and attaches
-it to the GitHub release for a tag.
+it to the GitHub release for a tag. Trigger a run from any branch with:
 
-The workflow cannot run locally without a GitHub remote. Add the repository
-remote and push a tag, or run `workflow_dispatch` from GitHub.
+```sh
+gh workflow run linux-package.yml --ref <branch>
+```
+
+Use `ubuntu-24.04` or newer. The prebuilt static ONNX Runtime needs glibc 2.38
+and GCC 12 symbols, so `ubuntu-22.04` fails to link with undefined
+`__isoc23_strtol` and `_M_replace_cold`.
+
+The runner also needs `libxkbcommon-x11-0` at runtime; the X11 keyboard backend
+loads it through `xkbcommon-dl` after the window starts.
 
 ## Clean-machine record
 
-Record the runner image, tarball SHA-256, smoke log first-frame line, and any
-missing-library error. Do not mark the ticket resolved from the local smoke test
-alone.
+Run [48212549705](https://github.com/MAKROFREEK/listentomyhomework/actions/runs/48212549705)
+on 2026-12-09, GitHub-hosted `ubuntu-24.04` (`workflow_dispatch` from
+`fix/1-linux-package-ci`, commit `bb7a483`):
+
+- Tarball: `listentomyhomework-0.1.0-linux-x86_64.tar.gz` (35,864,074 bytes)
+- SHA-256: `41db9a56abef5c78970acc790f5a1f92e860eea56ed8069961fbc4fc434a218a`
+- Smoke log: `startup first-frame: 5416.9 ms; model loaded: false`
+- `ldd`: no missing shared libraries; smoke script passed.
+
+The package needs glibc 2.39 (Ubuntu 24.04) or newer and libstdc++ from GCC 12
+or newer. `objdump -T` on the CI binary reports `GLIBC_2.39` as its highest
+symbol version.
