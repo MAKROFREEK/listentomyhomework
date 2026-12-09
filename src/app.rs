@@ -13,10 +13,11 @@ use crate::bookmark::{self, BookmarkAnchor, BookmarkState, ResolvedBookmark};
 use crate::chapters::{Chapter, ChapterTarget};
 use crate::document::{self, Document};
 use crate::epub_blocks::{BlockKind, InlineSpan};
-use crate::epub_reader::EpubBlock;
+use crate::epub_reader::{EpubBlock, EpubReaderDocument};
 use crate::highlights::{HighlightSettings, Rgb};
 use crate::keymap::{Action, Binding, Capture, Keymap, capture_binding};
 use crate::library::{BookmarkRow, DocumentRecord, Format, Library};
+use crate::loading::Loading;
 use crate::model_assets::{DownloadJob, MODEL_LICENSE, MODEL_LICENSE_URL, ModelStore, total_size};
 use crate::pdf::PdfBox;
 use crate::pdf_layout::PdfCharSource;
@@ -33,6 +34,14 @@ use crate::tts_worker::{KokoroSynthesizer, TtsWorker};
 use crate::voice::{AVAILABLE_VOICES, DEFAULT_VOICE_BLEND, VoiceMix};
 
 const PLAYBACK_REPAINT: Duration = Duration::from_millis(16);
+/// Ordinary starts hide the spinner for this long, so cached blocks do not
+/// flash a one-frame spinner.
+const START_SPINNER_DELAY: Duration = Duration::from_millis(150);
+/// Minimum time from the start request before a shown spinner may disappear.
+const START_SPINNER_MIN: Duration = Duration::from_millis(250);
+/// UI work per frame for a full PDF extraction. At least one page always
+/// completes, so a slow page still makes progress.
+const PDF_EXTRACT_BUDGET: Duration = Duration::from_millis(8);
 const SEEK_SECONDS: f64 = 10.0;
 const SPEED_STEP_PERCENT: i16 = 25;
 const SPEED_MIN_PERCENT: u16 = 50;
@@ -380,6 +389,43 @@ struct OpenDocument {
     content: Option<Box<dyn Document>>,
 }
 
+/// A background EPUB parse. The old document stays current until this lands.
+struct PendingDocument {
+    generation: u64,
+    now: i64,
+}
+
+/// An EPUB parsed off the UI thread, with the bytes hash needed for its record.
+struct LoadedEpub {
+    path: PathBuf,
+    content_hash: String,
+    document: EpubReaderDocument,
+}
+
+/// A player built off the UI thread, plus everything the pending start needs.
+struct PendingPlayback {
+    generation: u64,
+    target: StartTarget,
+    schedule: Vec<PlaybackBlock>,
+    content_hash: String,
+    threads: usize,
+}
+
+/// Tracks the ordinary-start spinner. It first appears after
+/// `START_SPINNER_DELAY` and stays visible for `START_SPINNER_MIN`.
+struct PlaybackSpin {
+    since: Instant,
+    shown_since: Option<Instant>,
+}
+
+/// A full PDF extraction that resumes one user action when it finishes.
+#[derive(Clone, Copy)]
+enum PendingPdfAction {
+    Play(StartTarget),
+    Search,
+    Bookmarks,
+}
+
 struct TransportInput {
     play_pause: bool,
     restart: bool,
@@ -453,6 +499,12 @@ pub struct ReaderApp {
     current: Option<OpenDocument>,
     reading: ReadingState,
     player: Option<PlaybackPlayer>,
+    loading_document: Loading<LoadedEpub>,
+    pending_document: Option<PendingDocument>,
+    loading_player: Loading<PlaybackPlayer>,
+    pending_playback: Option<PendingPlayback>,
+    playback_spin: Option<PlaybackSpin>,
+    pending_pdf: Option<PendingPdfAction>,
     scroll_offset: f32,
     follow_direction: i8,
     follow_suspended: bool,
@@ -526,6 +578,12 @@ impl Default for ReaderApp {
             current: None,
             reading: ReadingState::default(),
             player: None,
+            loading_document: Loading::default(),
+            pending_document: None,
+            loading_player: Loading::default(),
+            pending_playback: None,
+            playback_spin: None,
+            pending_pdf: None,
             scroll_offset: 0.0,
             follow_direction: 0,
             follow_suspended: false,
@@ -793,6 +851,9 @@ impl ReaderApp {
     }
 
     fn toggle_bookmark(&mut self) {
+        if self.loading_document.is_active() {
+            return;
+        }
         let Some(open) = self.current.as_ref() else {
             self.error = Some("Open a document before adding a bookmark.".to_owned());
             return;
@@ -853,18 +914,29 @@ impl ReaderApp {
 
     fn bookmark_overlay(&mut self, ctx: &egui::Context) {
         if !self.bookmarks_resolved_all && !self.bookmarks.is_empty() {
-            let result = self
-                .current
-                .as_mut()
-                .and_then(|open| open.content.as_mut())
-                .and_then(|document| document.pdf_view_mut())
-                .map_or(Ok(()), |pdf| pdf.ensure_all());
-            match result {
-                Ok(()) => {
-                    self.bookmark_resolutions = self.resolve_bookmarks();
-                    self.bookmarks_resolved_all = true;
+            if self.loading_document.is_active() {
+                // The incoming document owns the frame budget. Resolution
+                // resumes when the panel is next shown.
+            } else if self.pdf_needs_full_extraction() {
+                // Bookmark housekeeping never preempts an explicit Play or
+                // Search extraction.
+                if self.pending_pdf.is_none() {
+                    self.pending_pdf = Some(PendingPdfAction::Bookmarks);
                 }
-                Err(error) => self.error = Some(error.to_string()),
+            } else {
+                let result = self
+                    .current
+                    .as_mut()
+                    .and_then(|open| open.content.as_mut())
+                    .and_then(|document| document.pdf_view_mut())
+                    .map_or(Ok(()), |pdf| pdf.ensure_all());
+                match result {
+                    Ok(()) => {
+                        self.bookmark_resolutions = self.resolve_bookmarks();
+                        self.bookmarks_resolved_all = true;
+                    }
+                    Err(error) => self.error = Some(error.to_string()),
+                }
             }
         }
         let mut open = self.show_bookmarks;
@@ -872,6 +944,7 @@ impl ReaderApp {
         let mut delete = None;
         let rows = self.bookmarks.clone();
         let resolutions = self.bookmark_resolutions.clone();
+        let jumps_ready = !self.pdf_needs_full_extraction();
         let slot = self.popups.slot(Popup::Bookmarks);
         let (centre, placement) =
             popup_centre(*slot, self.show_bookmarks, ctx.current_pass_index() > 0);
@@ -902,7 +975,7 @@ impl ReaderApp {
                                 };
                                 if ui
                                     .add_enabled(
-                                        resolution.state.is_jumpable(),
+                                        jumps_ready && resolution.state.is_jumpable(),
                                         egui::Button::new(text).min_size(egui::vec2(400.0, 22.0)),
                                     )
                                     .clicked()
@@ -939,6 +1012,9 @@ impl ReaderApp {
     }
 
     fn jump_to_bookmark(&mut self, row: BookmarkRow, resolution: ResolvedBookmark) {
+        if self.pdf_needs_full_extraction() {
+            return;
+        }
         let Some(paragraph) = resolution.paragraph else {
             return;
         };
@@ -984,24 +1060,18 @@ impl ReaderApp {
     }
 
     fn open_search(&mut self) {
-        if self
-            .current
-            .as_mut()
-            .and_then(|open| open.content.as_mut())
-            .and_then(|document| document.pdf_view_mut())
-            .is_some()
-        {
-            let result = self
-                .current
-                .as_mut()
-                .and_then(|open| open.content.as_mut())
-                .and_then(|document| document.pdf_view_mut())
-                .map_or(Ok(()), |pdf| pdf.ensure_all());
-            if let Err(error) = result {
-                self.error = Some(error.to_string());
-                return;
-            }
+        if self.loading_document.is_active() {
+            return;
         }
+        self.error = None;
+        if self.pdf_needs_full_extraction() {
+            self.pending_pdf = Some(PendingPdfAction::Search);
+            return;
+        }
+        self.open_search_ready();
+    }
+
+    fn open_search_ready(&mut self) {
         let paragraphs = self
             .current
             .as_ref()
@@ -1288,6 +1358,17 @@ impl ReaderApp {
         self.capturing.is_none() && !self.keys_blocked && !self.text_input_focused(ctx)
     }
 
+    /// True when document reading and transport may act. A file load makes
+    /// the reading area and transport modal until it finishes.
+    fn document_input_active(&self, ctx: &egui::Context) -> bool {
+        self.reader_keys_active(ctx) && !self.file_load_active()
+    }
+
+    /// True while an EPUB parse or a full PDF extraction owns the overlay.
+    fn file_load_active(&self) -> bool {
+        self.loading_document.is_active() || self.pending_pdf.is_some()
+    }
+
     /// True when the copy action fired this frame.
     ///
     /// egui-winit turns the default `Ctrl+C` into `Event::Copy` instead of a
@@ -1366,42 +1447,114 @@ impl ReaderApp {
             return;
         }
 
-        match load_document(library, &path, unix_now()) {
-            Ok(record) => {
-                self.error = None;
-                self.notice = None;
-                self.relink = None;
-                self.relink_error = None;
-                self.selection = None;
-                self.search.clear();
-                self.show_bookmarks = false;
-                let content = self.load_reading_document(&record);
-                let count = content
-                    .as_ref()
-                    .map_or(0, |document| document.paragraphs().len());
-                self.reading.open(count);
-                self.scroll_offset = 0.0;
-                self.follow_direction = 0;
-                self.follow_suspended = false;
-                self.audio_follow = true;
-                self.reveal = None;
-                self.contents_active = None;
-                self.show_chapters = false;
-                self.paragraph_heights.clear();
-                self.layout_font_size = 0.0;
-                self.layout_width = 0.0;
-                self.epub_block_heights.clear();
-                self.epub_layout_font_size = 0.0;
-                self.epub_layout_width = 0.0;
-                self.pdf_textures.clear();
-                self.pdf_texture_width = 0.0;
-                self.current = Some(OpenDocument { record, content });
-                self.reload_bookmarks();
+        let format = match Format::from_path(&path) {
+            Some(format) => format,
+            None => {
+                self.error = Some(format!("Unsupported format: {}", path.display()));
+                return;
             }
-            Err(error) => self.error = Some(error),
+        };
+        if format == Format::Epub {
+            self.start_epub_load(path);
+        } else {
+            match load_document(library, &path, unix_now()) {
+                Ok(record) => self.start_document_load(record),
+                Err(error) => self.error = Some(error),
+            }
         }
 
         self.refresh_recents();
+    }
+
+    /// Accepts a library record and parses its content. TXT, Markdown, and PDF
+    /// load on the UI thread; EPUB goes to a background thread.
+    fn start_document_load(&mut self, record: DocumentRecord) {
+        self.prepare_document_load();
+
+        if record.format == Format::Epub {
+            self.begin_epub_load(PathBuf::from(&record.path), unix_now());
+            return;
+        }
+
+        let content = self.load_reading_document(&record);
+        self.install_document(record, content);
+    }
+
+    fn start_epub_load(&mut self, path: PathBuf) {
+        self.prepare_document_load();
+        self.begin_epub_load(path, unix_now());
+    }
+
+    fn prepare_document_load(&mut self) {
+        self.cancel_open_work();
+        self.error = None;
+        self.notice = None;
+        self.relink = None;
+        self.relink_error = None;
+    }
+
+    /// Starts the EPUB read, hash, and parse before any of them touch the UI
+    /// thread. The library write waits for the hash on the main thread.
+    fn begin_epub_load(&mut self, path: PathBuf, now: i64) {
+        let generation = self.loading_document.begin(move || {
+            let path = std::fs::canonicalize(&path)
+                .map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+            let bytes = std::fs::read(&path)
+                .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+            let content_hash = content_hash(&bytes);
+            let document = EpubReaderDocument::open(&path).map_err(|error| error.to_string())?;
+            Ok(LoadedEpub {
+                path,
+                content_hash,
+                document,
+            })
+        });
+        self.pending_document = Some(PendingDocument { generation, now });
+    }
+
+    /// Drops every load tied to the outgoing document and pauses audible
+    /// playback. A successful swap then drops the paused player.
+    fn cancel_open_work(&mut self) {
+        self.loading_document.cancel();
+        self.pending_document = None;
+        self.loading_player.cancel();
+        self.pending_playback = None;
+        self.playback_spin = None;
+        self.pending_pdf = None;
+        if let Some(player) = self.player.as_mut() {
+            player.stop();
+        }
+    }
+
+    fn install_document(&mut self, record: DocumentRecord, content: Option<Box<dyn Document>>) {
+        self.selection = None;
+        self.search.clear();
+        self.show_bookmarks = false;
+        let count = content
+            .as_ref()
+            .map_or(0, |document| document.paragraphs().len());
+        self.reading.open(count);
+        self.scroll_offset = 0.0;
+        self.follow_direction = 0;
+        self.follow_suspended = false;
+        self.audio_follow = true;
+        self.reveal = None;
+        self.contents_active = None;
+        self.show_chapters = false;
+        self.paragraph_heights.clear();
+        self.layout_font_size = 0.0;
+        self.layout_width = 0.0;
+        self.epub_block_heights.clear();
+        self.epub_layout_font_size = 0.0;
+        self.epub_layout_width = 0.0;
+        self.pdf_textures.clear();
+        self.pdf_texture_width = 0.0;
+        if let Some(player) = self.player.take() {
+            discard_player(player);
+        }
+        self.playback_spin = None;
+        self.current = Some(OpenDocument { record, content });
+        self.reload_bookmarks();
     }
 
     fn load_reading_document(&mut self, record: &DocumentRecord) -> Option<Box<dyn Document>> {
@@ -1460,6 +1613,9 @@ impl ReaderApp {
     }
 
     fn move_to_adjacent_chapter(&mut self, delta: isize) {
+        if self.file_load_active() {
+            return;
+        }
         let Some(document) = self
             .current
             .as_ref()
@@ -1507,109 +1663,387 @@ impl ReaderApp {
         self.show_chapters = false;
     }
 
-    fn ensure_player(&mut self) -> Option<&mut PlaybackPlayer> {
-        if self.pronunciation_stale {
-            self.player = None;
-            self.pronunciation_stale = false;
-        }
-        if self.player.is_some() {
-            return self.player.as_mut();
-        }
-
-        let Some(data) = self.data.clone() else {
-            self.error = Some("The app data directory is unavailable.".to_owned());
-            return None;
-        };
-        let Some(model) = self.model.clone() else {
-            self.error = Some("The Kokoro model store is unavailable.".to_owned());
-            return None;
-        };
-        if !model.present() {
-            self.show_settings = true;
-            self.settings_tab = SettingsTab::Model;
-            self.error = Some("Download the Kokoro model and voices before playing.".to_owned());
-            return None;
-        }
-
-        let threads = crate::kokoro::resolve_intra_threads(self.inference_threads);
-        let output = match AudioOutput::open() {
-            Ok(output) => output,
-            Err(error) => {
-                self.error = Some(error.to_string());
-                return None;
-            }
-        };
-        output.set_volume(self.volume);
-        let synthesizer =
-            match KokoroSynthesizer::from_data_with_threads(&data, threads, &self.pronunciations) {
-                Ok(synthesizer) => synthesizer,
-                Err(error) => {
-                    self.error = Some(error.to_string());
-                    return None;
-                }
-            };
-        self.active_threads = Some(threads);
-        let worker = TtsWorker::spawn(synthesizer, AudioCache::from_app_data(&data));
-
-        self.player = Some(PlaybackPlayer::new(worker, output));
-        self.player.as_mut()
+    fn player_load_pending(&self) -> bool {
+        self.pending_playback.is_some() || self.loading_player.is_active()
     }
 
     /// Starts playback at the browse word, or the paragraph start when no word
     /// cursor is set. Playback continues into the following paragraphs.
     fn start_playback(&mut self) {
-        let Some(open) = self.current.as_mut() else {
-            self.error = Some("Open a document before playing.".to_owned());
-            return;
-        };
-        let extraction = open
-            .content
-            .as_mut()
-            .and_then(|document| document.pdf_view_mut())
-            .map_or(Ok(()), |pdf| pdf.ensure_all());
-        if let Err(error) = extraction {
-            self.error = Some(error.to_string());
+        if self.player_load_pending() {
             return;
         }
+        if matches!(self.pending_pdf, Some(PendingPdfAction::Play(_))) {
+            return;
+        }
+        self.error = None;
+        let Some(target) = self.play_target() else {
+            return;
+        };
+        self.start_playback_at(target);
+    }
+
+    fn play_target(&mut self) -> Option<StartTarget> {
+        let Some(open) = self.current.as_ref() else {
+            self.error = Some("Open a document before playing.".to_owned());
+            return None;
+        };
         let Some(document) = open.content.as_ref() else {
             self.error = Some("This document has no readable text yet.".to_owned());
-            return;
+            return None;
         };
-        let Some(paragraph) = self.reading.browse_cursor() else {
-            return;
-        };
-        let Some(text) = document.paragraphs().get(paragraph) else {
-            return;
-        };
-        let schedule = playback_schedule(document.as_ref());
-        if !schedule.iter().any(|block| block.paragraph == paragraph) {
-            self.error = Some("This paragraph has no spoken text.".to_owned());
-            return;
-        }
-        let content_hash = open.record.content_hash.clone();
-        let target = StartTarget {
+        let paragraph = self.reading.browse_cursor()?;
+        let text = document.paragraphs().get(paragraph)?;
+        Some(StartTarget {
             paragraph,
             source: self
                 .reading
                 .word_cursor()
                 .and_then(|word| word_ranges(text).get(word).map(|range| range.start)),
-        };
+        })
+    }
 
-        let speed_percent = self.speed_percent;
-        let voice = self.voice.clone();
+    fn start_playback_at(&mut self, target: StartTarget) {
+        self.error = None;
+        if self.pronunciation_stale {
+            if let Some(player) = self.player.take() {
+                discard_player(player);
+            }
+            self.pronunciation_stale = false;
+        }
+        if self.pdf_needs_full_extraction() {
+            self.pending_pdf = Some(PendingPdfAction::Play(target));
+            return;
+        }
+        let Some((schedule, content_hash)) = self.playback_plan(target) else {
+            return;
+        };
+        if self.player.is_some() {
+            self.start_session(target, schedule, content_hash);
+        } else {
+            self.spawn_player(target, schedule, content_hash);
+        }
+    }
+
+    fn pdf_needs_full_extraction(&self) -> bool {
+        self.current
+            .as_ref()
+            .and_then(|open| open.content.as_ref())
+            .and_then(|document| document.pdf_view())
+            .is_some_and(|pdf| !pdf.is_fully_extracted())
+    }
+
+    fn playback_plan(&mut self, target: StartTarget) -> Option<(Vec<PlaybackBlock>, String)> {
+        let Some(open) = self.current.as_ref() else {
+            self.error = Some("Open a document before playing.".to_owned());
+            return None;
+        };
+        let Some(document) = open.content.as_ref() else {
+            self.error = Some("This document has no readable text yet.".to_owned());
+            return None;
+        };
+        let schedule = playback_schedule(document.as_ref());
+        if !schedule
+            .iter()
+            .any(|block| block.paragraph == target.paragraph)
+        {
+            self.error = Some("This paragraph has no spoken text.".to_owned());
+            return None;
+        }
+        Some((schedule, open.record.content_hash.clone()))
+    }
+
+    fn start_session(
+        &mut self,
+        target: StartTarget,
+        schedule: Vec<PlaybackBlock>,
+        content_hash: String,
+    ) {
+        if self.player.is_none() {
+            return;
+        }
+        self.begin_playback_spin();
+        let player = self.player.as_mut().expect("player checked above");
         let pronunciations = self.pronunciations.digest();
-        if let Some(player) = self.ensure_player() {
-            player.start(
-                &content_hash,
-                schedule,
-                target,
-                &voice,
-                speed_percent,
-                &pronunciations,
-            );
-            self.audio_follow = true;
-            self.follow_suspended = false;
-            self.reveal = None;
+        player.start(
+            &content_hash,
+            schedule,
+            target,
+            &self.voice,
+            self.speed_percent,
+            &pronunciations,
+        );
+        self.audio_follow = true;
+        self.follow_suspended = false;
+        self.reveal = None;
+    }
+
+    fn begin_playback_spin(&mut self) {
+        let shown = self.start_spinner_visible();
+        let now = Instant::now();
+        self.playback_spin = Some(PlaybackSpin {
+            since: now,
+            shown_since: shown.then_some(now),
+        });
+    }
+
+    /// True while the playbar glyph should be a spinner. A cold player load
+    /// shows immediately; an ordinary start waits out the delay.
+    fn start_spinner_visible(&self) -> bool {
+        if self.player_load_pending() {
+            return true;
+        }
+        self.playback_spin
+            .as_ref()
+            .is_some_and(|spin| spin.shown_since.is_some())
+    }
+
+    fn update_playback_spin(&mut self) {
+        if self.player_load_pending() {
+            if let Some(spin) = self.playback_spin.as_mut() {
+                spin.shown_since.get_or_insert_with(Instant::now);
+            }
+            return;
+        }
+        let Some(spin) = self.playback_spin.as_mut() else {
+            return;
+        };
+        let generating = self
+            .player
+            .as_ref()
+            .is_some_and(PlaybackPlayer::is_generating);
+        let requested = spin.since.elapsed();
+        let visible = spin
+            .shown_since
+            .map_or(Duration::ZERO, |since| since.elapsed());
+        match spin_should_show(spin.shown_since.is_some(), generating, requested, visible) {
+            Some(true) => {
+                spin.shown_since.get_or_insert_with(Instant::now);
+            }
+            Some(false) => spin.shown_since = None,
+            None => self.playback_spin = None,
+        }
+    }
+
+    /// Builds the player off the UI thread. The thread opens audio, verifies
+    /// the model, creates the ONNX session, and spawns the TTS worker.
+    fn spawn_player(
+        &mut self,
+        target: StartTarget,
+        schedule: Vec<PlaybackBlock>,
+        content_hash: String,
+    ) {
+        let Some(data) = self.data.clone() else {
+            self.error = Some("The app data directory is unavailable.".to_owned());
+            return;
+        };
+        let Some(model) = self.model.clone() else {
+            self.error = Some("The Kokoro model store is unavailable.".to_owned());
+            return;
+        };
+        if !model.present() {
+            self.show_settings = true;
+            self.settings_tab = SettingsTab::Model;
+            self.error = Some("Download the Kokoro model and voices before playing.".to_owned());
+            return;
+        }
+
+        let threads = crate::kokoro::resolve_intra_threads(self.inference_threads);
+        let pronunciations = self.pronunciations.clone();
+        let volume = self.volume;
+        self.begin_playback_spin();
+        let generation = self.loading_player.begin(move || {
+            let output = AudioOutput::open().map_err(|error| error.to_string())?;
+            output.set_volume(volume);
+            let synthesizer =
+                KokoroSynthesizer::from_data_with_threads(&data, threads, &pronunciations)
+                    .map_err(|error| error.to_string())?;
+            let worker = TtsWorker::spawn(synthesizer, AudioCache::from_app_data(&data));
+            Ok(PlaybackPlayer::new(worker, output))
+        });
+        self.pending_playback = Some(PendingPlayback {
+            generation,
+            target,
+            schedule,
+            content_hash,
+            threads,
+        });
+    }
+
+    fn finish_player_load(&mut self) {
+        let Some(completed) = self.loading_player.poll() else {
+            return;
+        };
+        let Some(pending) = self.pending_playback.take() else {
+            return;
+        };
+        if pending.generation != completed.generation {
+            return;
+        }
+        match completed.result {
+            Ok(mut player) => {
+                player.set_volume(self.volume);
+                let pronunciations = self.pronunciations.digest();
+                player.start(
+                    &pending.content_hash,
+                    pending.schedule,
+                    pending.target,
+                    &self.voice,
+                    self.speed_percent,
+                    &pronunciations,
+                );
+                self.active_threads = Some(pending.threads);
+                self.player = Some(player);
+                self.audio_follow = true;
+                self.follow_suspended = false;
+                self.reveal = None;
+                if let Some(perf) = self.perf.as_mut() {
+                    perf.model_ready(true);
+                }
+            }
+            Err(error) => {
+                self.error = Some(error);
+                self.playback_spin = None;
+                if let Some(perf) = self.perf.as_mut() {
+                    perf.model_ready(false);
+                }
+            }
+        }
+    }
+
+    fn cancel_player_load(&mut self) {
+        self.loading_player.cancel();
+        self.pending_playback = None;
+        self.playback_spin = None;
+    }
+
+    fn poll_background_loads(&mut self, ctx: &egui::Context) {
+        self.finish_document_load();
+        self.finish_player_load();
+        self.advance_pdf_action();
+        self.update_playback_spin();
+        if self.loading_document.is_active()
+            || self.player_load_pending()
+            || self.playback_spin.is_some()
+            || self.pending_pdf.is_some()
+        {
+            ctx.request_repaint();
+        }
+    }
+
+    fn finish_document_load(&mut self) {
+        let Some(completed) = self.loading_document.poll() else {
+            return;
+        };
+        let Some(pending) = self.pending_document.take() else {
+            return;
+        };
+        if pending.generation != completed.generation {
+            return;
+        }
+        match completed.result {
+            Ok(loaded) => {
+                let Some(library) = self.library.as_ref() else {
+                    self.error = Some("The library is unavailable.".to_owned());
+                    return;
+                };
+                let title = loaded
+                    .path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("Untitled")
+                    .to_owned();
+                let record = library.open_document(
+                    &loaded.path,
+                    &loaded.content_hash,
+                    Format::Epub,
+                    &title,
+                    pending.now,
+                );
+                match record {
+                    Ok(record) => {
+                        self.install_document(record, Some(Box::new(loaded.document)));
+                        self.refresh_recents();
+                    }
+                    Err(error) => self.error = Some(error.to_string()),
+                }
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    /// Extracts at most one slice of a full PDF. When the document is
+    /// complete, resumes the one pending Play, Search, or bookmark action.
+    fn advance_pdf_action(&mut self) {
+        let Some(action) = self.pending_pdf.take() else {
+            return;
+        };
+        if self.loading_document.is_active() {
+            self.pending_pdf = Some(action);
+            return;
+        }
+
+        let started = Instant::now();
+        let mut complete = false;
+        let mut failure = None;
+        {
+            let Some(open) = self.current.as_mut() else {
+                return;
+            };
+            match open
+                .content
+                .as_mut()
+                .and_then(|document| document.pdf_view_mut())
+            {
+                Some(pdf) => {
+                    if pdf.is_fully_extracted() {
+                        complete = true;
+                    } else {
+                        loop {
+                            if let Err(error) = pdf.ensure_next_page() {
+                                failure = Some(error.to_string());
+                                break;
+                            }
+                            if pdf.is_fully_extracted() {
+                                complete = true;
+                                break;
+                            }
+                            if started.elapsed() >= PDF_EXTRACT_BUDGET {
+                                break;
+                            }
+                        }
+                    }
+                }
+                None => complete = true,
+            }
+        }
+
+        if let Some(error) = failure {
+            self.error = Some(error);
+            return;
+        }
+        if !complete {
+            self.pending_pdf = Some(action);
+            return;
+        }
+        self.resume_pdf_action(action);
+    }
+
+    fn resume_pdf_action(&mut self, action: PendingPdfAction) {
+        match action {
+            PendingPdfAction::Play(target) => self.start_playback_at(target),
+            PendingPdfAction::Search => self.open_search_ready(),
+            PendingPdfAction::Bookmarks => {}
+        }
+    }
+
+    fn loading_overlay_label(&self) -> Option<&'static str> {
+        if self.loading_document.is_active() {
+            Some("Loading document…")
+        } else if self.pending_pdf.is_some() {
+            Some("Loading pages…")
+        } else {
+            None
         }
     }
 
@@ -1645,6 +2079,9 @@ impl ReaderApp {
     }
 
     fn open_contents(&mut self) {
+        if self.file_load_active() {
+            return;
+        }
         self.show_chapters = true;
         self.contents_active = None;
         self.show_settings = false;
@@ -2389,7 +2826,13 @@ impl ReaderApp {
                             self.pronunciation_text = normalized.clone();
                             pronunciation_text = normalized;
                             self.pronunciation_error = None;
-                            if digest_changed && self.player.is_some() {
+                            if digest_changed && self.player_load_pending() {
+                                self.cancel_player_load();
+                                self.notice = Some(
+                                    "Pronunciation changes apply from the next playback."
+                                        .to_owned(),
+                                );
+                            } else if digest_changed && self.player.is_some() {
                                 self.pronunciation_stale = true;
                                 self.notice = Some(
                                     "Pronunciation changes apply from the next playback."
@@ -2461,6 +2904,9 @@ impl ReaderApp {
     /// Click-to-play target: move the browse cursor to the clicked paragraph or
     /// word, then start that paragraph at the target.
     fn play_from(&mut self, paragraph: usize, word_index: Option<usize>) {
+        if self.file_load_active() {
+            return;
+        }
         self.reading.set_cursor(paragraph, word_index);
         self.start_playback();
     }
@@ -2487,6 +2933,9 @@ impl ReaderApp {
     }
 
     fn toggle_playback(&mut self) {
+        if self.player_load_pending() || self.start_spinner_visible() {
+            return;
+        }
         if self.player.as_mut().is_some_and(PlaybackPlayer::toggle) {
             return;
         }
@@ -2528,8 +2977,8 @@ impl ReaderApp {
         };
 
         let paragraphs = document.paragraphs();
-        let snap =
-            self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
+        let snap = self.document_input_active(ui.ctx())
+            && self.keymap.action_pressed(ui.ctx(), Action::Snap);
         if snap {
             self.audio_follow = true;
             self.follow_suspended = false;
@@ -2661,6 +3110,9 @@ impl ReaderApp {
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("reading_view")
             .auto_shrink([false, false]);
+        if self.file_load_active() {
+            scroll = scroll.scroll_source(egui::containers::scroll_area::ScrollSource::NONE);
+        }
         if let Some(request) = &scroll_request {
             let offset = match request {
                 ScrollRequest::Offset(offset) => *offset,
@@ -2913,8 +3365,8 @@ impl ReaderApp {
         };
 
         let highlight = self.player.as_ref().and_then(PlaybackPlayer::highlight);
-        let snap =
-            self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
+        let snap = self.document_input_active(ui.ctx())
+            && self.keymap.action_pressed(ui.ctx(), Action::Snap);
         if snap {
             self.audio_follow = true;
             self.follow_suspended = false;
@@ -3048,6 +3500,9 @@ impl ReaderApp {
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("epub_reading_view")
             .auto_shrink([false, false]);
+        if self.file_load_active() {
+            scroll = scroll.scroll_source(egui::containers::scroll_area::ScrollSource::NONE);
+        }
         if let Some(request) = &scroll_request {
             let offset = match request {
                 ScrollRequest::Offset(offset) => *offset,
@@ -3299,8 +3754,8 @@ impl ReaderApp {
             self.reading.set_cursor(cursor, Some(word));
         }
         let word_cursor = self.reading.word_cursor();
-        let snap =
-            self.reader_keys_active(ui.ctx()) && self.keymap.action_pressed(ui.ctx(), Action::Snap);
+        let snap = self.document_input_active(ui.ctx())
+            && self.keymap.action_pressed(ui.ctx(), Action::Snap);
         if snap {
             self.audio_follow = true;
             self.follow_suspended = false;
@@ -3427,6 +3882,9 @@ impl ReaderApp {
         let mut scroll = egui::ScrollArea::both()
             .id_salt("reading_view")
             .auto_shrink([false, false]);
+        if self.file_load_active() {
+            scroll = scroll.scroll_source(egui::containers::scroll_area::ScrollSource::NONE);
+        }
         if let Some(request) = &scroll_request {
             let offset = match request {
                 ScrollRequest::Offset(offset) => *offset,
@@ -3709,7 +4167,7 @@ impl ReaderApp {
     }
 
     fn handle_reading_input(&mut self, ui: &egui::Ui, count: usize) -> Option<ScrollRequest> {
-        if !self.reader_keys_active(ui.ctx()) {
+        if !self.document_input_active(ui.ctx()) {
             return None;
         }
         let input = ReadingInput::read(ui.ctx(), &self.keymap, true);
@@ -4516,6 +4974,75 @@ enum TransportIcon {
     Play,
     Pause,
     Next,
+}
+
+/// Joining the audio and worker threads can take long enough to show up as a
+/// frame hitch, so the swap drops the old player off the UI thread.
+fn discard_player(player: PlaybackPlayer) {
+    let _ = std::thread::Builder::new()
+        .name("ltmh-player-drop".to_owned())
+        .spawn(move || drop(player));
+}
+
+/// Decides whether the ordinary-start spinner is visible. `None` drops the
+/// timer. A start that already produced audio before the delay never shows a
+/// spinner; one that showed keeps the minimum display time measured from when
+/// it first became visible.
+fn spin_should_show(
+    shown: bool,
+    generating: bool,
+    requested: Duration,
+    visible: Duration,
+) -> Option<bool> {
+    if shown {
+        if !generating && visible >= START_SPINNER_MIN {
+            None
+        } else {
+            Some(true)
+        }
+    } else if requested < START_SPINNER_DELAY {
+        Some(false)
+    } else if generating {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// Dims the reading area and centres an indeterminate load indicator.
+fn loading_overlay(ui: &mut egui::Ui, label: &str) {
+    let rect = ui.max_rect();
+    ui.interact(
+        rect,
+        ui.scope_id().with("loading_overlay"),
+        egui::Sense::click_and_drag(),
+    );
+    ui.painter()
+        .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(170));
+    let center = rect.center();
+    let spinner =
+        egui::Rect::from_center_size(center - egui::vec2(0.0, 14.0), egui::vec2(28.0, 28.0));
+    egui::Spinner::new().size(28.0).paint_at(ui, spinner);
+    ui.painter().text(
+        center + egui::vec2(0.0, 28.0),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(14.0),
+        CHROME_TEXT,
+    );
+}
+
+/// Replaces the Play glyph while the player is being built off-thread.
+fn transport_spinner(ui: &mut egui::Ui, center: egui::Pos2) {
+    let rect = egui::Rect::from_center_size(center, egui::vec2(34.0, 32.0));
+    ui.interact(
+        rect,
+        ui.scope_id().with(center.x.to_bits()).with("loading"),
+        egui::Sense::hover(),
+    );
+    egui::Spinner::new()
+        .size(20.0)
+        .paint_at(ui, rect.shrink(6.0));
 }
 
 fn transport_icon(ui: &mut egui::Ui, center: egui::Pos2, icon: TransportIcon) -> egui::Response {
@@ -5469,10 +5996,15 @@ impl ReaderApp {
 
         let playing = self.player.as_ref().is_some_and(PlaybackPlayer::is_playing);
         let generating = self.player.as_ref().is_some_and(PlaybackPlayer::is_busy);
-        if transport_icon(ui, layout.prev_center, TransportIcon::Prev).clicked() {
+        let cold_loading = self.player_load_pending();
+        let loading = self.start_spinner_visible();
+        let interactive = !self.file_load_active();
+        if transport_icon(ui, layout.prev_center, TransportIcon::Prev).clicked() && interactive {
             self.move_playback_to_adjacent_paragraph(-1);
         }
-        if transport_icon(
+        if loading {
+            transport_spinner(ui, layout.play_center);
+        } else if transport_icon(
             ui,
             layout.play_center,
             if playing {
@@ -5482,29 +6014,41 @@ impl ReaderApp {
             },
         )
         .clicked()
+            && interactive
         {
             self.toggle_playback();
         }
-        if transport_icon(ui, layout.next_center, TransportIcon::Next).clicked() {
+        if transport_icon(ui, layout.next_center, TransportIcon::Next).clicked() && interactive {
             self.move_playback_to_adjacent_paragraph(1);
         }
 
         let (elapsed, total) = self.playback_times();
-        let time = format!("{} / {}", format_duration(elapsed), format_duration(total));
-        painter.text(
-            layout.time_pos,
-            egui::Align2::CENTER_CENTER,
-            &time,
-            egui::FontId::monospace(12.0),
-            if generating { CHROME_TEXT } else { CHROME_WEAK },
-        );
+        if cold_loading {
+            painter.text(
+                layout.time_pos,
+                egui::Align2::CENTER_CENTER,
+                "Loading voice…",
+                egui::FontId::monospace(12.0),
+                CHROME_TEXT,
+            );
+        } else {
+            let time = format!("{} / {}", format_duration(elapsed), format_duration(total));
+            painter.text(
+                layout.time_pos,
+                egui::Align2::CENTER_CENTER,
+                &time,
+                egui::FontId::monospace(12.0),
+                if generating { CHROME_TEXT } else { CHROME_WEAK },
+            );
+        }
 
         let fraction = if total > 0.0 {
             (elapsed / total).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        if let Some(fraction) = seek_track(ui, layout.track_rect, fraction as f32, total)
+        if interactive
+            && let Some(fraction) = seek_track(ui, layout.track_rect, fraction as f32, total)
             && let Some(player) = self.player.as_mut()
         {
             player.seek_fraction(fraction as f64);
@@ -5514,17 +6058,21 @@ impl ReaderApp {
         let mut volume_saved = false;
         ui.scope_builder(egui::UiBuilder::new().max_rect(layout.volume_rect), |ui| {
             ui.spacing_mut().slider_width = (layout.volume_rect.width() - 52.0).clamp(44.0, 108.0);
-            let response = ui.add_sized(
-                layout.volume_rect.size(),
-                egui::Slider::new(&mut self.volume, 0.0..=1.0)
-                    .show_value(false)
-                    .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
-            );
+            let response = ui
+                .add_enabled_ui(interactive, |ui| {
+                    ui.add_sized(
+                        layout.volume_rect.size(),
+                        egui::Slider::new(&mut self.volume, 0.0..=1.0)
+                            .show_value(false)
+                            .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
+                    )
+                })
+                .inner;
             volume_saved = (response.changed() && !response.dragged()) || response.drag_stopped();
             volume_changed = response.changed();
         });
         let icon = speaker_icon(ui, layout.volume_icon_center, self.volume);
-        if icon.clicked() {
+        if icon.clicked() && interactive {
             self.volume = toggle_volume(self.volume, self.last_volume);
             volume_changed = true;
             volume_saved = true;
@@ -5588,8 +6136,11 @@ impl eframe::App for ReaderApp {
             }
             Some(PerfAction::LoadModel) => {
                 self.start_playback();
+                let pending = self.player_load_pending();
                 let ready = self.player.is_some();
-                if let Some(perf) = self.perf.as_mut() {
+                if (ready || !pending)
+                    && let Some(perf) = self.perf.as_mut()
+                {
                     perf.model_ready(ready);
                 }
             }
@@ -5599,6 +6150,8 @@ impl eframe::App for ReaderApp {
             ctx.request_repaint();
         }
 
+        self.poll_background_loads(&ctx);
+
         let poll = self.player.as_mut().map(PlaybackPlayer::poll);
         match poll {
             Some(Ok(true)) => ctx.request_repaint_after(PLAYBACK_REPAINT),
@@ -5607,7 +6160,8 @@ impl eframe::App for ReaderApp {
         }
 
         let input_enabled = self.reader_keys_active(&ctx);
-        let transport = TransportInput::read(&ctx, &self.keymap, input_enabled);
+        let document_input = self.document_input_active(&ctx);
+        let transport = TransportInput::read(&ctx, &self.keymap, document_input);
         if transport.clear_cursor {
             if self.show_chapters {
                 self.show_chapters = false;
@@ -5670,21 +6224,21 @@ impl eframe::App for ReaderApp {
                 // pages on the next frame.
                 self.pdf_textures.clear();
             }
-            if self.keymap.action_pressed(&ctx, Action::Search) {
+            if document_input && self.keymap.action_pressed(&ctx, Action::Search) {
                 if self.search.is_open() {
                     self.search.close();
                 } else {
                     self.open_search();
                 }
             }
-            if self.keymap.action_pressed(&ctx, Action::ToggleContents) {
+            if document_input && self.keymap.action_pressed(&ctx, Action::ToggleContents) {
                 if self.show_chapters {
                     self.show_chapters = false;
                 } else {
                     self.open_contents();
                 }
             }
-            if self.keymap.action_pressed(&ctx, Action::ToggleBookmark) {
+            if document_input && self.keymap.action_pressed(&ctx, Action::ToggleBookmark) {
                 self.toggle_bookmark();
             }
             if self.copy_shortcut_pressed(&ctx) {
@@ -5698,7 +6252,7 @@ impl eframe::App for ReaderApp {
 
         // Match navigation stays available while the Search window is open,
         // unless its query field owns the keyboard.
-        if self.capturing.is_none() && !self.text_input_focused(&ctx) {
+        if self.capturing.is_none() && !self.text_input_focused(&ctx) && !self.file_load_active() {
             if self.keymap.action_pressed(&ctx, Action::NextMatch) {
                 self.search.next();
                 if let Some(index) = self.search.active_index() {
@@ -5743,6 +6297,7 @@ impl eframe::App for ReaderApp {
                 self.transport_bar(ui);
             });
 
+        let overlay_label = self.loading_overlay_label();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(SURROUND))
             .show(ui, |ui| {
@@ -5793,6 +6348,10 @@ impl eframe::App for ReaderApp {
                             }
                         }
                     });
+                }
+
+                if let Some(label) = overlay_label {
+                    loading_overlay(ui, label);
                 }
             });
 
@@ -6948,6 +7507,156 @@ mod tests {
             chapter_positions(&chapters),
             [ChapterPosition::Paragraph(1), ChapterPosition::Paragraph(4)]
         );
+    }
+
+    #[test]
+    fn play_target_captures_the_word_before_the_cursor_moves() {
+        struct TestDocument(Vec<String>);
+        impl Document for TestDocument {
+            fn paragraphs(&self) -> &[String] {
+                &self.0
+            }
+        }
+
+        let text = "one two three".to_owned();
+        let mut app = ReaderApp {
+            current: Some(OpenDocument {
+                record: DocumentRecord {
+                    id: 0,
+                    path: String::new(),
+                    content_hash: String::new(),
+                    format: Format::Txt,
+                    title: String::new(),
+                    added_at: 0,
+                },
+                content: Some(Box::new(TestDocument(vec![
+                    text.clone(),
+                    "later paragraph".to_owned(),
+                ]))),
+            }),
+            ..ReaderApp::default()
+        };
+        app.reading.open(2);
+        app.reading.set_cursor(0, Some(1));
+
+        let captured = app.play_target().expect("cursor target");
+        app.reading.set_cursor(1, None);
+        let moved = app.play_target().expect("moved cursor target");
+
+        assert_eq!(captured.paragraph, 0);
+        assert_eq!(
+            captured.source,
+            Some(word_ranges(&text)[1].start),
+            "the clicked word offset is captured"
+        );
+        assert_eq!(moved.paragraph, 1);
+    }
+
+    #[test]
+    fn a_document_load_blocks_reader_input_and_reports_loading() {
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/epub/single.epub");
+        let mut app = ReaderApp::default();
+        let generation = app.loading_document.begin(move || {
+            let _ = gate.recv();
+            let document = EpubReaderDocument::open(&path).map_err(|error| error.to_string())?;
+            Ok(LoadedEpub {
+                path,
+                content_hash: String::new(),
+                document,
+            })
+        });
+        app.pending_document = Some(PendingDocument { generation, now: 0 });
+        let ctx = egui::Context::default();
+
+        assert!(app.loading_document.is_active());
+        assert!(!app.document_input_active(&ctx));
+        assert_eq!(app.loading_overlay_label(), Some("Loading document…"));
+
+        release.send(()).unwrap();
+    }
+
+    #[test]
+    fn a_pending_pdf_action_reports_loading_pages() {
+        let app = ReaderApp {
+            pending_pdf: Some(PendingPdfAction::Bookmarks),
+            ..ReaderApp::default()
+        };
+
+        assert_eq!(app.loading_overlay_label(), Some("Loading pages…"));
+        assert!(!app.document_input_active(&egui::Context::default()));
+    }
+
+    #[test]
+    fn start_spinner_waits_for_the_delay_and_respects_the_minimum() {
+        assert_eq!(
+            spin_should_show(false, true, Duration::from_millis(100), Duration::ZERO),
+            Some(false)
+        );
+        assert_eq!(
+            spin_should_show(false, true, START_SPINNER_DELAY, Duration::ZERO),
+            Some(true)
+        );
+        assert_eq!(
+            spin_should_show(false, false, START_SPINNER_DELAY, Duration::ZERO),
+            None,
+            "a start that already produced audio never shows a spinner"
+        );
+        assert_eq!(
+            spin_should_show(true, false, START_SPINNER_MIN, Duration::from_millis(200)),
+            Some(true),
+            "a shown spinner holds through the minimum"
+        );
+        assert_eq!(
+            spin_should_show(true, false, START_SPINNER_MIN, START_SPINNER_MIN),
+            None,
+            "the minimum has passed once audio is playing"
+        );
+        assert_eq!(
+            spin_should_show(true, true, START_SPINNER_MIN, Duration::from_secs(2)),
+            Some(true),
+            "generation keeps the spinner past the minimum"
+        );
+    }
+
+    #[test]
+    fn start_spinner_minimum_counts_from_when_it_becomes_visible() {
+        assert_eq!(
+            spin_should_show(true, false, START_SPINNER_MIN, Duration::from_millis(100)),
+            Some(true),
+            "only 100 ms of visible time has elapsed"
+        );
+        assert_eq!(
+            spin_should_show(
+                true,
+                false,
+                START_SPINNER_MIN + Duration::from_millis(100),
+                START_SPINNER_MIN
+            ),
+            None,
+            "the minimum is measured from the first visible frame"
+        );
+    }
+
+    #[test]
+    fn a_pending_player_owns_the_playbar_spinner() {
+        let app = ReaderApp {
+            pending_playback: Some(PendingPlayback {
+                generation: 1,
+                target: StartTarget {
+                    paragraph: 0,
+                    source: None,
+                },
+                schedule: Vec::new(),
+                content_hash: String::new(),
+                threads: 1,
+            }),
+            ..ReaderApp::default()
+        };
+
+        assert!(app.player_load_pending());
+        assert!(app.start_spinner_visible());
+        assert_eq!(app.loading_overlay_label(), None);
     }
 
     #[test]

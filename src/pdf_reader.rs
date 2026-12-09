@@ -225,6 +225,20 @@ impl PdfReaderDocument {
         self.ensure_through(self.pages.len().saturating_sub(1))
     }
 
+    /// True when no page extraction remains.
+    pub fn is_fully_extracted(&self) -> bool {
+        self.engine.is_none() || self.pages.is_empty() || self.extracted_through >= self.pages.len()
+    }
+
+    /// Extracts exactly one pending page. The caller slices a full extraction
+    /// across frames so the UI keeps painting and the spinner keeps moving.
+    pub fn ensure_next_page(&mut self) -> Result<(), PdfReaderError> {
+        if self.is_fully_extracted() {
+            return Ok(());
+        }
+        self.ensure_through(self.extracted_through)
+    }
+
     /// Extracts every page eagerly. Kept for tests and for callers that already
     /// hold all page data.
     pub fn from_engine(engine: &dyn PdfEngine) -> Result<Self, PdfReaderError> {
@@ -801,6 +815,40 @@ mod tests {
         );
         assert!(document.pages()[2].is_text());
         assert_eq!(document.pages()[2].paragraphs[0].paragraph, 2);
+    }
+
+    #[test]
+    fn ensure_next_page_extracts_one_page_and_reports_completion() {
+        let engine = CountingEngine {
+            pages: vec![
+                page(&["First page."]),
+                page(&["Second page."]),
+                page(&["Third page."]),
+                page(&["Fourth page."]),
+            ],
+            page_loads: std::cell::Cell::new(0),
+        };
+
+        let mut document =
+            PdfReaderDocument::from_lazy_engine(Box::new(engine)).expect("lazy document");
+
+        assert!(!document.is_fully_extracted());
+        assert!(document.pages()[2].is_pending());
+        assert!(document.pages()[3].is_pending());
+
+        document.ensure_next_page().expect("extract one page");
+        assert!(document.pages()[2].is_text());
+        assert!(document.pages()[3].is_pending());
+        assert!(!document.is_fully_extracted());
+
+        document.ensure_next_page().expect("extract fourth page");
+        assert!(document.pages()[3].is_text());
+        assert!(document.is_fully_extracted());
+
+        document
+            .ensure_next_page()
+            .expect("finished extraction is a no-op");
+        assert_eq!(document.paragraphs().len(), 4);
     }
 
     #[test]

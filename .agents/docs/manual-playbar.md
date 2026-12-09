@@ -25,3 +25,19 @@ Kokoro assets from ticket 23.
     button is a no-op; it does not wrap or restart the same paragraph.
 11. Open Settings > Playback and choose another voice. Playback continues on the
     new voice at the spoken word.
+12. Start a cold playback (fresh process or model not yet loaded). The play
+    glyph becomes a spinner and the time label reads `Loading voice…`. The
+    window keeps painting. When the player is ready, audio starts at the target
+    captured when the playbar was clicked. `Play`, `space`, and `Pause` are
+    ignored until then; `Next`/`Prev` move the browse cursor without retargeting
+    the pending start.
+13. Restart the app to drop the loaded player, then start a cold playback and
+    open another document. The pending player is discarded and the new document
+    does not auto-play.
+14. In the newly opened document, start playback once so the player is loaded,
+    then click a word or paragraph whose audio is not cached. If the first block
+    takes longer than 150 ms, the Play glyph becomes a spinner until audio
+    starts; the elapsed/total time stays visible. `Play` and `space` are
+    ignored while that spinner is visible. Clicking another word, pressing
+    `Enter`, or using `Next`/`Prev` retargets playback and keeps the spinner
+    running until the newest start produces audio.

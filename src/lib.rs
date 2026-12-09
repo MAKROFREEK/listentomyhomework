@@ -14,6 +14,7 @@ pub mod highlights;
 pub mod keymap;
 pub mod kokoro;
 pub mod library;
+pub mod loading;
 pub mod model_assets;
 pub mod paragraph;
 pub mod pdf;

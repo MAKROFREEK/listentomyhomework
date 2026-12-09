@@ -34,8 +34,10 @@ cargo test --test pdf_engine
 
 1. Press `j`/`k` to move the browse cursor. Each paragraph gets a distinct
    outline over its PDF lines.
-2. Press `space`. The paragraph highlight follows the spoken paragraph and the
-   word highlight covers the spoken word's PDF character boxes.
+2. Press `space`. A spinner replaces the play glyph while the player loads; the
+   window keeps painting. Once ready, the paragraph highlight follows the
+   spoken paragraph and the word highlight covers the spoken word's PDF
+   character boxes.
 3. Press `w`/`b` to move by word. The browse word outline sits on the word.
 4. Press `z` to snap the view back to the spoken paragraph after scrolling
    away.
