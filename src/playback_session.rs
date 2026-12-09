@@ -231,12 +231,21 @@ impl PlaybackPlayer {
         }
     }
 
-    /// Space semantics: pause a playing paragraph. Returns false when the
-    /// caller should start a fresh session from the cursor instead.
     /// Pauses an audible session. Does nothing while generating or already
     /// paused, matching the play/pause toggle.
     pub fn pause(&mut self) {
         if self.state == State::Playing {
+            self.output.pause();
+            self.paused = true;
+            self.state = State::Paused;
+        }
+    }
+
+    /// Stops playback for a document switch. A generating player is cancelled
+    /// instead of being left to start when its prebuffer fills.
+    pub fn stop(&mut self) {
+        if matches!(self.state, State::Playing | State::Generating) {
+            self.cancel_jobs();
             self.output.pause();
             self.paused = true;
             self.state = State::Paused;

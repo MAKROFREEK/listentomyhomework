@@ -44,6 +44,8 @@ pub struct PerfRun {
     samples: Vec<f64>,
     model_requested: bool,
     model_ready: bool,
+    model_failed: bool,
+    model_loaded_frames: u32,
     rss_peak_mb: f64,
     rss_last_mb: f64,
 }
@@ -67,6 +69,8 @@ impl PerfRun {
             samples: Vec::with_capacity(frames as usize),
             model_requested: false,
             model_ready: false,
+            model_failed: false,
+            model_loaded_frames: 0,
             rss_peak_mb: 0.0,
             rss_last_mb: 0.0,
         })
@@ -95,6 +99,7 @@ impl PerfRun {
         if ready {
             println!("perf model: loaded");
         } else {
+            self.model_failed = true;
             println!("perf model: FAILED to load");
         }
     }
@@ -109,6 +114,7 @@ impl PerfRun {
                 if self.model_ready {
                     self.rss_last_mb = resident_mb().unwrap_or(0.0);
                     self.rss_peak_mb = self.rss_peak_mb.max(self.rss_last_mb);
+                    self.model_loaded_frames += 1;
                 }
             }
             Phase::Warmup => {}
@@ -116,6 +122,13 @@ impl PerfRun {
                 self.samples.push(elapsed.as_secs_f64() * 1_000.0);
             }
             Phase::Done => {}
+        }
+
+        if self.phase == Phase::Model {
+            if self.model_failed || self.model_loaded_frames >= self.phase_frames() {
+                return self.finish_phase();
+            }
+            return false;
         }
 
         if self.frame < self.phase_frames() {
@@ -161,7 +174,9 @@ impl PerfRun {
                 }
             }
             Phase::Model => {
-                if self.model_ready {
+                if self.model_failed {
+                    println!("perf rss: FAIL (model failed to load)");
+                } else if self.model_ready {
                     let verdict = if self.rss_peak_mb < RSS_BUDGET_MB {
                         "PASS"
                     } else {

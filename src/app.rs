@@ -392,7 +392,14 @@ struct OpenDocument {
 /// A background EPUB parse. The old document stays current until this lands.
 struct PendingDocument {
     generation: u64,
-    record: DocumentRecord,
+    now: i64,
+}
+
+/// An EPUB parsed off the UI thread, with the bytes hash needed for its record.
+struct LoadedEpub {
+    path: PathBuf,
+    content_hash: String,
+    document: EpubReaderDocument,
 }
 
 /// A player built off the UI thread, plus everything the pending start needs.
@@ -405,10 +412,10 @@ struct PendingPlayback {
 }
 
 /// Tracks the ordinary-start spinner. It first appears after
-/// `START_SPINNER_DELAY` and stays until the minimum has passed.
+/// `START_SPINNER_DELAY` and stays visible for `START_SPINNER_MIN`.
 struct PlaybackSpin {
     since: Instant,
-    shown: bool,
+    shown_since: Option<Instant>,
 }
 
 /// A full PDF extraction that resumes one user action when it finishes.
@@ -492,7 +499,7 @@ pub struct ReaderApp {
     current: Option<OpenDocument>,
     reading: ReadingState,
     player: Option<PlaybackPlayer>,
-    loading_document: Loading<EpubReaderDocument>,
+    loading_document: Loading<LoadedEpub>,
     pending_document: Option<PendingDocument>,
     loading_player: Loading<PlaybackPlayer>,
     pending_playback: Option<PendingPlayback>,
@@ -937,6 +944,7 @@ impl ReaderApp {
         let mut delete = None;
         let rows = self.bookmarks.clone();
         let resolutions = self.bookmark_resolutions.clone();
+        let jumps_ready = !self.pdf_needs_full_extraction();
         let slot = self.popups.slot(Popup::Bookmarks);
         let (centre, placement) =
             popup_centre(*slot, self.show_bookmarks, ctx.current_pass_index() > 0);
@@ -967,7 +975,7 @@ impl ReaderApp {
                                 };
                                 if ui
                                     .add_enabled(
-                                        resolution.state.is_jumpable(),
+                                        jumps_ready && resolution.state.is_jumpable(),
                                         egui::Button::new(text).min_size(egui::vec2(400.0, 22.0)),
                                     )
                                     .clicked()
@@ -1004,6 +1012,9 @@ impl ReaderApp {
     }
 
     fn jump_to_bookmark(&mut self, row: BookmarkRow, resolution: ResolvedBookmark) {
+        if self.pdf_needs_full_extraction() {
+            return;
+        }
         let Some(paragraph) = resolution.paragraph else {
             return;
         };
@@ -1436,35 +1447,69 @@ impl ReaderApp {
             return;
         }
 
-        match load_document(library, &path, unix_now()) {
-            Ok(record) => self.start_document_load(record),
-            Err(error) => self.error = Some(error),
+        let format = match Format::from_path(&path) {
+            Some(format) => format,
+            None => {
+                self.error = Some(format!("Unsupported format: {}", path.display()));
+                return;
+            }
+        };
+        if format == Format::Epub {
+            self.start_epub_load(path);
+        } else {
+            match load_document(library, &path, unix_now()) {
+                Ok(record) => self.start_document_load(record),
+                Err(error) => self.error = Some(error),
+            }
         }
 
         self.refresh_recents();
     }
 
-    /// Accepts a library record and either parses the content now or, for
-    /// EPUB, hands it to a background thread. The old document stays current
-    /// until an EPUB parse succeeds.
+    /// Accepts a library record and parses its content. TXT, Markdown, and PDF
+    /// load on the UI thread; EPUB goes to a background thread.
     fn start_document_load(&mut self, record: DocumentRecord) {
-        self.cancel_open_work();
-        self.error = None;
-        self.notice = None;
-        self.relink = None;
-        self.relink_error = None;
+        self.prepare_document_load();
 
         if record.format == Format::Epub {
-            let path = PathBuf::from(&record.path);
-            let generation = self
-                .loading_document
-                .begin(move || EpubReaderDocument::open(&path).map_err(|error| error.to_string()));
-            self.pending_document = Some(PendingDocument { generation, record });
+            self.begin_epub_load(PathBuf::from(&record.path), unix_now());
             return;
         }
 
         let content = self.load_reading_document(&record);
         self.install_document(record, content);
+    }
+
+    fn start_epub_load(&mut self, path: PathBuf) {
+        self.prepare_document_load();
+        self.begin_epub_load(path, unix_now());
+    }
+
+    fn prepare_document_load(&mut self) {
+        self.cancel_open_work();
+        self.error = None;
+        self.notice = None;
+        self.relink = None;
+        self.relink_error = None;
+    }
+
+    /// Starts the EPUB read, hash, and parse before any of them touch the UI
+    /// thread. The library write waits for the hash on the main thread.
+    fn begin_epub_load(&mut self, path: PathBuf, now: i64) {
+        let generation = self.loading_document.begin(move || {
+            let path = std::fs::canonicalize(&path)
+                .map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+            let bytes = std::fs::read(&path)
+                .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+            let content_hash = content_hash(&bytes);
+            let document = EpubReaderDocument::open(&path).map_err(|error| error.to_string())?;
+            Ok(LoadedEpub {
+                path,
+                content_hash,
+                document,
+            })
+        });
+        self.pending_document = Some(PendingDocument { generation, now });
     }
 
     /// Drops every load tied to the outgoing document and pauses audible
@@ -1477,7 +1522,7 @@ impl ReaderApp {
         self.playback_spin = None;
         self.pending_pdf = None;
         if let Some(player) = self.player.as_mut() {
-            player.pause();
+            player.stop();
         }
     }
 
@@ -1735,9 +1780,10 @@ impl ReaderApp {
 
     fn begin_playback_spin(&mut self) {
         let shown = self.start_spinner_visible();
+        let now = Instant::now();
         self.playback_spin = Some(PlaybackSpin {
-            since: Instant::now(),
-            shown,
+            since: now,
+            shown_since: shown.then_some(now),
         });
     }
 
@@ -1747,29 +1793,34 @@ impl ReaderApp {
         if self.player_load_pending() {
             return true;
         }
-        self.playback_spin.as_ref().is_some_and(|spin| spin.shown)
+        self.playback_spin
+            .as_ref()
+            .is_some_and(|spin| spin.shown_since.is_some())
     }
 
     fn update_playback_spin(&mut self) {
         if self.player_load_pending() {
             if let Some(spin) = self.playback_spin.as_mut() {
-                spin.shown = true;
+                spin.shown_since.get_or_insert_with(Instant::now);
             }
             return;
         }
-        let Some(spin) = self.playback_spin.as_ref() else {
+        let Some(spin) = self.playback_spin.as_mut() else {
             return;
         };
         let generating = self
             .player
             .as_ref()
             .is_some_and(PlaybackPlayer::is_generating);
-        match spin_should_show(spin.shown, generating, spin.since.elapsed()) {
-            Some(shown) => {
-                if let Some(spin) = self.playback_spin.as_mut() {
-                    spin.shown = shown;
-                }
+        let requested = spin.since.elapsed();
+        let visible = spin
+            .shown_since
+            .map_or(Duration::ZERO, |since| since.elapsed());
+        match spin_should_show(spin.shown_since.is_some(), generating, requested, visible) {
+            Some(true) => {
+                spin.shown_since.get_or_insert_with(Instant::now);
             }
+            Some(false) => spin.shown_since = None,
             None => self.playback_spin = None,
         }
     }
@@ -1891,7 +1942,32 @@ impl ReaderApp {
             return;
         }
         match completed.result {
-            Ok(epub) => self.install_document(pending.record, Some(Box::new(epub))),
+            Ok(loaded) => {
+                let Some(library) = self.library.as_ref() else {
+                    self.error = Some("The library is unavailable.".to_owned());
+                    return;
+                };
+                let title = loaded
+                    .path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("Untitled")
+                    .to_owned();
+                let record = library.open_document(
+                    &loaded.path,
+                    &loaded.content_hash,
+                    Format::Epub,
+                    &title,
+                    pending.now,
+                );
+                match record {
+                    Ok(record) => {
+                        self.install_document(record, Some(Box::new(loaded.document)));
+                        self.refresh_recents();
+                    }
+                    Err(error) => self.error = Some(error.to_string()),
+                }
+            }
             Err(error) => self.error = Some(error),
         }
     }
@@ -4910,15 +4986,21 @@ fn discard_player(player: PlaybackPlayer) {
 
 /// Decides whether the ordinary-start spinner is visible. `None` drops the
 /// timer. A start that already produced audio before the delay never shows a
-/// spinner; one that showed keeps the minimum display time.
-fn spin_should_show(shown: bool, generating: bool, elapsed: Duration) -> Option<bool> {
+/// spinner; one that showed keeps the minimum display time measured from when
+/// it first became visible.
+fn spin_should_show(
+    shown: bool,
+    generating: bool,
+    requested: Duration,
+    visible: Duration,
+) -> Option<bool> {
     if shown {
-        if !generating && elapsed >= START_SPINNER_MIN {
+        if !generating && visible >= START_SPINNER_MIN {
             None
         } else {
             Some(true)
         }
-    } else if elapsed < START_SPINNER_DELAY {
+    } else if requested < START_SPINNER_DELAY {
         Some(false)
     } else if generating {
         Some(true)
@@ -5940,6 +6022,7 @@ impl ReaderApp {
             self.move_playback_to_adjacent_paragraph(1);
         }
 
+        let (elapsed, total) = self.playback_times();
         if cold_loading {
             painter.text(
                 layout.time_pos,
@@ -5949,7 +6032,6 @@ impl ReaderApp {
                 CHROME_TEXT,
             );
         } else {
-            let (elapsed, total) = self.playback_times();
             let time = format!("{} / {}", format_duration(elapsed), format_duration(total));
             painter.text(
                 layout.time_pos,
@@ -5960,7 +6042,6 @@ impl ReaderApp {
             );
         }
 
-        let (elapsed, total) = self.playback_times();
         let fraction = if total > 0.0 {
             (elapsed / total).clamp(0.0, 1.0)
         } else {
@@ -7478,19 +7559,14 @@ mod tests {
         let mut app = ReaderApp::default();
         let generation = app.loading_document.begin(move || {
             let _ = gate.recv();
-            EpubReaderDocument::open(&path).map_err(|error| error.to_string())
-        });
-        app.pending_document = Some(PendingDocument {
-            generation,
-            record: DocumentRecord {
-                id: 0,
-                path: String::new(),
+            let document = EpubReaderDocument::open(&path).map_err(|error| error.to_string())?;
+            Ok(LoadedEpub {
+                path,
                 content_hash: String::new(),
-                format: Format::Epub,
-                title: String::new(),
-                added_at: 0,
-            },
+                document,
+            })
         });
+        app.pending_document = Some(PendingDocument { generation, now: 0 });
         let ctx = egui::Context::default();
 
         assert!(app.loading_document.is_active());
@@ -7514,32 +7590,51 @@ mod tests {
     #[test]
     fn start_spinner_waits_for_the_delay_and_respects_the_minimum() {
         assert_eq!(
-            spin_should_show(false, true, Duration::from_millis(100)),
+            spin_should_show(false, true, Duration::from_millis(100), Duration::ZERO),
             Some(false)
         );
         assert_eq!(
-            spin_should_show(false, true, START_SPINNER_DELAY),
+            spin_should_show(false, true, START_SPINNER_DELAY, Duration::ZERO),
             Some(true)
         );
         assert_eq!(
-            spin_should_show(false, false, START_SPINNER_DELAY),
+            spin_should_show(false, false, START_SPINNER_DELAY, Duration::ZERO),
             None,
             "a start that already produced audio never shows a spinner"
         );
         assert_eq!(
-            spin_should_show(true, false, Duration::from_millis(200)),
+            spin_should_show(true, false, START_SPINNER_MIN, Duration::from_millis(200)),
             Some(true),
             "a shown spinner holds through the minimum"
         );
         assert_eq!(
-            spin_should_show(true, false, START_SPINNER_MIN),
+            spin_should_show(true, false, START_SPINNER_MIN, START_SPINNER_MIN),
             None,
             "the minimum has passed once audio is playing"
         );
         assert_eq!(
-            spin_should_show(true, true, Duration::from_secs(2)),
+            spin_should_show(true, true, START_SPINNER_MIN, Duration::from_secs(2)),
             Some(true),
             "generation keeps the spinner past the minimum"
+        );
+    }
+
+    #[test]
+    fn start_spinner_minimum_counts_from_when_it_becomes_visible() {
+        assert_eq!(
+            spin_should_show(true, false, START_SPINNER_MIN, Duration::from_millis(100)),
+            Some(true),
+            "only 100 ms of visible time has elapsed"
+        );
+        assert_eq!(
+            spin_should_show(
+                true,
+                false,
+                START_SPINNER_MIN + Duration::from_millis(100),
+                START_SPINNER_MIN
+            ),
+            None,
+            "the minimum is measured from the first visible frame"
         );
     }
 

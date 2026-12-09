@@ -72,11 +72,14 @@ Fixtures:
 
 ## Load failure
 
-1. Start a cold Play, then remove one model file while the spinner runs.
+1. Quit. Back up one file under `/tmp/ltmh-error-states/models/` and replace
+   its contents with corrupt bytes (for example `printf 'x' > <asset>`).
+2. Relaunch, open a document, and press `space`.
+   - The presence check passes and the background load fails verification.
    - The inline error names the failure; the playbar returns to Play.
-2. Press `space` again after restoring the file.
+3. Restore the backed-up file and press `space` again.
    - The load retries; the stale error clears when the retry starts.
-3. Open a corrupt EPUB.
+4. Open a corrupt EPUB.
    - The dimmed overlay disappears, the old book remains usable, and the error
      is shown inline.
 

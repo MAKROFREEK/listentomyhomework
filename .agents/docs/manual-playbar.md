@@ -31,9 +31,11 @@ Kokoro assets from ticket 23.
     captured when the playbar was clicked. `Play`, `space`, and `Pause` are
     ignored until then; `Next`/`Prev` move the browse cursor without retargeting
     the pending start.
-13. Start a cold playback, then open another document. The pending player is
-    discarded and the new document does not auto-play.
-14. Click a word or paragraph whose audio is not cached. If the first block
+13. Restart the app to drop the loaded player, then start a cold playback and
+    open another document. The pending player is discarded and the new document
+    does not auto-play.
+14. In the newly opened document, start playback once so the player is loaded,
+    then click a word or paragraph whose audio is not cached. If the first block
     takes longer than 150 ms, the Play glyph becomes a spinner until audio
     starts; the elapsed/total time stays visible. `Play` and `space` are
     ignored while that spinner is visible. Clicking another word, pressing

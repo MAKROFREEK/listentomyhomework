@@ -824,6 +824,7 @@ mod tests {
                 page(&["First page."]),
                 page(&["Second page."]),
                 page(&["Third page."]),
+                page(&["Fourth page."]),
             ],
             page_loads: std::cell::Cell::new(0),
         };
@@ -833,15 +834,21 @@ mod tests {
 
         assert!(!document.is_fully_extracted());
         assert!(document.pages()[2].is_pending());
+        assert!(document.pages()[3].is_pending());
 
         document.ensure_next_page().expect("extract one page");
         assert!(document.pages()[2].is_text());
+        assert!(document.pages()[3].is_pending());
+        assert!(!document.is_fully_extracted());
+
+        document.ensure_next_page().expect("extract fourth page");
+        assert!(document.pages()[3].is_text());
         assert!(document.is_fully_extracted());
 
         document
             .ensure_next_page()
             .expect("finished extraction is a no-op");
-        assert_eq!(document.paragraphs().len(), 3);
+        assert_eq!(document.paragraphs().len(), 4);
     }
 
     #[test]

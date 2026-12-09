@@ -55,11 +55,13 @@ Fixtures:
 
 ## Failure and retry
 
-1. Quit and remove the model directory from the scratch app data.
+1. Quit. In the scratch app data, back up one file under `models/` and replace
+   its contents with corrupt bytes (for example `printf 'x' > <asset>`).
 2. Relaunch, open a document, and press `space`.
-   - Settings opens on the Model tab with the download message.
-   - The playbar returns to Play; no spinner remains.
-3. Restore the assets and press `space` again.
+   - The presence check passes and the background load fails verification.
+   - The inline error names the failure; the playbar returns to Play; no
+     spinner remains.
+3. Restore the backed-up asset and press `space` again.
    - The load retries and playback starts.
 
 ## EPUB open
@@ -88,7 +90,9 @@ Fixtures:
 2. Repeat using **Menu > Reading > Search** on an unextracted PDF.
    - The same overlay appears, then the Search window opens with every
      paragraph.
-3. Repeat with **Menu > Reading > Bookmarks** on an unextracted PDF.
+3. On a fresh, unextracted long PDF, add a bookmark with `m`, then reopen the
+   PDF to reset its extraction state. Open **Menu > Reading > Bookmarks**
+   before scrolling to the end.
    - The overlay appears, then bookmark resolutions fill in.
 4. Start a Play extraction, then use **Menu > Reading > Search** before it
    completes.
