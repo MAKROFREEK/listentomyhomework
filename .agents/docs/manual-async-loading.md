@@ -6,11 +6,20 @@ loader seam, so this script is the real-model and real-audio check.
 
 ## Setup
 
-Use a scratch library and the verified Kokoro assets:
+Use a writable scratch library. Kokoro assets live under `<data dir>/models`;
+copy a verified model tree there once, or download and verify it from
+**Settings > Model** on first launch.
 
 ```sh
-LISTENTOMYHOMEWORK_DATA_DIR=/home/jonesjc/.cache/ltmh-kokoro-bench cargo run --release
+SCRATCH=/tmp/ltmh-async-loading
+VERIFIED_KOKORO=/path/to/verified-kokoro   # directory containing models/
+mkdir -p "$SCRATCH/models"
+cp -a "$VERIFIED_KOKORO/models/." "$SCRATCH/models/"
+LISTENTOMYHOMEWORK_DATA_DIR="$SCRATCH" cargo run --release
 ```
+
+If `$SCRATCH/models` is empty, the Model tab opens; choose **Download** and wait
+for verification before running the checks.
 
 Fixtures:
 
