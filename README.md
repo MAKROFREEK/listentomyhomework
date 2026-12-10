@@ -23,7 +23,7 @@ way when you want to drive.
 ## Features
 
 - **Four formats.** PDF, EPUB 2/3, Markdown, and plain text; scanned PDF pages
-  render as images (no reading support).
+  render as images (no reading support, nor is it planned).
 - **Local read-aloud.** Kokoro-82M runs on the CPU through ONNX Runtime. The
   spoken paragraph and word are highlighted as audio is consumed, and clicking a
   passage jumps there. No cloud, no account, no network after the model download.
