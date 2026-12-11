@@ -23,6 +23,15 @@ serde_json = "1.0.154"
 sha2 = "0.11.3"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 
+# The prebuilt ONNX Runtime distributions published for these targets have no
+# plain CPU build, so `ort` cannot resolve one from the base feature set.
+# DirectML is the closest Windows row; CoreML is the only Apple Silicon row.
+[target.'cfg(windows)'.dependencies]
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "api-31", "tls-rustls", "directml"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "api-31", "tls-rustls", "coreml"] }
+
 [dev-dependencies]
 hound = "3.5.1"
 
