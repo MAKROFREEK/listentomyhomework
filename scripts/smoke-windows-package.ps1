@@ -63,13 +63,23 @@ try {
     $process = Start-Process -FilePath $exe -WorkingDirectory $work -PassThru `
         -RedirectStandardOutput $log -RedirectStandardError "$log.err"
     $finished = $process.WaitForExit(120000)
-    if (-not $finished) {
+    $exitCode = $null
+    if ($finished) {
+        $exitCode = $process.ExitCode
+    }
+    else {
         # Reaching a first frame means the process runs a window loop, not that it exits.
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
     }
     $output = ""
     if (Test-Path $log) { $output += (Get-Content $log -Raw -ErrorAction SilentlyContinue) }
     if (Test-Path "$log.err") { $output += (Get-Content "$log.err" -Raw -ErrorAction SilentlyContinue) }
+
+    # A window-loop app must keep running. Exiting on its own is a startup
+    # failure, whether or not it printed anything.
+    if ($finished -and $exitCode -ne 0) {
+        throw "packaged app exited with code $exitCode before showing a window:`n$output"
+    }
 
     if ($output -match "startup first-frame:") {
         $line = ($output -split "`n" | Where-Object { $_ -match "startup first-frame:" } | Select-Object -First 1)
