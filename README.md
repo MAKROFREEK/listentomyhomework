@@ -104,19 +104,18 @@ with `LISTENTOMYHOMEWORK_DATA_DIR`.
 |---|---|
 | Linux x86_64 | Supported and packaged; a workflow builds, smoke-tests, and attaches a tarball on `v*` tags. Requires glibc 2.39 (Ubuntu 24.04) or newer |
 | macOS | Untested |
-| Windows | Untested |
+| Windows x86_64 | Best-effort and unsigned; a workflow builds and attaches a zip on `v*` tags. Requires no separate installer, but SmartScreen warns on first launch. See [Windows](#windows) |
 
 ### Linux
 
 #### From a release tarball (recommended)
 
-Download `listentomyhomework-<version>-linux-x86_64.tar.gz` and its `.sha256`
+Download `listentomyhomework-<version>-linux-x86_64.tar.gz`
 from [Releases](https://github.com/MAKROFREEK/listentomyhomework/releases), then:
 
 ```sh
-sha256sum -c listentomyhomework-*.tar.gz.sha256
 tar -xzf listentomyhomework-*.tar.gz
-./listentomyhomework-*/listentomyhomework
+./listentomyhomework
 ```
 
 The extraction directory holds the binary, `libpdfium.so` beside it, `LICENSE`,
@@ -165,8 +164,33 @@ untested and expected to need changes.
 
 ### Windows
 
-Not tested or packaged yet. There is no prebuilt binary. Building from source is
-untested and expected to need changes.
+Best-effort and unsigned. There is no installer: download
+`listentomyhomework-<version>-windows-x86_64.zip` from
+[Releases](https://github.com/MAKROFREEK/listentomyhomework/releases), extract
+it, and run `listentomyhomework.exe`. Keep `pdfium.dll` and any bundled `.dll`
+files beside the executable.
+
+Windows SmartScreen warns because the build carries no code signature. Choose
+**More info**, then **Run anyway**. Verify the `.sha256` file first if you want
+to check the download.
+
+Scope for v1:
+
+- x86_64 only.
+- Unsigned. Code signing is not a release gate.
+- Building from source needs the Visual Studio C++ build tools and
+  `scripts/install-pdfium.ps1`.
+- ONNX Runtime is linked statically with the DirectML provider; no
+  `onnxruntime.dll` ships.
+- Requires an x86_64 CPU with AVX (any CPU from roughly 2011 onward). The
+  prebuilt ONNX Runtime is compiled with AVX, so the app dies with an illegal
+  instruction on CPUs without it — including some virtual machines whose CPU
+  model does not expose AVX.
+- Verified manually on a Windows x86_64 virtual machine and a physical machine.
+  Hardware beyond those two is untested.
+
+See `.agents/docs/manual-windows-package.md` for the packaging and smoke-test
+procedure.
 
 ## Keybindings
 

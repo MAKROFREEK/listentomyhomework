@@ -26,32 +26,43 @@ try {
     if (-not (Test-Path $exe)) { throw "packaged binary is missing" }
 
     # Refuse any import that neither Windows nor the package provides.
-    $imports = & dumpbin /DEPENDENTS $exe
-    if ($LASTEXITCODE -ne 0) { throw "dumpbin failed on the packaged binary" }
-    $packaged = @("pdfium.dll")
-    $builtin = @("KERNEL32.dll", "USER32.dll", "GDI32.dll", "ADVAPI32.dll", "SHELL32.dll", "ole32.dll",
-        "OLEAUT32.dll", "WS2_32.dll", "bcrypt.dll", "Shlwapi.dll", "winmm.dll", "ntdll.dll", "dbghelp.dll",
-        "d3d12.dll", "d3d11.dll", "dxgi.dll", "dcomp.dll", "dwmapi.dll", "comctl32.dll", "comdlg32.dll",
-        "crypt32.dll", "msvcrt.dll", "UCRTBASE.dll", "api-ms-win-crt-*.dll", "powrprof.dll",
-        "setupapi.dll", "userenv.dll", "version.dll", "wevtapi.dll", "imm32.dll", "msimg32.dll",
-        "opengl32.dll", "d2d1.dll", "avrt.dll", "ksuser.dll", "mf.dll", "mfplat.dll", "mfreadwrite.dll",
-        "propsys.dll", "wdmaud.drv", "oleacc.dll", "hid.dll", "iphlpapi.dll", "dnsapi.dll", "secur32.dll",
-        "bthprops.cpl", "cfgmgr32.dll", "psapi.dll", "user32.dll")
-    $missing = @()
-    foreach ($line in $imports) {
-        if ($line -match '^\s+(\S+\.dll)$') {
-            $dll = $Matches[1]
-            if ($packaged -contains $dll) { continue }
-            if (Test-Path (Join-Path $work $dll)) { continue }
-            $known = $false
-            foreach ($pattern in $builtin) {
-                if ($dll -like $pattern) { $known = $true; break }
-            }
-            if (-not $known) { $missing += $dll }
-        }
+    $dumpbin = Get-Command dumpbin.exe -ErrorAction SilentlyContinue
+    if (-not $dumpbin) {
+        Write-Warning "dumpbin was not found; skipping the imported-DLL check"
     }
-    if ($missing.Count -gt 0) {
-        throw "packaged binary imports DLLs that are neither packaged nor part of Windows: $($missing -join ', ')"
+    else {
+        $imports = & $dumpbin.Source /DEPENDENTS $exe
+        if ($LASTEXITCODE -ne 0) { throw "dumpbin failed on the packaged binary" }
+
+        # Windows system libraries the app may import transitively.
+        $builtin = @(
+            "KERNEL32.dll", "USER32.dll", "GDI32.dll", "ADVAPI32.dll", "SHELL32.dll",
+            "ole32.dll", "OLEAUT32.dll", "WS2_32.dll", "bcrypt.dll", "Shlwapi.dll",
+            "winmm.dll", "ntdll.dll", "dbghelp.dll", "d3d12.dll", "d3d11.dll",
+            "dxgi.dll", "dcomp.dll", "dwmapi.dll", "comctl32.dll", "comdlg32.dll",
+            "crypt32.dll", "msvcrt.dll", "UCRTBASE.dll", "api-ms-win-crt-*.dll",
+            "powrprof.dll", "setupapi.dll", "userenv.dll", "version.dll",
+            "wevtapi.dll", "imm32.dll", "msimg32.dll", "opengl32.dll", "d2d1.dll",
+            "avrt.dll", "ksuser.dll", "mf.dll", "mfplat.dll", "mfreadwrite.dll",
+            "propsys.dll", "wdmaud.drv", "oleacc.dll", "hid.dll", "iphlpapi.dll",
+            "dnsapi.dll", "secur32.dll", "cfgmgr32.dll", "psapi.dll"
+        )
+
+        $missing = @()
+        foreach ($line in $imports) {
+            if ($line -match '^\s+(\S+\.dll)$') {
+                $dll = $Matches[1]
+                if (Test-Path (Join-Path $work $dll)) { continue }
+                $known = $false
+                foreach ($pattern in $builtin) {
+                    if ($dll -like $pattern) { $known = $true; break }
+                }
+                if (-not $known) { $missing += $dll }
+            }
+        }
+        if ($missing.Count -gt 0) {
+            throw "packaged binary imports DLLs that are neither packaged nor part of Windows: $($missing -join ', ')"
+        }
     }
 
     $data = Join-Path $work "data"
