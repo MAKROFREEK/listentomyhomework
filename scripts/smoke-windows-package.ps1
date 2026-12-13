@@ -70,26 +70,33 @@ try {
     $env:LISTENTOMYHOMEWORK_DATA_DIR = $data
     $env:LISTENTOMYHOMEWORK_STARTUP_TRACE = "1"
 
-    $log = Join-Path $work "startup.log"
-    $process = Start-Process -FilePath $exe -WorkingDirectory $work -PassThru `
-        -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $exe
+    $startInfo.WorkingDirectory = $work
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.UseShellExecute = $false
+    $process = [System.Diagnostics.Process]::Start($startInfo)
     $finished = $process.WaitForExit(120000)
     $exitCode = $null
     if ($finished) {
+        # Exit codes above 0x7FFFFFFF (crashes) surface as negative Int32 values.
         $exitCode = $process.ExitCode
+        $process.WaitForExit()
+        $output = $process.StandardOutput.ReadToEnd() + $process.StandardError.ReadToEnd()
     }
     else {
         # Reaching a first frame means the process runs a window loop, not that it exits.
-        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        $output = ""
+        try { $process.Kill() } catch { }
     }
-    $output = ""
-    if (Test-Path $log) { $output += (Get-Content $log -Raw -ErrorAction SilentlyContinue) }
-    if (Test-Path "$log.err") { $output += (Get-Content "$log.err" -Raw -ErrorAction SilentlyContinue) }
+    $process.Dispose()
 
     # A window-loop app must keep running. Exiting on its own is a startup
     # failure, whether or not it printed anything.
     if ($finished -and $exitCode -ne 0) {
-        throw "packaged app exited with code $exitCode before showing a window:`n$output"
+        $hex = "0x{0:X8}" -f ([Convert]::ToUInt32([BitConverter]::GetBytes([int32]$exitCode), 0))
+        throw "packaged app exited with code $exitCode ($hex) before showing a window:`n$output"
     }
 
     if ($output -match "startup first-frame:") {
