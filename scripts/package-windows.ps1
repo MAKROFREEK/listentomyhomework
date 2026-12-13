@@ -99,10 +99,12 @@ Remove-Item -Force $archive -ErrorAction SilentlyContinue
 # unzip tools treat as literal filename characters. Add entries one by one.
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+# $Output may be relative; entries are cut against the absolute stage path.
+$stageRoot = (Resolve-Path $stage).Path
 $zip = [System.IO.Compression.ZipFile]::Open($archive, [System.IO.Compression.ZipArchiveMode]::Create)
 try {
     Get-ChildItem -Path $stage -Recurse -File | ForEach-Object {
-        $relative = $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
+        $relative = $_.FullName.Substring($stageRoot.Length + 1).Replace('\', '/')
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
             $zip, $_.FullName, $relative, [System.IO.Compression.CompressionLevel]::Optimal)
     }
