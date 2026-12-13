@@ -1,4 +1,4 @@
-# ListenToMyHomework
+# listentomyhomework
 
 **A read-aloud reader for PDF, EPUB, Markdown, and plain text.**
 Built in Rust, it speaks with Kokoro-82M on your CPU and highlights the words as
