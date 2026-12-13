@@ -97,6 +97,7 @@ BSD-3-Clause; its license is in licenses/.
 Remove-Item -Force $archive -ErrorAction SilentlyContinue
 # Windows PowerShell's zip helpers use backslashes in entry names, which other
 # unzip tools treat as literal filename characters. Add entries one by one.
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::Open($archive, [System.IO.Compression.ZipArchiveMode]::Create)
 try {
