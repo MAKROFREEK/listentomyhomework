@@ -1,0 +1,63 @@
+name: macOS package
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    # Apple Silicon. The Intel target has no prebuilt ONNX Runtime, so arm64 is
+    # the only supported macOS build.
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Build release
+        run: cargo build --release
+
+      - name: Package zip
+        run: scripts/package-macos.sh dist
+
+      - name: Smoke test package
+        run: scripts/smoke-macos-package.sh dist/*.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: listentomyhomework-macos-arm64
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+
+      - name: Attach to GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            # Another platform job may win the create race; retry uploads.
+            gh release create "$GITHUB_REF_NAME" --generate-notes --title "$GITHUB_REF_NAME"
+          fi
+          for attempt in 1 2; do
+            if gh release upload "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256 --clobber; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1

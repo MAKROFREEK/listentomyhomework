@@ -103,7 +103,7 @@ with `LISTENTOMYHOMEWORK_DATA_DIR`.
 | Platform | Status |
 |---|---|
 | Linux x86_64 | Supported and packaged; a workflow builds, smoke-tests, and attaches a tarball on `v*` tags. Requires glibc 2.39 (Ubuntu 24.04) or newer |
-| macOS | Untested |
+| macOS arm64 | Best-effort and ad-hoc signed; a workflow builds and attaches a zip on `v*` tags. Intel Macs are not supported. See [macOS](#macos) |
 | Windows x86_64 | Best-effort and unsigned; a workflow builds and attaches a zip on `v*` tags. Requires no separate installer, but SmartScreen warns on first launch. See [Windows](#windows) |
 
 ### Linux
@@ -159,8 +159,31 @@ only download), then open a document with `o`.
 
 ### macOS
 
-Not tested or packaged yet. There is no prebuilt binary. Building from source is
-untested and expected to need changes.
+Best-effort, Apple Silicon only. Download
+`listentomyhomework-<version>-macos-arm64.zip` from
+[Releases](https://github.com/MAKROFREEK/listentomyhomework/releases), then
+clear the quarantine flag before opening it:
+
+```sh
+unzip listentomyhomework-*-macos-arm64.zip
+xattr -dr com.apple.quarantine ListenToMyHomework.app
+open ListenToMyHomework.app
+```
+
+The bundle carries an ad-hoc signature, not a Developer ID, so Gatekeeper
+blocks the first launch without that step. `libpdfium.dylib` lives inside the
+app; nothing else needs installing.
+
+Scope for v1:
+
+- arm64 only. The prebuilt ONNX Runtime ships no `x86_64-apple-darwin` build,
+  so Intel Macs cannot run this.
+- Ad-hoc signed. Notarization and Developer ID signing are not release gates.
+- ONNX Runtime is statically linked with the CoreML provider.
+- Requires macOS 11 or newer.
+
+See `.agents/docs/manual-macos-package.md` for the packaging and smoke-test
+procedure.
 
 ### Windows
 
