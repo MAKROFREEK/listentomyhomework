@@ -95,14 +95,20 @@ BSD-3-Clause; its license is in licenses/.
 "@ | Set-Content -Path (Join-Path $stage "README.txt") -Encoding utf8
 
 Remove-Item -Force $archive -ErrorAction SilentlyContinue
-# Compress-Archive writes entry names with backslashes; ZipFile keeps the
-# portable forward-slash form.
+# Windows PowerShell's zip helpers use backslashes in entry names, which other
+# unzip tools treat as literal filename characters. Add entries one by one.
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::CreateFromDirectory(
-    $stage,
-    $archive,
-    [System.IO.Compression.CompressionLevel]::Optimal,
-    $false)
+$zip = [System.IO.Compression.ZipFile]::Open($archive, [System.IO.Compression.ZipArchiveMode]::Create)
+try {
+    Get-ChildItem -Path $stage -Recurse -File | ForEach-Object {
+        $relative = $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $zip, $_.FullName, $relative, [System.IO.Compression.CompressionLevel]::Optimal)
+    }
+}
+finally {
+    $zip.Dispose()
+}
 $checksum = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
 "$checksum  $name.zip" | Set-Content -Path "$archive.sha256" -Encoding ascii
 
