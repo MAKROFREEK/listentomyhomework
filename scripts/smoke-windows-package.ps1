@@ -95,7 +95,9 @@ try {
     # A window-loop app must keep running. Exiting on its own is a startup
     # failure, whether or not it printed anything.
     if ($finished -and $exitCode -ne 0) {
-        $hex = "0x{0:X8}" -f ([Convert]::ToUInt32([BitConverter]::GetBytes([int32]$exitCode), 0))
+        $bytes = [BitConverter]::GetBytes([int32]$exitCode)
+        $unsigned = [uint32]($bytes[0] + $bytes[1] * 256 + $bytes[2] * 65536 + $bytes[3] * 16777216)
+        $hex = "0x{0:X8}" -f $unsigned
         throw "packaged app exited with code $exitCode ($hex) before showing a window:`n$output"
     }
 

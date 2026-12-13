@@ -1,7 +1,5 @@
 //! Version and license metadata shown by the About screen.
-
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-
 pub const MODEL_NAME: &str = "Kokoro-82M (OpenReader ONNX export)";
 pub const MODEL_SOURCE: &str = "richardr1126/Kokoro-82M-OpenReader";
 
