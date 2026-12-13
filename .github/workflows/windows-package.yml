@@ -57,13 +57,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $files = @(Get-ChildItem dist/*.zip, dist/*.sha256 | ForEach-Object { $_.FullName })
-          $attempts = 2
-          for ($i = 1; $i -le $attempts; $i++) {
-            if (-not (gh release view $env:GITHUB_REF_NAME *> $null)) {
-              # Another platform job may win the create race; retry uploads against it.
-              gh release create $env:GITHUB_REF_NAME --generate-notes --title $env:GITHUB_REF_NAME
-            }
-            if (gh release upload $env:GITHUB_REF_NAME @files --clobber) { exit 0 }
+          gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -ne 0) {
+            # Another platform job may win the create race; that is not fatal.
+            gh release create $env:GITHUB_REF_NAME --generate-notes --title $env:GITHUB_REF_NAME
+          }
+          for ($i = 1; $i -le 2; $i++) {
+            gh release upload $env:GITHUB_REF_NAME @files --clobber
+            if ($LASTEXITCODE -eq 0) { exit 0 }
             Start-Sleep -Seconds 5
           }
           exit 1
