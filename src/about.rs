@@ -47,6 +47,7 @@ mod tests {
         assert!(THIRD_PARTY_NOTICES.contains("Kokoro-82M"));
         assert!(THIRD_PARTY_NOTICES.contains("ONNX Runtime"));
         assert!(THIRD_PARTY_NOTICES.contains("PDFium"));
+        assert!(THIRD_PARTY_NOTICES.contains("espeak-ng"));
     }
 
     #[test]

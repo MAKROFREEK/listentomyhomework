@@ -29,4 +29,4 @@ No PDFium library is needed; the tests build character boxes directly.
 - `tts::segment` treats every newline as a hard TTS block boundary. Prose
   paragraphs contain no newlines, so their blocks still merge sentences up to
   the 450-character cap.
-- The newline rule is part of `tts::SEGMENTATION_VERSION`; it is now 2.
+- The newline rule is part of `tts::SEGMENTATION_VERSION`; it is now 3 after the G2P fallback bump.

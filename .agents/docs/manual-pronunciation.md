@@ -1,29 +1,64 @@
-# Manual: pronunciation overrides
+# Manual: pronunciation overrides and fallback
 
 Ticket 15 lets the reader map a name to a friendly respelling so Kokoro speaks
-it instead of spelling the letters. This check needs the Kokoro assets and an
-audio device, so it is not part of `cargo test`.
+it instead of spelling the letters. Ticket 31 adds a best-effort fallback for
+unmapped out-of-vocabulary names and words: ordinary alphabetic tokens of 3+
+characters use bundled pure-Rust espeak-ng rules; acronyms, 1–2 letter tokens,
+and symbols keep the letter-spelling fallback. This check needs the Kokoro
+assets and an audio device, so it is not part of `cargo test`.
 
-Fixture: `tests/fixtures/manual-pronunciation.txt`, which contains `Nastenka`,
-`Nastenka's`, and `NASTENKA`.
+Fixtures:
+
+- `tests/fixtures/manual-pronunciation.txt` contains `Nastenka`, `Nastenka's`,
+  and `NASTENKA`.
+- `tests/fixtures/manual-pronunciation-fallback.txt` contains the fallback
+  names and acronyms.
+
+The English espeak-ng data is embedded in the binary and extracted lazily to
+`<app-data>/espeak-ng-data` on the first out-of-vocabulary word. Saving or
+reloading a pronunciation map reuses that directory.
 
 ## Setup
 
 ```sh
-cargo run
+cargo run --release
 ```
+
+Use `--release` for listening checks; debug builds make model load and
+synthesis much slower.
+
+## Fallback listening check
+
+1. Open `tests/fixtures/manual-pronunciation-fallback.txt` with an empty
+   Pronunciation map. Play each paragraph from the start.
+   - `Knecht`, `Castalia`, `Zaberwald`, `Feuilleton`, `Bach`, `Mozart`, and
+     `Amadeus` speak as name-like words, not letter strings.
+   - Possessives and plurals (`Knecht's`, `Knechts`, `Castalia's`,
+     `Zaberwald's`, `Feuilletons`) sound like the base name plus the ending.
+   - `NASTENKA`, `NASA`, `PDFs`, `AI`, and `qx` stay letter-spelled or
+     dictionary-resolved; they do not turn into guessed words.
+2. Confirm the first out-of-vocabulary paragraph does not show a model-load
+   spinner and playback still starts normally. The data directory should exist
+   only after that first fallback word.
+3. Stop playback. Enter `knecht = Nekt` in **Pronunciation** and click **Save**.
+   Play paragraph 1 again.
+   - `Knecht` now uses the mapped `nɛkt` sound; the fallback never overrides a
+     saved map.
 
 ## Settings round trip
 
-1. Open the fixture. Play the first paragraph before mapping anything.
-   - The name is spoken as a string of letter names.
+1. Open `tests/fixtures/manual-pronunciation.txt`. Play the first paragraph
+   before mapping anything.
+   - `Nastenka` is spoken with the best-effort fallback, not as a string of
+     letter names. The third paragraph's `NASTENKA` still uses letter names
+     until it is mapped.
 2. Stop playback. Open **Menu > Settings** and choose **Pronunciation**.
 3. Enter `nastenka = Nah-STEN-kuh` and click **Save**.
    - The editor keeps the normalized line, the Save button disables, and a
      notice says `Pronunciation reloaded.` Reload voice is also disabled. No
      model-load spinner appears.
 4. Play the first paragraph from the start.
-   - The name is spoken as `nɑˈstɛnkə`, not as letters.
+   - The name is spoken as `nɑˈstɛnkə`, not as the fallback pronunciation.
    - The word highlight still tracks the source word.
 5. Play the second paragraph.
    - The possessive is spoken as the mapped name plus a `z` sound.
@@ -48,7 +83,8 @@ cargo run
 10. Quit and relaunch. Open the fixture and play again.
     - The saved mapping is still active.
 11. Clear the editor and click **Save**. Play again.
-    - The name returns to the letter-spelling fallback.
+    - `Nastenka` and `Nastenka's` return to the best-effort fallback;
+      unmapped `NASTENKA` returns to letter spelling.
 
 ## Reload while playing
 
@@ -63,6 +99,11 @@ cargo run
 
 ## Listener records
 
+- Fallback names sound like words, not letters: yes / no
+- Possessive/plural fallback keeps the base name: yes / no
+- Acronyms and short tokens keep letter/dictionary spelling: yes / no
+- Manual map wins over fallback: yes / no
+- Fallback data prepared lazily without model-load spinner: yes / no
 - Map applied at first playback after Save: yes / no
 - Reload voice applied without model reload: yes / no
 - Reload voice while playing restarted at the spoken word: yes / no
@@ -73,14 +114,18 @@ cargo run
 - Stress moved after the respelling changed: yes / no
 - Invalid maps rejected with the failing line named: yes / no
 - Mapping survived restart: yes / no
-- Clearing restored letter spelling: yes / no
+- Clearing restored best-effort fallback and letter-spelled acronyms: yes / no
 - Notes:
 
 ## Pass criteria
 
+- Fallback OOV names produce plausible name-like phonemes without manual
+  mappings; acronyms and short tokens remain letter-spelled or
+  dictionary-resolved.
+- Mapping a name still overrides the fallback for every casing, and invalid
+  maps never replace the stored map.
 - A saved mapping changes the spoken name without changing source text or word
   timing.
 - `Nastenka`, `NASTENKA`, and `Nastenka's` resolve to the same map entry.
-- Invalid maps never replace the stored map and name the failing line.
-- An empty editor clears the map.
-- A restart keeps the saved map; clearing it restores the letter spelling.
+- An empty editor clears the map and returns title-case names to the fallback.
+- A restart keeps the saved map.

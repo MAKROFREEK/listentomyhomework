@@ -9,6 +9,7 @@
 | `claxon` | 0.4.3 | Apache-2.0 |
 | `directories` | 6.0.0 | MIT OR Apache-2.0 |
 | `eframe` | 0.38.0 | MIT OR Apache-2.0 |
+| `espeak-ng` | 0.2.0 | GPL-3.0-or-later |
 | `flacenc` | 0.5.1 | Apache-2.0 |
 | `misaki-rs` | 0.11.0 | MIT |
 | `ort` | 2.0.0-rc.15 | MIT OR Apache-2.0 |
@@ -23,6 +24,14 @@
 Transitive Rust dependencies are pinned in `Cargo.lock`. The complete notice
 set for a release is generated from that lockfile during packaging. `hound`
 is a test-only dev-dependency and is not distributed.
+
+## Bundled G2P fallback data
+
+The pure-Rust `espeak-ng` 0.2.0 crate and its English data crates
+(`espeak-ng-data-dict-en` 0.2.0 and `espeak-ng-data-phonemes` 0.2.0) are
+GPL-3.0-or-later, compatible with this project. The English data is embedded in
+the binary and extracted at runtime to `<app-data>/espeak-ng-data` on the first
+out-of-vocabulary word. Upstream source: <https://github.com/eugenehp/espeak-ng-rs>.
 
 ## Bundled fonts
 

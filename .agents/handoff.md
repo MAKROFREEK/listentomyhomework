@@ -61,7 +61,7 @@ Ticket 69 is resolved in `717e89b`. The transport bar has no voice control, the 
 - `audio_output::AudioOutput` runs cpal output on a dedicated thread.
 - `model_assets::ModelStore` downloads 9 pinned Kokoro assets into `AppData.models`, resumes `.part` files with HTTP Range, verifies SHA-256, and writes `assets.sha256`.
 - `kokoro::KokoroModel` verifies assets, loads the ONNX graph on CPU, and returns an f32 waveform plus i64 duration frames. `load_voice_row` reads one voice style row.
-- `g2p::G2p` converts text to Kokoro phonemes and ids; `g2p::EnglishG2p` wraps `misaki-rs` with a letter-name fallback for unknown words.
+- `g2p::G2p` converts text to Kokoro phonemes and ids; `g2p::EnglishG2p` wraps `misaki-rs` with a pure-Rust espeak-ng best-effort fallback for unknown names/words and letter spelling for acronyms and short tokens.
 - `g2p::tokenize` returns `Tokenized`: the phoneme string plus `SpeechToken { text, whitespace, phonemes }` for timing.
 - `timing::word_timings` maps Kokoro duration frames to `TimedWord` values with sample offsets and source character ranges.
 - `tts_worker::TtsWorker` runs one inference thread, serves cache hits on the caller thread, and returns `TtsResult { audio, timing, cache_hit }`.
@@ -428,8 +428,10 @@ exit code before changing the recents path. Continue with ticket 55.
 - Kokoro assets come from `richardr1126/Kokoro-82M-OpenReader` `main`, pinned by URL, byte size, and SHA-256 in `src/model_assets.rs`. `ureq` is the HTTP client.
 - ONNX Runtime comes through `ort` 2.0.0-rc.15 (`api-31`, CPU, f32). One process-wide `ort` environment exists; reuse it instead of calling `ort::init()` again.
 - The real-model synthesis test is ignored by default and uses `LISTENTOMYHOMEWORK_DATA_DIR`.
-- English G2P uses `misaki-rs` 0.11.0 pinned with `=`, espeak disabled. The Kokoro vocabulary is embedded in `src/g2p.rs` and checked against `tests/fixtures/kokoro_vocab.json`.
-- Square-bracket citations are stripped before G2P; unknown words are spelled by letter name; phoneme characters outside the Kokoro vocabulary are dropped.
+- English G2P uses `misaki-rs` 0.11.0 pinned with `=`. The Kokoro vocabulary is embedded in `src/g2p.rs` and checked against `tests/fixtures/kokoro_vocab.json`.
+- Out-of-vocabulary alphabetic words of 3+ characters use pure-Rust `espeak-ng` 0.2.0 with `bundled-data-en` (GPL-3.0-or-later). All-caps acronyms, 1–2 letter tokens, and symbols keep the deterministic letter spelling unless misaki resolves them. Manual Pronunciation overrides win over the fallback.
+- `espeak-ng` English data is embedded in the binary, extracted lazily to `<app-data>/espeak-ng-data` on the first OOV word, and cached per word in memory. Construction is lazy; cold start and model load do no fallback work. Release measurement on the baseline: construct 96 ms (existing misaki setup), first OOV 10.9 ms, cached OOV call 2.95 ms, unique OOV word 7.98 ms.
+- Square-bracket citations are stripped before G2P; phoneme characters outside the Kokoro vocabulary are dropped.
 - `tests/fixtures/g2p.json` freezes phoneme output. Rerun it deliberately after any `misaki-rs` upgrade.
 - Ticket 05 recommends porting OpenReader's sentence split, quoted-dialogue merge, punctuation-aware 450-char overflow, citation/bracket filter, and natural-punctuation pauses. See its `## Answer` for the port/drop list.
 - Ticket 05 recommends filtering citations/brackets on the visual paragraph before TTS block splitting, so `Block` text matches the speech and the cache key stays honest. v1 default recommendation: citations on, square brackets skipped.
@@ -487,7 +489,7 @@ exit code before changing the recents path. Continue with ticket 55.
 - The `pdf_skip` result stays parallel to the input page list so `pdf_text` keeps page indices for stitching and errors.
 - Verse detection needs two neighbouring short-line stanzas with a stanza gap. A short line is at most 45 non-whitespace characters and at most 55% of the page width; stanza lines need left edges within one font size; the gap is at least 1.5 font sizes. A single stanza with no gap is intentionally not verse.
 - `pdf_text::normalize` keeps verse lines separated by `\n`; prose still joins with spaces and de-hyphenates. `pdf_text::document` does not stitch verse across a page break.
-- `tts::segment` treats `\n` as a hard TTS block boundary, so each verse line becomes its own block. Prose paragraphs carry no newlines, so sentence packing is unchanged. `SEGMENTATION_VERSION` is 2; the cache-key golden digest changed.
+- `tts::segment` treats `\n` as a hard TTS block boundary, so each verse line becomes its own block. Prose paragraphs carry no newlines, so sentence packing is unchanged. `SEGMENTATION_VERSION` is 3 (bumped for the best-effort G2P fallback); the cache-key golden digest changed.
 - `pdf_reader::PdfReaderDocument::from_pages` keeps one `ReaderPage` per PDF page. A stitched paragraph is split into consecutive page runs, so the same global paragraph index renders on both source pages.
 - `PdfLine.text_sources` maps line-text characters to `PdfLine.chars`; inserted spaces map to `None`. `pdf_text::normalize` expands that into `PdfParagraph.char_sources`, keeping one source box per normalized speech character.
 - PDF page cards scale from PDF points to the available width and use `zoom` as a width multiplier. Text is painted black on a white card in both themes until ticket 64 owns the full page colour and chrome contract.
