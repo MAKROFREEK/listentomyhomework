@@ -45,6 +45,9 @@ Ticket 65's parser half landed in `505d247`; only visual heading weight and list
 
 Ticket 69 is resolved in `717e89b`. The transport bar has no voice control, the Reading submenu no longer carries Keybindings or Help, search is a fixed bottom-left strip, and the seek track is a full-width bar above the icons with centred time and a hover timestamp. Settings > Help is a short usage guide. Its manual result is in `.agents/docs/manual-chrome-transport-search.md`.
 
+- GitHub #30 is resolved in `4f3bc84`. Settings > Pronunciation has **Save** and **Reload voice**; both save and apply the map live without reloading Kokoro. Playing/generating restarts at the spoken word; paused/idle updates the map for next Play. Manual check passed under `cargo run --release` (use release for listening checks; debug is much slower).
+- GitHub #31 is resolved in `69b6158` and `51827db` on `feat/31-g2p-fallback`. Pure-Rust `espeak-ng` 0.2.0 with bundled English data replaces the C-binding route (which failed to link here). OOV alphabetic words of 3+ characters get best-effort phonemes; all-caps acronyms, 1–2 letter tokens, and symbols keep SpellOut unless misaki resolves them; manual overrides win; possessives/plurals work. Data/engine are lazy on the first OOV word, cached per word; `SEGMENTATION_VERSION` is 3. Manual listening check passed under `cargo run --release`.
+
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
 - `reading::ReadingState` owns the browse cursor, word cursor, zoom, and theme.
