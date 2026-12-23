@@ -87,6 +87,9 @@ pub trait SpeechSynthesizer: Send + 'static {
         voice: &str,
         speed: f32,
     ) -> Result<SynthesizedTtsBlock, TtsError>;
+
+    /// Replaces the active pronunciation map without reloading the model.
+    fn set_pronunciations(&mut self, pronunciations: &PronunciationMap);
 }
 
 /// One finished block. `audio` is FLAC bytes; `timing` uses block-relative
@@ -151,6 +154,7 @@ enum Command {
         cancel: CancelToken,
         reply: Sender<Result<TtsResult, TtsError>>,
     },
+    SetPronunciations(PronunciationMap),
     Shutdown,
 }
 
@@ -217,6 +221,14 @@ impl TtsWorker {
 
         TtsJob { cancel, result }
     }
+
+    /// Queues a live pronunciation-map swap. Channel order puts it after any
+    /// cancelled in-flight job and before every later synthesis request.
+    pub fn set_pronunciations(&self, pronunciations: PronunciationMap) {
+        let _ = self
+            .commands
+            .send(Command::SetPronunciations(pronunciations));
+    }
 }
 
 impl Drop for TtsWorker {
@@ -255,6 +267,9 @@ fn run(
                     &cancel,
                     &real_time_factor,
                 ));
+            }
+            Command::SetPronunciations(pronunciations) => {
+                synthesizer.set_pronunciations(&pronunciations);
             }
             Command::Shutdown => break,
         }
@@ -398,6 +413,10 @@ impl SpeechSynthesizer for KokoroSynthesizer {
         speed: f32,
     ) -> Result<SynthesizedTtsBlock, TtsError> {
         self.synthesize_span(text, voice, speed)
+    }
+
+    fn set_pronunciations(&mut self, pronunciations: &PronunciationMap) {
+        self.g2p = EnglishG2p::with_pronunciations(pronunciations);
     }
 }
 
@@ -569,28 +588,46 @@ mod tests {
     use std::thread::{self, ThreadId};
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    type PronunciationLog = Arc<Mutex<Vec<PronunciationMap>>>;
+    type FakeParts = (
+        FakeSynthesizer,
+        Arc<AtomicUsize>,
+        Arc<Mutex<Vec<ThreadId>>>,
+        PronunciationLog,
+    );
+    type GatedParts = (
+        FakeSynthesizer,
+        Arc<AtomicUsize>,
+        mpsc::Receiver<()>,
+        mpsc::Sender<()>,
+        PronunciationLog,
+    );
+
     struct FakeSynthesizer {
         calls: Arc<AtomicUsize>,
         threads: Arc<Mutex<Vec<ThreadId>>>,
+        pronunciations: PronunciationLog,
         gate: Arc<Mutex<Option<mpsc::Receiver<()>>>>,
         started: Option<mpsc::Sender<()>>,
     }
 
     impl FakeSynthesizer {
-        fn new() -> (Self, Arc<AtomicUsize>, Arc<Mutex<Vec<ThreadId>>>) {
+        fn new() -> FakeParts {
             let calls = Arc::new(AtomicUsize::new(0));
             let threads = Arc::new(Mutex::new(Vec::new()));
+            let pronunciations = Arc::new(Mutex::new(Vec::new()));
             let fake = Self {
                 calls: Arc::clone(&calls),
                 threads: Arc::clone(&threads),
+                pronunciations: Arc::clone(&pronunciations),
                 gate: Arc::new(Mutex::new(None)),
                 started: None,
             };
-            (fake, calls, threads)
+            (fake, calls, threads, pronunciations)
         }
 
-        fn gated() -> (Self, Arc<AtomicUsize>, mpsc::Receiver<()>, mpsc::Sender<()>) {
-            let (fake, calls, _) = Self::new();
+        fn gated() -> GatedParts {
+            let (fake, calls, _, pronunciations) = Self::new();
             let (started, started_rx) = mpsc::channel();
             let (gate, gate_rx) = mpsc::channel();
             (
@@ -602,6 +639,7 @@ mod tests {
                 calls,
                 started_rx,
                 gate,
+                pronunciations,
             )
         }
     }
@@ -632,6 +670,13 @@ mod tests {
                     source: 0..text.chars().count(),
                 }],
             })
+        }
+
+        fn set_pronunciations(&mut self, pronunciations: &PronunciationMap) {
+            self.pronunciations
+                .lock()
+                .unwrap()
+                .push(pronunciations.clone());
         }
     }
 
@@ -705,7 +750,7 @@ mod tests {
     fn a_cache_miss_synthesizes_and_writes_the_block() {
         let root = temp_root("worker-miss");
         let cache = AudioCache::new(&root);
-        let (fake, calls, _) = FakeSynthesizer::new();
+        let (fake, calls, _, _) = FakeSynthesizer::new();
         let worker = TtsWorker::spawn(fake, cache.clone());
 
         let result = worker.request(request("Hello.")).wait().unwrap();
@@ -728,7 +773,7 @@ mod tests {
     fn a_second_request_for_the_same_block_is_a_cache_hit() {
         let root = temp_root("worker-hit");
         let cache = AudioCache::new(&root);
-        let (fake, calls, _) = FakeSynthesizer::new();
+        let (fake, calls, _, _) = FakeSynthesizer::new();
         let worker = TtsWorker::spawn(fake, cache);
 
         let first = worker.request(request("Hello.")).wait().unwrap();
@@ -748,7 +793,7 @@ mod tests {
     fn a_queued_duplicate_becomes_a_hit_after_the_first_write() {
         let root = temp_root("worker-queued");
         let cache = AudioCache::new(&root);
-        let (fake, calls, started, gate) = FakeSynthesizer::gated();
+        let (fake, calls, started, gate, _) = FakeSynthesizer::gated();
         let worker = TtsWorker::spawn(fake, cache);
 
         let first = worker.request(request("Hello."));
@@ -768,7 +813,7 @@ mod tests {
     fn generation_runs_on_one_dedicated_thread() {
         let root = temp_root("worker-thread");
         let cache = AudioCache::new(&root);
-        let (fake, _, threads) = FakeSynthesizer::new();
+        let (fake, _, threads, _) = FakeSynthesizer::new();
         let worker = TtsWorker::spawn(fake, cache);
 
         worker.request(request("One.")).wait().unwrap();
@@ -787,7 +832,7 @@ mod tests {
     fn cancelling_during_generation_does_not_corrupt_the_cache() {
         let root = temp_root("worker-cancel");
         let cache = AudioCache::new(&root);
-        let (fake, calls, started, gate) = FakeSynthesizer::gated();
+        let (fake, calls, started, gate, _) = FakeSynthesizer::gated();
         let worker = TtsWorker::spawn(fake, cache.clone());
 
         let job = worker.request(request("Hello."));
@@ -807,6 +852,47 @@ mod tests {
         assert!(!retry.cache_hit);
         assert!(retry.audio.starts_with(b"fLaC"));
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        drop(worker);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn setting_pronunciations_updates_the_synthesizer_for_later_requests() {
+        let root = temp_root("worker-pronunciation");
+        let cache = AudioCache::new(&root);
+        let (fake, _, _, pronunciations) = FakeSynthesizer::new();
+        let worker = TtsWorker::spawn(fake, cache);
+        let (map, _) = PronunciationMap::parse("nastenka = Nah-STEN-kuh").unwrap();
+
+        worker.set_pronunciations(map.clone());
+        worker.request(request("Hello.")).wait().unwrap();
+
+        assert_eq!(pronunciations.lock().unwrap().as_slice(), &[map]);
+
+        drop(worker);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_pronunciation_update_follows_a_cancelled_inflight_job() {
+        let root = temp_root("worker-pronunciation-cancel");
+        let cache = AudioCache::new(&root);
+        let (fake, calls, started, gate, pronunciations) = FakeSynthesizer::gated();
+        let worker = TtsWorker::spawn(fake, cache);
+        let (map, _) = PronunciationMap::parse("nastenka = Nah-STEN-kuh").unwrap();
+
+        let old = worker.request(request("Old."));
+        started.recv().unwrap();
+        old.cancel();
+        worker.set_pronunciations(map.clone());
+        let _ = gate.send(());
+
+        assert!(matches!(old.wait(), Err(TtsError::Cancelled)));
+
+        worker.request(request("New.")).wait().unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(pronunciations.lock().unwrap().as_slice(), &[map]);
 
         drop(worker);
         std::fs::remove_dir_all(root).unwrap();

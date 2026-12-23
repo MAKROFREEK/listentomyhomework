@@ -10,6 +10,7 @@ use std::ops::Range;
 use crate::audio_output::AudioOutput;
 use crate::kokoro::SAMPLE_RATE;
 use crate::playback::{PREBUFFER_MS, PlaybackPosition, Timeline};
+use crate::pronunciation::PronunciationMap;
 use crate::timing::TimedWord;
 use crate::tts::Block;
 use crate::tts_worker::{TtsError, TtsJob, TtsRequest, TtsWorker};
@@ -205,6 +206,29 @@ impl PlaybackPlayer {
         }
         self.voice = voice.to_owned();
         self.restart_at_current_word();
+    }
+
+    /// The pronunciation digest the worker was last given.
+    pub fn pronunciation_digest(&self) -> &str {
+        &self.pronunciations
+    }
+
+    /// Swaps the pronunciation map in the live worker without reloading the
+    /// model. The cache key includes the digest, so in-flight jobs using the
+    /// old map are cancelled. Playing or generating restarts at the current
+    /// spoken word; paused, idle, or finished only records the new map.
+    pub fn set_pronunciations(&mut self, pronunciations: &PronunciationMap) {
+        let digest = pronunciations.digest();
+        if self.pronunciations == digest {
+            return;
+        }
+        self.cancel_jobs();
+        self.worker.set_pronunciations(pronunciations.clone());
+        self.pronunciations = digest;
+        match self.state {
+            State::Generating | State::Playing => self.restart_at_current_word(),
+            State::Idle | State::Paused | State::Finished => {}
+        }
     }
 
     fn restart_at_current_word(&mut self) {

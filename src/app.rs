@@ -487,8 +487,6 @@ pub struct ReaderApp {
     settings_pronunciation: Option<String>,
     /// Inline editor errors; cleared only by a successful save.
     pronunciation_error: Option<String>,
-    /// True when a saved map differs from the one the live player uses.
-    pronunciation_stale: bool,
     highlight: HighlightSettings,
     inference_threads: Option<usize>,
     active_threads: Option<usize>,
@@ -567,7 +565,6 @@ impl Default for ReaderApp {
             pronunciation_text: String::new(),
             settings_pronunciation: None,
             pronunciation_error: None,
-            pronunciation_stale: false,
             highlight: HighlightSettings::default(),
             inference_threads: None,
             active_threads: None,
@@ -1705,12 +1702,6 @@ impl ReaderApp {
 
     fn start_playback_at(&mut self, target: StartTarget) {
         self.error = None;
-        if self.pronunciation_stale {
-            if let Some(player) = self.player.take() {
-                discard_player(player);
-            }
-            self.pronunciation_stale = false;
-        }
         if self.pdf_needs_full_extraction() {
             self.pending_pdf = Some(PendingPdfAction::Play(target));
             return;
@@ -2068,6 +2059,53 @@ impl ReaderApp {
         self.save_preferences();
     }
 
+    fn pronunciation_reload_enabled(&self, draft: &str) -> bool {
+        pronunciation_reload_ready(
+            draft,
+            self.player
+                .as_ref()
+                .map(PlaybackPlayer::pronunciation_digest),
+            &self.pronunciations.digest(),
+        )
+    }
+
+    /// Parses, saves, and applies the editor text to the live worker.
+    fn save_pronunciation_text(&mut self, text: &str) -> Option<String> {
+        match PronunciationMap::parse(text) {
+            Ok((map, normalized)) => {
+                let saved = self
+                    .library
+                    .as_ref()
+                    .map_or(Ok(()), |library| library.set_pronunciations(&normalized));
+                match saved {
+                    Ok(()) => {
+                        self.pronunciations = map;
+                        self.pronunciation_text = normalized.clone();
+                        self.pronunciation_error = None;
+                        if self.player_load_pending() {
+                            self.cancel_player_load();
+                        } else {
+                            let map = self.pronunciations.clone();
+                            if let Some(player) = self.player.as_mut() {
+                                player.set_pronunciations(&map);
+                            }
+                        }
+                        self.notice = Some("Pronunciation reloaded.".to_owned());
+                        Some(normalized)
+                    }
+                    Err(error) => {
+                        self.error = Some(format!("Cannot save pronunciations: {error}"));
+                        None
+                    }
+                }
+            }
+            Err(errors) => {
+                self.pronunciation_error = Some(join_parse_errors(&errors));
+                None
+            }
+        }
+    }
+
     fn open_settings(&mut self, tab: SettingsTab) {
         self.show_settings = true;
         self.settings_tab = tab;
@@ -2256,6 +2294,8 @@ impl ReaderApp {
         let mut save_playback = false;
         let mut apply_speed = false;
         let mut save_pronunciation = false;
+        let mut reload_pronunciation = false;
+        let reload_pronunciation_enabled = self.pronunciation_reload_enabled(&pronunciation_text);
         let mut clear_cache = false;
         let mut highlight = self.highlight;
         let mut save_highlight = false;
@@ -2543,16 +2583,30 @@ impl ReaderApp {
                                     if let Some(error) = &self.pronunciation_error {
                                         ui.colored_label(egui::Color32::RED, error);
                                     }
-                                    if ui
-                                        .add_enabled(
-                                            pronunciation_text != self.pronunciation_text,
-                                            egui::Button::new("Save"),
-                                        )
-                                        .clicked()
-                                    {
-                                        save_pronunciation = true;
-                                    }
-                                    ui.label("A saved change applies from the next playback.");
+                                    ui.horizontal(|ui| {
+                                        if ui
+                                            .add_enabled(
+                                                pronunciation_text != self.pronunciation_text,
+                                                egui::Button::new("Save"),
+                                            )
+                                            .clicked()
+                                        {
+                                            save_pronunciation = true;
+                                        }
+                                        if ui
+                                            .add_enabled(
+                                                reload_pronunciation_enabled,
+                                                egui::Button::new("Reload voice"),
+                                            )
+                                            .clicked()
+                                        {
+                                            reload_pronunciation = true;
+                                        }
+                                    });
+                                    ui.label(
+                                        "Save stores and applies changes now. Reload voice \
+                                         reapplies the current map.",
+                                    );
                                 }
                                 SettingsTab::Highlights => {
                                     ui.heading("Overlay colours");
@@ -2812,43 +2866,10 @@ impl ReaderApp {
             }
             self.save_preferences();
         }
-        if save_pronunciation {
-            match PronunciationMap::parse(&pronunciation_text) {
-                Ok((map, normalized)) => {
-                    let digest_changed = map.digest() != self.pronunciations.digest();
-                    let saved = self
-                        .library
-                        .as_ref()
-                        .map_or(Ok(()), |library| library.set_pronunciations(&normalized));
-                    match saved {
-                        Ok(()) => {
-                            self.pronunciations = map;
-                            self.pronunciation_text = normalized.clone();
-                            pronunciation_text = normalized;
-                            self.pronunciation_error = None;
-                            if digest_changed && self.player_load_pending() {
-                                self.cancel_player_load();
-                                self.notice = Some(
-                                    "Pronunciation changes apply from the next playback."
-                                        .to_owned(),
-                                );
-                            } else if digest_changed && self.player.is_some() {
-                                self.pronunciation_stale = true;
-                                self.notice = Some(
-                                    "Pronunciation changes apply from the next playback."
-                                        .to_owned(),
-                                );
-                            }
-                        }
-                        Err(error) => {
-                            self.error = Some(format!("Cannot save pronunciations: {error}"));
-                        }
-                    }
-                }
-                Err(errors) => {
-                    self.pronunciation_error = Some(join_parse_errors(&errors));
-                }
-            }
+        if (save_pronunciation || reload_pronunciation)
+            && let Some(normalized) = self.save_pronunciation_text(&pronunciation_text)
+        {
+            pronunciation_text = normalized;
         }
         self.settings_pronunciation = self.show_settings.then_some(pronunciation_text);
         self.settings_speed_percent = self.show_settings.then_some(speed);
@@ -5677,6 +5698,21 @@ fn pending_speed(draft: u16, applied: u16) -> Option<u16> {
     (draft != applied).then_some(draft)
 }
 
+fn pronunciation_reload_ready(
+    draft: &str,
+    applied_digest: Option<&str>,
+    saved_digest: &str,
+) -> bool {
+    let Ok((map, _)) = PronunciationMap::parse(draft) else {
+        return false;
+    };
+    let digest = map.digest();
+    match applied_digest {
+        Some(applied) => digest != applied,
+        None => digest != saved_digest,
+    }
+}
+
 fn join_parse_errors(errors: &[ParseError]) -> String {
     errors
         .iter()
@@ -7317,6 +7353,7 @@ mod tests {
             SettingsTab::Keybinds,
             SettingsTab::Help,
             SettingsTab::Playback,
+            SettingsTab::Pronunciation,
             SettingsTab::Highlights,
             SettingsTab::Model,
         ] {
@@ -7550,6 +7587,59 @@ mod tests {
             "the clicked word offset is captured"
         );
         assert_eq!(moved.paragraph, 1);
+    }
+
+    #[test]
+    fn pronunciation_reload_requires_valid_changed_text() {
+        let empty = PronunciationMap::default().digest();
+        let (mapped, _) = PronunciationMap::parse("nastenka = Nah-STEN-kuh").unwrap();
+        let mapped = mapped.digest();
+
+        assert!(!pronunciation_reload_ready("", None, &empty));
+        assert!(!pronunciation_reload_ready("nastenka?", None, &empty));
+        assert!(!pronunciation_reload_ready(
+            "  NASTENKA = Nah-STEN-kuh  \n",
+            None,
+            &mapped
+        ));
+        assert!(pronunciation_reload_ready(
+            "nastenka = Nah-STEN-kuh",
+            None,
+            &empty
+        ));
+        assert!(pronunciation_reload_ready(
+            "nastenka = Nah-STEN-kuh",
+            Some(empty.as_str()),
+            &mapped
+        ));
+        assert!(!pronunciation_reload_ready(
+            "nastenka = Nah-STEN-kuh",
+            Some(mapped.as_str()),
+            &mapped
+        ));
+    }
+
+    #[test]
+    fn reload_without_a_player_updates_the_saved_map_for_next_playback() {
+        let mut app = ReaderApp::default();
+        let normalized = app
+            .save_pronunciation_text("  Nastenka = Nah-STEN-kuh  ")
+            .expect("valid map saves");
+
+        assert_eq!(normalized, "nastenka = Nah-STEN-kuh");
+        assert_eq!(app.pronunciation_text, normalized);
+        assert_eq!(
+            app.pronunciations.digest(),
+            PronunciationMap::parse(&normalized).unwrap().0.digest()
+        );
+        assert_eq!(app.pronunciation_error, None);
+        assert_eq!(app.notice.as_deref(), Some("Pronunciation reloaded."));
+        assert!(!app.pronunciation_reload_enabled(&normalized));
+
+        let previous = app.pronunciations.digest();
+        assert!(app.save_pronunciation_text("nastenka = nah?").is_none());
+        assert!(app.pronunciation_error.is_some());
+        assert_eq!(app.pronunciations.digest(), previous);
     }
 
     #[test]

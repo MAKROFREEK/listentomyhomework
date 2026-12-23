@@ -19,8 +19,9 @@ cargo run
    - The name is spoken as a string of letter names.
 2. Stop playback. Open **Menu > Settings** and choose **Pronunciation**.
 3. Enter `nastenka = Nah-STEN-kuh` and click **Save**.
-   - The editor keeps the line, the Save button disables, and a notice says the
-     change applies from the next playback.
+   - The editor keeps the normalized line, the Save button disables, and a
+     notice says `Pronunciation reloaded.` Reload voice is also disabled. No
+     model-load spinner appears.
 4. Play the first paragraph from the start.
    - The name is spoken as `nɑˈstɛnkə`, not as letters.
    - The word highlight still tracks the source word.
@@ -49,9 +50,23 @@ cargo run
 11. Clear the editor and click **Save**. Play again.
     - The name returns to the letter-spelling fallback.
 
+## Reload while playing
+
+1. Play the first paragraph. While it is playing, change the map to a clearly
+   different stress and click **Reload voice**.
+   - Playback restarts at the current spoken word with the changed stress.
+   - No model-load spinner appears, and the existing word highlight still
+     tracks the source word.
+2. Pause playback, change the map, and click **Reload voice**.
+   - The notice appears, but audio does not start. The next Play uses the new
+     map.
+
 ## Listener records
 
 - Map applied at first playback after Save: yes / no
+- Reload voice applied without model reload: yes / no
+- Reload voice while playing restarted at the spoken word: yes / no
+- Reload voice while paused did not start audio: yes / no
 - First paragraph sounds like `nɑˈstɛnkə`: yes / no
 - Possessive sounds like the name plus `z`: yes / no
 - All-caps spelling sounds the same: yes / no
