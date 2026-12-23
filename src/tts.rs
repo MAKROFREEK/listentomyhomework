@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use sha2::{Digest, Sha256};
 
-pub const SEGMENTATION_VERSION: u32 = 3;
+pub const SEGMENTATION_VERSION: u32 = 4;
 pub const MAX_BLOCK_CHARS: usize = 450;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -462,7 +462,7 @@ mod tests {
 
         assert_eq!(
             key.digest(),
-            "d6e8d96cc5733f89abbc9d96710109d92e020f6e37625da26b64b1e57a174611"
+            "228231eaa7052c83ac6a3fe0e8d4607d4d6d8ee3bdc0a7627fc3972262713449"
         );
     }
 

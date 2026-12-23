@@ -45,6 +45,19 @@ synthesis much slower.
    - `Knecht` now uses the mapped `nɛkt` sound; the fallback never overrides a
      saved map.
 
+## PDF word-splitting check
+
+1. Open `tests/fixtures/pdf/pronunciation.pdf` and play it from the start.
+   - `was` sounds like the whole word `wʌz`, not `w` + `as` and not a cut-off
+     `wuh?` followed by the rest of the sentence.
+   - `janitor`, `justice`, `juice`, `jump`, `judge`, and `magic` speak with a
+     normal /dʒ/ sound, not a "jay" prefix followed by the rest of the word.
+   - The word highlight covers each whole word, never a lone `j` or `w`.
+2. If available, open the PDF that showed the issue and play the paragraph
+   containing `janitor` and `was`.
+   - The same words are spoken whole and the highlight spans match the source
+     words.
+
 ## Settings round trip
 
 1. Open `tests/fixtures/manual-pronunciation.txt`. Play the first paragraph
@@ -104,6 +117,9 @@ synthesis much slower.
 - Acronyms and short tokens keep letter/dictionary spelling: yes / no
 - Manual map wins over fallback: yes / no
 - Fallback data prepared lazily without model-load spinner: yes / no
+- PDF `was` sounds like one word: yes / no
+- PDF j-words use /dʒ/, not a "jay" prefix: yes / no
+- Word highlight covers whole PDF words: yes / no
 - Map applied at first playback after Save: yes / no
 - Reload voice applied without model reload: yes / no
 - Reload voice while playing restarted at the spoken word: yes / no

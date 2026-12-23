@@ -425,6 +425,12 @@ impl PdfEngine for PdfiumEngine {
             let Some(value) = character.unicode_char() else {
                 continue;
             };
+            // PDFium generates synthetic spaces and line breaks. Their boxes are
+            // not glyph geometry and can sort into the middle of a word; layout
+            // inserts word spaces from real glyph gaps instead.
+            if character.is_generated()? {
+                continue;
+            }
             let bounds = character.tight_bounds()?;
             let (origin_x, origin_y) = character.origin()?;
             let rotation_degrees = character.angle_degrees().unwrap_or(0.0);

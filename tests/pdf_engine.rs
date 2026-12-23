@@ -5,6 +5,7 @@ use listentomyhomework::pdf::{
     PDFIUM_LIBRARY_ENV, PdfEngine, PdfError, PdfOutlineEntry, PdfiumEngine,
 };
 use listentomyhomework::pdf_layout;
+use listentomyhomework::pdf_text;
 
 fn fixture() -> PathBuf {
     fixture_named("simple.pdf")
@@ -42,6 +43,51 @@ fn text_pdf_reports_page_count() {
     };
 
     assert_eq!(engine.page_count(), 2);
+}
+
+#[test]
+fn pdfium_generated_whitespace_is_not_returned_as_glyphs() {
+    let Some(engine) = open_fixture() else {
+        return;
+    };
+
+    let first = engine.page(0).expect("first page");
+    assert!(
+        first
+            .chars
+            .iter()
+            .all(|character| !matches!(character.text, '\r' | '\n')),
+        "generated line breaks leaked into page chars"
+    );
+
+    let lines = pdf_layout::lines(&first);
+    let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
+    assert_eq!(texts, vec!["Hello, PDF.", "Second line."]);
+}
+
+#[test]
+fn pronunciation_fixture_keeps_was_and_j_words_whole() {
+    let Some(engine) = open_pdf("pronunciation.pdf") else {
+        return;
+    };
+
+    let page = engine.page(0).expect("first page");
+    let paragraphs = pdf_text::document(&[page]).expect("text document");
+    let text: String = paragraphs
+        .iter()
+        .map(|paragraph| paragraph.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    assert!(text.contains("It was clear."), "extracted {text:?}");
+    assert!(
+        text.contains("The janitor drank juice with justice."),
+        "extracted {text:?}"
+    );
+    assert!(
+        text.contains("Jump, judge, and magic."),
+        "extracted {text:?}"
+    );
 }
 
 #[test]
