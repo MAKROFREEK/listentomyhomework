@@ -1,23 +1,17 @@
 # Handoff: reading, chapters, keymaps, cache, playback, and speech seams
 
-**Date:** 2026-12-07
+**Date:** 2026-12-22
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** issue #14 is resolved after the user's 2026-12-07 manual pass:
-search navigation and `Z` centre the word or match band, audio-follow is
-released by manual reading actions, the outline tracks the spoken word, and the
-Contents sidebar scrolls its active row into view. Next ready GitHub issues are
-#13 (centre popout windows), #12 (volume slider), #11 (settings status strip),
-and #15 (pronunciation lexicon). Tickets 71–72 are implemented in `727ddb7`
-with final visual deltas in `c971f13`; they await a short user re-check of the
-flush Contents sidebar and PDF highlight readability. Scripts:
-`.agents/docs/manual-reading-flow.md` and `manual-rendering-fidelity.md`. Ticket
-73 is implemented and closed as GitHub issue #8: inference threads scale from
-physical cores, with 25/50/75/100% presets plus a collapsed Advanced slider.
-Script: `.agents/docs/manual-threads.md`. The user deferred ticket 62 (Linux
-packaging), which stays claimed: the workflow has not run yet. Ticket 63 follows
-ticket 62. Ticket 65's parser half is resolved and the bundled serif bold face
-now supplies heading weight; list chrome remains. Ticket 68 (cold audio latency)
-is still open.
+**Next focus:** GitHub issues #30 (Pronunciation reload voice) and #31
+(best-effort G2P fallback for unknown names) are resolved after the user's
+release-build manual passes. #30 is in `4f3bc84` on
+`feat/30-pronunciation-reload`; #31 is in `69b6158` and `51827db` on
+`feat/31-g2p-fallback`. Manual scripts: `.agents/docs/manual-pronunciation.md`
+and the fallback fixture `tests/fixtures/manual-pronunciation-fallback.txt`.
+Remaining open GitHub issues: #21 (phase timings for model load and first
+audio), #27 (macOS best-effort artifact), and #28 (Windows best-effort
+artifact). Older ticket notes below are historical; ticket 68's cold-audio
+measurement was accepted and closed earlier.
 
 ## Human testing and remote access
 
