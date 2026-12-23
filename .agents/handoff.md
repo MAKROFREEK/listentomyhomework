@@ -2,12 +2,15 @@
 
 **Date:** 2026-12-22
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** GitHub issues #30 (Pronunciation reload voice) and #31
-(best-effort G2P fallback for unknown names) are resolved after the user's
+**Next focus:** GitHub issues #30 (Pronunciation reload voice), #31
+(best-effort G2P fallback for unknown names), and #32 (PDF word-splitting
+pronunciation fix for `was` and j-words) are resolved after the user's
 release-build manual passes. #30 is in `4f3bc84` on
 `feat/30-pronunciation-reload`; #31 is in `69b6158` and `51827db` on
-`feat/31-g2p-fallback`. Manual scripts: `.agents/docs/manual-pronunciation.md`
-and the fallback fixture `tests/fixtures/manual-pronunciation-fallback.txt`.
+`feat/31-g2p-fallback`; #32 is in `4d4b0bb` on `fix/32-pronunciation-words`.
+Manual scripts: `.agents/docs/manual-pronunciation.md`, the fallback fixture
+`tests/fixtures/manual-pronunciation-fallback.txt`, and the PDF fixture
+`tests/fixtures/pdf/pronunciation.pdf`.
 Remaining open GitHub issues: #21 (phase timings for model load and first
 audio), #27 (macOS best-effort artifact), and #28 (Windows best-effort
 artifact). Older ticket notes below are historical; ticket 68's cold-audio
@@ -46,7 +49,8 @@ Ticket 65's parser half landed in `505d247`; only visual heading weight and list
 Ticket 69 is resolved in `717e89b`. The transport bar has no voice control, the Reading submenu no longer carries Keybindings or Help, search is a fixed bottom-left strip, and the seek track is a full-width bar above the icons with centred time and a hover timestamp. Settings > Help is a short usage guide. Its manual result is in `.agents/docs/manual-chrome-transport-search.md`.
 
 - GitHub #30 is resolved in `4f3bc84`. Settings > Pronunciation has **Save** and **Reload voice**; both save and apply the map live without reloading Kokoro. Playing/generating restarts at the spoken word; paused/idle updates the map for next Play. Manual check passed under `cargo run --release` (use release for listening checks; debug is much slower).
-- GitHub #31 is resolved in `69b6158` and `51827db` on `feat/31-g2p-fallback`. Pure-Rust `espeak-ng` 0.2.0 with bundled English data replaces the C-binding route (which failed to link here). OOV alphabetic words of 3+ characters get best-effort phonemes; all-caps acronyms, 1–2 letter tokens, and symbols keep SpellOut unless misaki resolves them; manual overrides win; possessives/plurals work. Data/engine are lazy on the first OOV word, cached per word; `SEGMENTATION_VERSION` is 3. Manual listening check passed under `cargo run --release`.
+- GitHub #31 is resolved in `69b6158` and `51827db` on `feat/31-g2p-fallback`. Pure-Rust `espeak-ng` 0.2.0 with bundled English data replaces the C-binding route (which failed to link here). OOV alphabetic words of 3+ characters get best-effort phonemes; all-caps acronyms, 1–2 letter tokens, and symbols keep SpellOut unless misaki resolves them; manual overrides win; possessives/plurals work. Data/engine are lazy on the first OOV word, cached per word; `SEGMENTATION_VERSION` is 4. Manual listening check passed under `cargo run --release`.
+- GitHub #32 is resolved in `4d4b0bb` on `fix/32-pronunciation-words`. PDFium-generated spaces and line breaks (`FPDFText_IsGenerated`) are dropped from `PdfPage.chars`; reconstructed word spaces come from real glyph gaps. This fixes split `was` and j-words such as `j anitor` in *The Glass Bead Game*. `SEGMENTATION_VERSION` is 4; manual listening check passed on `tests/fixtures/pdf/pronunciation.pdf`.
 
 - TXT/Markdown load through `document::Document`; parsed text is cached by content hash.
 - `paragraph::segment` produces visual paragraphs; `reading::word_ranges` produces word boundaries.
@@ -80,6 +84,7 @@ Ticket 69 is resolved in `717e89b`. The transport bar has no voice control, the 
 - `ReaderApp::reading_view` virtualizes paragraphs: only the viewport plus 200 points of overscan are laid out; offscreen heights are estimated and visible heights are measured. Zoom scales cached heights instead of re-laying out the document.
 - `pdf::PdfEngine` exposes page count and `PdfPage { text, chars, width, height }`; `pdf::PdfiumEngine` binds a prebuilt PDFium 158.0.8125.0 binary.
 - `pdf::PdfChar` carries one mapped character with tight bounds, baseline origin, and scaled font size, all in PDF points from the bottom-left page origin.
+- `PdfiumEngine::page` skips PDFium-generated whitespace (`FPDFText_IsGenerated`); its synthetic boxes can sort inside words. Layout inserts word spaces from real glyph gaps instead.
 - `pdf_layout::lines` clusters `PdfChar` boxes into visual lines and returns them in geometric reading order: spanning lines, then columns left-to-right and top-to-bottom.
 - `pdf_layout::paragraphs` groups lines into `PdfParagraph` values by column, vertical gap, first-line indent, and font size. Each paragraph keeps its `PdfLine` values and characters.
 - `PdfPage.structure_order` holds character indices in tagged structure-tree order when the page has usable tags.
@@ -486,7 +491,7 @@ exit code before changing the recents path. Continue with ticket 55.
 - The `pdf_skip` result stays parallel to the input page list so `pdf_text` keeps page indices for stitching and errors.
 - Verse detection needs two neighbouring short-line stanzas with a stanza gap. A short line is at most 45 non-whitespace characters and at most 55% of the page width; stanza lines need left edges within one font size; the gap is at least 1.5 font sizes. A single stanza with no gap is intentionally not verse.
 - `pdf_text::normalize` keeps verse lines separated by `\n`; prose still joins with spaces and de-hyphenates. `pdf_text::document` does not stitch verse across a page break.
-- `tts::segment` treats `\n` as a hard TTS block boundary, so each verse line becomes its own block. Prose paragraphs carry no newlines, so sentence packing is unchanged. `SEGMENTATION_VERSION` is 3 (bumped for the best-effort G2P fallback); the cache-key golden digest changed.
+- `tts::segment` treats `\n` as a hard TTS block boundary, so each verse line becomes its own block. Prose paragraphs carry no newlines, so sentence packing is unchanged. `SEGMENTATION_VERSION` is 4 (bumped for the best-effort G2P fallback and the PDF generated-whitespace fix); the cache-key golden digest changed each time.
 - `pdf_reader::PdfReaderDocument::from_pages` keeps one `ReaderPage` per PDF page. A stitched paragraph is split into consecutive page runs, so the same global paragraph index renders on both source pages.
 - `PdfLine.text_sources` maps line-text characters to `PdfLine.chars`; inserted spaces map to `None`. `pdf_text::normalize` expands that into `PdfParagraph.char_sources`, keeping one source box per normalized speech character.
 - PDF page cards scale from PDF points to the available width and use `zoom` as a width multiplier. Text is painted black on a white card in both themes until ticket 64 owns the full page colour and chrome contract.

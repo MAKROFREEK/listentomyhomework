@@ -117,9 +117,9 @@ synthesis much slower.
 - Acronyms and short tokens keep letter/dictionary spelling: yes / no
 - Manual map wins over fallback: yes / no
 - Fallback data prepared lazily without model-load spinner: yes / no
-- PDF `was` sounds like one word: yes / no
-- PDF j-words use /dʒ/, not a "jay" prefix: yes / no
-- Word highlight covers whole PDF words: yes / no
+- PDF `was` sounds like one word: yes
+- PDF j-words use /dʒ/, not a "jay" prefix: yes
+- Word highlight covers whole PDF words: yes
 - Map applied at first playback after Save: yes / no
 - Reload voice applied without model reload: yes / no
 - Reload voice while playing restarted at the spoken word: yes / no
@@ -131,7 +131,7 @@ synthesis much slower.
 - Invalid maps rejected with the failing line named: yes / no
 - Mapping survived restart: yes / no
 - Clearing restored best-effort fallback and letter-spelled acronyms: yes / no
-- Notes:
+- Notes: 2026-12-22 PDF word-splitting check passed on `4d4b0bb`.
 
 ## Pass criteria
 
