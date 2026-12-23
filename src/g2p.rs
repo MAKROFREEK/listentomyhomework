@@ -1,12 +1,21 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
+use espeak_ng::Translator;
 use misaki_rs::fallback::FallbackError;
 use misaki_rs::lexicon::PhonemeEntry;
 use misaki_rs::{Fallback, G2P, Language};
 
 use crate::pronunciation::PronunciationMap;
+
+const ESPEAK_DATA_MARKER: &str = ".ltmh-espeak-0.2.0";
+const ESPEAK_LANGUAGE_US: &str = "en-us";
+const ESPEAK_LANGUAGE_GB: &str = "en";
 
 /// The Kokoro-82M phoneme vocabulary, copied from the upstream `config.json`
 /// pinned by `richardr1126/Kokoro-82M-OpenReader`. `tests/fixtures/kokoro_vocab.json`
@@ -169,12 +178,18 @@ pub struct EnglishG2p {
 
 impl EnglishG2p {
     pub fn new() -> Self {
-        Self::with_language(Language::EnglishUS)
+        Self::with_language_in(Language::EnglishUS, scratch_espeak_root())
     }
 
     pub fn with_language(language: Language) -> Self {
-        let mut inner = G2P::with_fallback(language, Some(Box::new(SpellOut)));
-        // The spelling fallback always returns phonemes; leave no `❓` behind.
+        Self::with_language_in(language, scratch_espeak_root())
+    }
+
+    fn with_language_in(language: Language, espeak_root: PathBuf) -> Self {
+        let british = matches!(language, Language::EnglishGB);
+        let fallback = BestEffortFallback::new(espeak_root, british);
+        let mut inner = G2P::with_fallback(language, Some(Box::new(fallback)));
+        // The fallback always returns phonemes or falls back to SpellOut.
         inner.unk = String::new();
         Self { inner }
     }
@@ -184,7 +199,12 @@ impl EnglishG2p {
     /// misaki checks an exact key before it checks the case variant: a real
     /// key such as `March` would otherwise shadow the reader's mapping.
     pub fn with_pronunciations(pronunciations: &PronunciationMap) -> Self {
-        let mut g2p = Self::new();
+        Self::with_pronunciations_in(pronunciations, &scratch_espeak_root())
+    }
+
+    /// Builds the G2P and stores the bundled fallback data under `data_root`.
+    pub fn with_pronunciations_in(pronunciations: &PronunciationMap, data_root: &Path) -> Self {
+        let mut g2p = Self::with_language_in(Language::EnglishUS, data_root.to_path_buf());
         for (name, phonemes) in pronunciations.entries() {
             let entry = PhonemeEntry::Simple(phonemes.to_owned());
             g2p.inner
@@ -283,6 +303,182 @@ fn strip_bracketed_citations(text: &str) -> Cow<'_, str> {
     }
     out.push_str(rest);
     Cow::Owned(out)
+}
+
+static PREPARE_ESPEAK_DATA: Mutex<()> = Mutex::new(());
+
+fn scratch_espeak_root() -> PathBuf {
+    std::env::temp_dir().join(format!("listentomyhomework-espeak-{}", std::process::id()))
+}
+
+fn espeak_data_ready(data_dir: &Path) -> bool {
+    data_dir.join(ESPEAK_DATA_MARKER).is_file()
+}
+
+/// Extracts the bundled English espeak-ng data on first use. The app keeps it
+/// beside the library database under `<app-data>/espeak-ng-data`.
+fn prepare_espeak_data(root: &Path) -> Result<PathBuf, String> {
+    let data_dir = root.join("espeak-ng-data");
+    if espeak_data_ready(&data_dir) {
+        return Ok(data_dir);
+    }
+    let _guard = PREPARE_ESPEAK_DATA
+        .lock()
+        .map_err(|error| format!("espeak data lock poisoned: {error}"))?;
+    if espeak_data_ready(&data_dir) {
+        return Ok(data_dir);
+    }
+    espeak_ng::install_bundled_language(&data_dir, "en")
+        .map_err(|error| format!("cannot install espeak-ng data: {error}"))?;
+    fs::write(data_dir.join(ESPEAK_DATA_MARKER), "0.2.0")
+        .map_err(|error| format!("cannot mark espeak-ng data: {error}"))?;
+    Ok(data_dir)
+}
+
+/// Out-of-vocabulary fallback: espeak-ng for ordinary words and names, letter
+/// spelling for acronyms, short tokens, and symbols.
+struct BestEffortFallback {
+    root: PathBuf,
+    british: bool,
+    data_dir: OnceLock<Result<PathBuf, String>>,
+    cache: Mutex<HashMap<String, String>>,
+}
+
+impl BestEffortFallback {
+    fn new(root: PathBuf, british: bool) -> Self {
+        Self {
+            root,
+            british,
+            data_dir: OnceLock::new(),
+            cache: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn espeak_phonemes(&self, word: &str) -> Result<String, String> {
+        if let Ok(cache) = self.cache.lock()
+            && let Some(phonemes) = cache.get(word)
+        {
+            return Ok(phonemes.clone());
+        }
+
+        let data_dir = self
+            .data_dir
+            .get_or_init(|| prepare_espeak_data(&self.root))
+            .clone()?;
+        let language = if self.british {
+            ESPEAK_LANGUAGE_GB
+        } else {
+            ESPEAK_LANGUAGE_US
+        };
+        let translator = Translator::new(language, Some(&data_dir))
+            .map_err(|error| format!("espeak-ng translator failed: {error}"))?;
+        let ipa = translator
+            .text_to_ipa(word)
+            .map_err(|error| format!("espeak-ng failed for `{word}`: {error}"))?;
+        let phonemes = convert_espeak_phonemes(&ipa);
+        if phonemes.is_empty() {
+            return Err(format!("espeak-ng produced no phonemes for `{word}`"));
+        }
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.insert(word.to_owned(), phonemes.clone());
+        }
+        Ok(phonemes)
+    }
+}
+
+impl Fallback for BestEffortFallback {
+    fn phonemize(&self, word: &str) -> Result<String, FallbackError> {
+        if should_spell_out(word) {
+            return SpellOut.phonemize(word);
+        }
+        match self.espeak_phonemes(word) {
+            Ok(phonemes) => Ok(phonemes),
+            Err(_) => SpellOut.phonemize(word),
+        }
+    }
+}
+
+/// Acronyms, 1–2 letter tokens, and symbols keep the deterministic letter
+/// spelling; ordinary alphabetic OOV words use the rule-based fallback.
+fn should_spell_out(word: &str) -> bool {
+    let letters: Vec<char> = word.chars().filter(|c| c.is_ascii_alphabetic()).collect();
+    if letters.len() < 3 {
+        return true;
+    }
+    let stem = word
+        .strip_suffix("'s")
+        .or_else(|| word.strip_suffix("’s"))
+        .unwrap_or(word);
+    let stem_letters: Vec<char> = stem.chars().filter(|c| c.is_ascii_alphabetic()).collect();
+    stem_letters.len() >= 2 && stem_letters.iter().all(|c| c.is_ascii_uppercase())
+}
+
+/// Converts the pure-Rust espeak-ng en-us IPA to the Kokoro/misaki phoneme
+/// alphabet. Follows the misaki-rs espeak cleanup mapping (MIT).
+fn convert_espeak_phonemes(ipa: &str) -> String {
+    let mut phonemes = ipa.trim().to_owned();
+    const E2M: &[(&str, &str)] = &[
+        ("ʔˌn\u{0329}", "ʔn"),
+        ("ʔn\u{0329}", "ʔn"),
+        ("a^ɪ", "I"),
+        ("aɪ", "I"),
+        ("a^ʊ", "W"),
+        ("aʊ", "W"),
+        ("d^ʒ", "ʤ"),
+        ("dʒ", "ʤ"),
+        ("e^ɪ", "A"),
+        ("eɪ", "A"),
+        ("t^ʃ", "ʧ"),
+        ("tʃ", "ʧ"),
+        ("ɔ^ɪ", "Y"),
+        ("ɔɪ", "Y"),
+        ("ə^l", "ᵊl"),
+        ("ʲo", "jo"),
+        ("ʲə", "jə"),
+        ("ʲ", ""),
+        ("ɚ", "əɹ"),
+        ("r", "ɹ"),
+        ("x", "k"),
+        ("ç", "k"),
+        ("ɐ", "ə"),
+        ("ɬ", "l"),
+        ("\u{0303}", ""),
+    ];
+    for (old, new) in E2M {
+        phonemes = phonemes.replace(old, new);
+    }
+
+    let chars: Vec<char> = phonemes.chars().collect();
+    let mut normalized = String::with_capacity(phonemes.len());
+    let mut index = 0;
+    while index < chars.len() {
+        if index + 1 < chars.len()
+            && chars[index + 1] == '\u{0329}'
+            && !chars[index].is_whitespace()
+        {
+            normalized.push('ᵊ');
+            normalized.push(chars[index]);
+            index += 2;
+        } else if chars[index] == '\u{0329}' {
+            index += 1;
+        } else {
+            normalized.push(chars[index]);
+            index += 1;
+        }
+    }
+
+    normalized = normalized
+        .replace("o^ʊ", "O")
+        .replace("oʊ", "O")
+        .replace("ɜːɹ", "ɜɹ")
+        .replace("ɜː", "ɜɹ")
+        .replace("ɪə", "iə")
+        .replace('ː', "");
+    normalized
+        .replace('o', "ɔ")
+        .replace('ɾ', "T")
+        .replace('ʔ', "t")
+        .replace('^', "")
 }
 
 /// Deterministic fallback for words no dictionary or rule covers: speak the
@@ -407,11 +603,126 @@ mod tests {
     }
 
     #[test]
-    fn unknown_words_spell_their_letters() {
-        assert_eq!(
-            EnglishG2p::new().phonemes("qzxwv").unwrap(),
-            "kju zi ɛks dʌbəlju vi"
+    fn unknown_names_use_best_effort_phonemes() {
+        let g2p = EnglishG2p::new();
+
+        assert_eq!(g2p.phonemes("Knecht").unwrap(), "nˈɛkt");
+        assert_eq!(g2p.phonemes("Castalia").unwrap(), "kæstˈAliə");
+        assert_eq!(g2p.phonemes("Zaberwald").unwrap(), "zˈæbəɹwəld");
+        assert_eq!(g2p.phonemes("Feuilleton").unwrap(), "fjˈuɪlˌɛtən");
+        assert_eq!(g2p.phonemes("Bach").unwrap(), "bˈɑk");
+        assert_eq!(g2p.phonemes("Mozart").unwrap(), "mˈOtsɑɹt");
+        assert_eq!(g2p.phonemes("Amadeus").unwrap(), "æmˈædiəs");
+        assert_eq!(g2p.phonemes("qzxwv").unwrap(), "kjˌuzˌiˈɛksdˌʌbəljˌuvˈi");
+    }
+
+    #[test]
+    fn unknown_names_keep_possessives_and_plurals() {
+        let g2p = EnglishG2p::new();
+
+        assert_eq!(g2p.phonemes("Knecht's").unwrap(), "nˈɛkts");
+        assert_eq!(g2p.phonemes("Knechts").unwrap(), "nˈɛkts");
+        assert_eq!(g2p.phonemes("Castalia's").unwrap(), "kæstˈAliəz");
+        assert_eq!(g2p.phonemes("Zaberwald's").unwrap(), "zˈæbəɹwəldz");
+        assert_eq!(g2p.phonemes("Feuilletons").unwrap(), "fjˈuɪlˌɛtənz");
+        assert_eq!(g2p.phonemes("Bach's").unwrap(), "bˈɑks");
+        assert_eq!(g2p.phonemes("Mozart's").unwrap(), "mˈOtsɑɹts");
+    }
+
+    #[test]
+    fn acronyms_and_short_tokens_keep_letter_spelling() {
+        let g2p = EnglishG2p::new();
+
+        assert_eq!(g2p.phonemes("NASTENKA").unwrap(), "ˌɛnˌAˌɛstˌiˌiˌɛnkˌAˈA");
+        assert_eq!(g2p.phonemes("PDFs").unwrap(), "pˌidˌiˈɛfs");
+        assert_eq!(g2p.phonemes("AI").unwrap(), "ˈAˌI");
+        assert_eq!(g2p.phonemes("qx").unwrap(), "kju ɛks");
+    }
+
+    #[test]
+    fn best_effort_phonemes_are_in_the_kokoro_vocabulary() {
+        let g2p = EnglishG2p::new();
+        for text in [
+            "Knecht",
+            "Knecht's",
+            "Castalia",
+            "Zaberwald",
+            "Feuilleton",
+            "Bach",
+            "Mozart",
+            "Amadeus",
+            "Nastenka's",
+            "Zaberwald's",
+            "NASTENKA",
+            "PDFs",
+            "qx",
+        ] {
+            let phonemes = g2p.phonemes(text).unwrap();
+            for symbol in phonemes.chars() {
+                assert!(
+                    token_id(symbol).is_some(),
+                    "{text} produced unsupported symbol {symbol:?} in {phonemes:?}"
+                );
+            }
+        }
+    }
+
+    fn temp_root(label: &str) -> PathBuf {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "ltmh-espeak-{label}-{}-{unique}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn fallback_data_is_prepared_lazily_on_first_oov_word() {
+        let root = temp_root("lazy");
+        let g2p = EnglishG2p::with_pronunciations_in(&PronunciationMap::default(), &root);
+
+        assert!(!root.exists());
+        assert_eq!(g2p.phonemes("hello").unwrap(), "həlˈO");
+        assert!(!root.exists());
+
+        assert_eq!(g2p.phonemes("Knecht").unwrap(), "nˈɛkt");
+        assert!(
+            root.join("espeak-ng-data")
+                .join(ESPEAK_DATA_MARKER)
+                .is_file()
         );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "prints OOV fallback cost for the manual measurement record"]
+    fn measure_oov_fallback_cost() {
+        let root = temp_root("measure");
+        let started = std::time::Instant::now();
+        let g2p = EnglishG2p::with_pronunciations_in(&PronunciationMap::default(), &root);
+        let construct = started.elapsed();
+
+        let started = std::time::Instant::now();
+        let first = g2p.phonemes("Knecht").unwrap();
+        let first_oov = started.elapsed();
+
+        let started = std::time::Instant::now();
+        let cached = g2p.phonemes("Knecht").unwrap();
+        let cached_oov = started.elapsed();
+
+        let started = std::time::Instant::now();
+        let unique = g2p.phonemes("Zaberwald").unwrap();
+        let unique_oov = started.elapsed();
+
+        assert_eq!(first, cached);
+        println!(
+            "construct={construct:?} first_oov={first_oov:?} cached_oov={cached_oov:?} \
+             unique_oov={unique_oov:?} (Zaberwald -> {unique})"
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -432,7 +743,8 @@ mod tests {
     }
 
     #[test]
-    fn mapped_names_replace_spell_out_for_every_casing() {
+    fn mapped_names_override_best_effort_fallback_for_every_casing() {
+        assert_ne!(EnglishG2p::new().phonemes("Nastenka").unwrap(), "nɑˈstɛnkə");
         let g2p = mapped("nastenka = Nah-STEN-kuh");
 
         assert_eq!(g2p.phonemes("Nastenka").unwrap(), "nɑˈstɛnkə");

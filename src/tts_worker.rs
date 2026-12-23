@@ -369,6 +369,7 @@ pub struct KokoroSynthesizer {
     model: KokoroModel,
     g2p: EnglishG2p,
     voices: PathBuf,
+    espeak_root: PathBuf,
 }
 
 impl KokoroSynthesizer {
@@ -385,10 +386,15 @@ impl KokoroSynthesizer {
         threads: usize,
         pronunciations: &PronunciationMap,
     ) -> Result<Self, KokoroError> {
+        let espeak_root = store
+            .root()
+            .parent()
+            .map_or_else(|| store.root().to_path_buf(), Path::to_path_buf);
         Ok(Self {
             model: KokoroModel::load_with_threads(store, threads)?,
-            g2p: EnglishG2p::with_pronunciations(pronunciations),
+            g2p: EnglishG2p::with_pronunciations_in(pronunciations, &espeak_root),
             voices: store.root().join("kokoro/voices"),
+            espeak_root,
         })
     }
 
@@ -416,7 +422,7 @@ impl SpeechSynthesizer for KokoroSynthesizer {
     }
 
     fn set_pronunciations(&mut self, pronunciations: &PronunciationMap) {
-        self.g2p = EnglishG2p::with_pronunciations(pronunciations);
+        self.g2p = EnglishG2p::with_pronunciations_in(pronunciations, &self.espeak_root);
     }
 }
 
