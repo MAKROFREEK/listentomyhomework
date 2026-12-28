@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use sha2::{Digest, Sha256};
 
-pub const SEGMENTATION_VERSION: u32 = 4;
+pub const SEGMENTATION_VERSION: u32 = 5;
 pub const MAX_BLOCK_CHARS: usize = 450;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,6 +143,10 @@ fn sentence_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
             continue;
         }
 
+        if character == '.' && period_is_abbreviation(text, index) {
+            continue;
+        }
+
         let mut end = index + character.len_utf8();
         while let Some((next_index, next)) = chars.peek().copied() {
             if next.is_whitespace() {
@@ -270,6 +274,49 @@ fn is_terminal(character: char) -> bool {
     matches!(character, '.' | '!' | '?' | '…')
 }
 
+/// Returns true when the period at `dot_index` belongs to a known abbreviation
+/// followed by a capitalized continuation. Sentence-ending abbreviations.
+fn period_is_abbreviation(text: &str, dot_index: usize) -> bool {
+    let prefix = &text[..dot_index];
+    let word_start = prefix
+        .char_indices()
+        .rev()
+        .take_while(|(_, character)| character.is_alphabetic())
+        .last()
+        .map(|(index, _)| index);
+    let Some(word_start) = word_start else {
+        return false;
+    };
+    if prefix[..word_start].ends_with('.') {
+        return false;
+    }
+
+    let word = &prefix[word_start..];
+    let lowercase = word.to_lowercase();
+    let is_title = matches!(
+        lowercase.as_str(),
+        "mr" | "mrs" | "ms" | "dr" | "prof" | "jr" | "sr" | "rev"
+    );
+    let is_place = matches!(lowercase.as_str(), "st" | "mt");
+    let is_initial = word.chars().count() == 1
+        && word
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_uppercase());
+    if !is_title && !is_place && !is_initial {
+        return false;
+    }
+
+    let rest = &text[dot_index + 1..];
+    if !rest.chars().next().is_some_and(char::is_whitespace) {
+        return false;
+    }
+    rest.trim_start()
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_uppercase())
+}
+
 fn is_clause_break(character: char) -> bool {
     matches!(character, ',' | ';' | ':' | '—' | '–' | '-')
 }
@@ -381,6 +428,54 @@ mod tests {
         );
     }
 
+    fn sentence_texts(text: &str) -> Vec<&str> {
+        sentence_ranges(text)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect()
+    }
+
+    #[test]
+    fn abbreviations_do_not_end_sentences() {
+        assert_eq!(
+            sentence_texts("Mr. Smee’s coat hung by the door. Next."),
+            ["Mr. Smee’s coat hung by the door.", "Next."]
+        );
+        assert_eq!(
+            sentence_texts("J. M. Barrie met St. Clair at Mt. Hood."),
+            ["J. M. Barrie met St. Clair at Mt. Hood."]
+        );
+    }
+
+    #[test]
+    fn terminal_abbreviations_and_place_names_keep_boundaries() {
+        assert_eq!(sentence_texts("I asked Dr."), ["I asked Dr."]);
+        assert_eq!(
+            sentence_texts("The parcel went to Main St."),
+            ["The parcel went to Main St."]
+        );
+        assert_eq!(
+            sentence_texts("A sentence. Next one."),
+            ["A sentence.", "Next one."]
+        );
+    }
+
+    #[test]
+    fn context_edge_case_fixture_sentence_counts() {
+        let fixture = include_str!("../tests/fixtures/pronunciation/context-edge-cases.txt");
+        let lines: Vec<&str> = fixture
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+
+        assert_eq!(lines.len(), 6);
+        let counts: Vec<usize> = lines
+            .iter()
+            .map(|line| sentence_ranges(line).len())
+            .collect();
+        assert_eq!(counts, [3, 2, 2, 2, 1, 1]);
+    }
+
     #[test]
     fn golden_fixture_pins_block_boundaries() {
         let text = std::fs::read_to_string("tests/fixtures/tts/paragraph.txt").unwrap();
@@ -462,7 +557,7 @@ mod tests {
 
         assert_eq!(
             key.digest(),
-            "228231eaa7052c83ac6a3fe0e8d4607d4d6d8ee3bdc0a7627fc3972262713449"
+            "9a733605fb699bf41bd4d39a1052cfd5a059a41695a2e4fcb9d5a88f6586cb6e"
         );
     }
 

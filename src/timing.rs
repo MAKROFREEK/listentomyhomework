@@ -462,6 +462,46 @@ mod tests {
     }
 
     #[test]
+    fn curly_possessives_map_to_one_source_word() {
+        let text = "Mr. Smee’s coat hung.";
+        let (words, audio_samples) = real_timings(text);
+
+        assert_eq!(
+            words
+                .iter()
+                .map(|word| word.word.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Mr.", "Smee's", "coat", "hung."]
+        );
+        assert_eq!(
+            words
+                .iter()
+                .map(|word| word.source.clone())
+                .collect::<Vec<_>>(),
+            vec![0..3, 4..10, 11..15, 16..21]
+        );
+        assert_invariants(&words, audio_samples);
+
+        let text = "It’s James’ book.";
+        let (words, audio_samples) = real_timings(text);
+        assert_eq!(
+            words
+                .iter()
+                .map(|word| word.word.as_str())
+                .collect::<Vec<_>>(),
+            vec!["It's", "James", "book."]
+        );
+        assert_eq!(
+            words
+                .iter()
+                .map(|word| word.source.clone())
+                .collect::<Vec<_>>(),
+            vec![0..4, 5..11, 12..17]
+        );
+        assert_invariants(&words, audio_samples);
+    }
+
+    #[test]
     fn repeated_words_map_in_order() {
         let text = "the cat and the dog";
         let (words, audio_samples) = real_timings(text);

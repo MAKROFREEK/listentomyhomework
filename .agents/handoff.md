@@ -1,19 +1,24 @@
 # Handoff: reading, chapters, keymaps, cache, playback, and speech seams
 
-**Date:** 2026-12-22
+**Date:** 2026-12-28
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** GitHub issues #30 (Pronunciation reload voice), #31
-(best-effort G2P fallback for unknown names), and #32 (PDF word-splitting
-pronunciation fix for `was` and j-words) are resolved after the user's
-release-build manual passes. #30 is in `4f3bc84` on
-`feat/30-pronunciation-reload`; #31 is in `69b6158` and `51827db` on
-`feat/31-g2p-fallback`; #32 is in `4d4b0bb` on `fix/32-pronunciation-words`.
-Manual scripts: `.agents/docs/manual-pronunciation.md`, the fallback fixture
+**Next focus:** GitHub issues #33 (abbreviation pauses + curly possessive joins)
+and #34 (context-aware heteronyms) are tracked. #33 is resolved after the
+user's release-build manual pass; its manual script is
+`.agents/docs/manual-context-pronunciation.md` and fixture is
+`tests/fixtures/pronunciation/context-edge-cases.txt`. #35 (Vim count prefix
+for PDF page jumps) is the next implementation ticket. Earlier #30, #31, and
+#32 are resolved after release-build manual passes; #30 is in `4f3bc84` on
+`feat/30-pronunciation-reload`, #31 in `69b6158` and `51827db` on
+`feat/31-g2p-fallback`, and #32 in `4d4b0bb` on
+`fix/32-pronunciation-words`. Manual scripts:
+`.agents/docs/manual-pronunciation.md`, the fallback fixture
 `tests/fixtures/manual-pronunciation-fallback.txt`, and the PDF fixture
 `tests/fixtures/pdf/pronunciation.pdf`.
 Remaining open GitHub issues: #21 (phase timings for model load and first
-audio), #27 (macOS best-effort artifact), and #28 (Windows best-effort
-artifact). Older ticket notes below are historical; ticket 68's cold-audio
+audio), #27 (macOS best-effort artifact), #28 (Windows best-effort
+artifact), #34 (context-aware heteronyms), and #35 (PDF page-number count
+jumps). Older ticket notes below are historical; ticket 68's cold-audio
 measurement was accepted and closed earlier.
 
 ## Human testing and remote access
@@ -31,6 +36,13 @@ exact commands, fixture path, steps, and values to record. Do not report a
 manual or interactive check as passed unless the user reports the result.
 
 ## State
+
+GitHub #33 is resolved after the user's release-build manual pass:
+abbreviation-aware TTS sentence splitting keeps titles/initials/`St.`/`Mt.`
+from ending blocks, `SEGMENTATION_VERSION` is 5, and G2P normalizes curly
+apostrophes plus trailing plural-possessive apostrophes so `Smee’s` stays one
+timed word. Fixture: `tests/fixtures/pronunciation/context-edge-cases.txt`;
+manual script: `.agents/docs/manual-context-pronunciation.md`.
 
 Ticket 45 is resolved in `c57020d` with the PDFium reuse fix `cae7171`, ticket 46 in `3dc2261`, ticket 47 in `1896970`, ticket 07 in `077b20f`, ticket 08 in `0c60bda`, ticket 09 in `da6f031`, ticket 48 in `eaf3fa7`, ticket 04 in `a33f7fe`, ticket 54 in `51bcdc9`, and ticket 57 in `effdacc`. Tickets 01, 02, 03, 05, 07–09, 16–48, 54, 57, 60, 61, and 69 are resolved. Tickets 49, 50, 53, 55, 56, 58, 59, 64, 66, and 67 are resolved after the user's 2026-12-05 manual run: EPUB read-aloud, chapter navigation, bookmarks, highlight settings, playback settings, re-link, error states, cursor follow, the reference layout, and all five ticket 67 checks passed. Ticket 67's implementation is `505d247`, so tickets 62 and 63 are unblocked.
 Tickets 51 and 52 are resolved. Ticket 52's `n`/`N` navigation was fixed in `01fae7d` and confirmed. Ticket 51's drag selection passed; `Ctrl+C` needed both the `Event::Copy` path in `01fae7d` and eframe's `clipboard` feature in `80bfb47`, which was missing and kept copies in an in-process buffer. The user confirmed external paste works on 2026-12-05.
@@ -189,6 +201,7 @@ settings table.
 42. `.agents/docs/manual-reading-flow.md` — wheel override, `c` sidebar, remap, and chapter jump from ticket 71.
 43. `.agents/docs/manual-rendering-fidelity.md` — content zoom, PDF raster fidelity, highlight bands, and dark themes from ticket 72.
 44. `.agents/docs/manual-threads.md` — machine-scaled inference threads from ticket 73.
+45. `.agents/docs/manual-context-pronunciation.md` — abbreviation pauses and curly possessive joins from GitHub #33.
 
 ## Completed ticket: scanned and mixed PDF states
 

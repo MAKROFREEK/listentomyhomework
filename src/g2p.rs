@@ -241,6 +241,7 @@ fn capitalized(name: &str) -> Option<String> {
 impl G2p for EnglishG2p {
     fn tokenize(&self, text: &str) -> Result<Tokenized, G2pError> {
         let text = strip_bracketed_citations(text);
+        let text = normalize_apostrophes(&text);
         if text.trim().is_empty() {
             return Err(G2pError::EmptyText);
         }
@@ -276,6 +277,43 @@ pub fn token_id(symbol: char) -> Option<i64> {
 /// are dropped; the model only receives ids it knows.
 pub fn phoneme_tokens(phonemes: &str) -> Vec<i64> {
     phonemes.chars().filter_map(token_id).collect()
+}
+
+/// Normalizes curly single quotes to ASCII apostrophes so misaki and the
+/// fallback treat curly possessives and contractions like their straight forms.
+/// Drops a trailing plural-possessive apostrophe (`James'`, `dogs'`) so it is
+/// not spoken as a stray quote phoneme.
+fn normalize_apostrophes(text: &str) -> Cow<'_, str> {
+    let mut characters: Vec<char> = text
+        .chars()
+        .map(|character| match character {
+            '’' | '‘' => '\'',
+            other => other,
+        })
+        .collect();
+    let had_curly = text.contains(['’', '‘']);
+
+    let mut normalized = Vec::with_capacity(characters.len());
+    let mut removed_apostrophe = false;
+    for index in 0..characters.len() {
+        let character = characters[index];
+        if character == '\''
+            && matches!(normalized.last(), Some('s' | 'S'))
+            && characters
+                .get(index + 1)
+                .is_none_or(|next| !next.is_alphabetic())
+        {
+            removed_apostrophe = true;
+            continue;
+        }
+        normalized.push(character);
+    }
+    characters = normalized;
+
+    if !had_curly && !removed_apostrophe {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(characters.into_iter().collect())
 }
 
 /// Drops square-bracketed citations such as `[1]` and `[citation needed]`.
@@ -614,6 +652,68 @@ mod tests {
         assert_eq!(g2p.phonemes("Mozart").unwrap(), "mˈOtsɑɹt");
         assert_eq!(g2p.phonemes("Amadeus").unwrap(), "æmˈædiəs");
         assert_eq!(g2p.phonemes("qzxwv").unwrap(), "kjˌuzˌiˈɛksdˌʌbəljˌuvˈi");
+    }
+
+    #[test]
+    fn curly_apostrophes_match_straight_apostrophes() {
+        let g2p = EnglishG2p::new();
+        for (curly, straight) in [
+            ("Smee’s", "Smee's"),
+            ("it’s", "it's"),
+            ("don’t", "don't"),
+            ("James’s", "James's"),
+            ("James’", "James'"),
+            ("O’Neil", "O'Neil"),
+        ] {
+            assert_eq!(
+                g2p.tokenize(curly).unwrap(),
+                g2p.tokenize(straight).unwrap(),
+                "{curly} diverged from {straight}"
+            );
+        }
+    }
+
+    #[test]
+    fn curly_possessive_stays_one_timed_token() {
+        let tokenized = EnglishG2p::new().tokenize("Mr. Smee’s coat hung.").unwrap();
+
+        assert_eq!(tokenized.phonemes, "mˈɪstəɹ smˈiz kˈOt hˈʌŋ.");
+        let smee = tokenized
+            .tokens
+            .iter()
+            .find(|token| token.text == "Smee's")
+            .expect("possessive token");
+        assert_eq!(smee.phonemes, "smˈiz");
+        assert!(!tokenized.tokens.iter().any(|token| token.text == "s"));
+    }
+
+    #[test]
+    fn context_fixture_phonemizes_edge_cases() {
+        let fixture = include_str!("../tests/fixtures/pronunciation/context-edge-cases.txt");
+        let g2p = EnglishG2p::new();
+
+        for line in fixture.lines().filter(|line| !line.trim().is_empty()) {
+            let tokenized = g2p.tokenize(line).unwrap();
+            for symbol in tokenized.phonemes.chars() {
+                assert!(
+                    token_id(symbol).is_some(),
+                    "{line} produced unsupported symbol {symbol:?}"
+                );
+            }
+            assert!(
+                !tokenized
+                    .tokens
+                    .iter()
+                    .any(|token| token.phonemes.contains('”')),
+                "{line} produced a stray curly quote phoneme: {:?}",
+                tokenized.tokens
+            );
+        }
+
+        assert_eq!(
+            g2p.phonemes("Mr. Smee’s coat hung by the door.").unwrap(),
+            "mˈɪstəɹ smˈiz kˈOt hˈʌŋ bI ðə dˈɔɹ."
+        );
     }
 
     #[test]
