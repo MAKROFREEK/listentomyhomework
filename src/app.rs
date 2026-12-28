@@ -1484,7 +1484,14 @@ impl ReaderApp {
                     .corner_radius(6.0)
                     .inner_margin(egui::Margin::symmetric(10, 5))
                     .show(ui, |ui| {
-                        ui.label(egui::RichText::new(text).monospace().color(CHROME_TEXT));
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(text).monospace().color(CHROME_TEXT),
+                                )
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                            );
+                        });
                     });
             });
     }
