@@ -49,3 +49,8 @@ Open a multi-page PDF (at least 12 pages). For scanned/blank checks use
 - Invalid or non-PDF counts show a status and stay put; status auto-clears.
 - Scanned/blank target pages display and update the counter exactly.
 - Audio-follow is suspended; playback is not paused by the jump.
+
+## Result
+
+- 2026-12-28: User reported all manual checks passed on release build after the
+  horizontal count-strip fix `d5cc277`.
