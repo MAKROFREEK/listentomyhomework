@@ -37,7 +37,7 @@ manual or interactive check as passed unless the user reports the result.
 
 ## State
 
-GitHub #33 is resolved after the user's release-build manual pass:
+GitHub #33 is resolved in `c7f4b3d` after the user's release-build manual pass:
 abbreviation-aware TTS sentence splitting keeps titles/initials/`St.`/`Mt.`
 from ending blocks, `SEGMENTATION_VERSION` is 5, and G2P normalizes curly
 apostrophes plus trailing plural-possessive apostrophes so `Smee’s` stays one
