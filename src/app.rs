@@ -86,6 +86,28 @@ enum ScrollRequest {
     Bottom,
 }
 
+fn digit_from_key(key: egui::Key) -> Option<char> {
+    match key {
+        egui::Key::Num0 => Some('0'),
+        egui::Key::Num1 => Some('1'),
+        egui::Key::Num2 => Some('2'),
+        egui::Key::Num3 => Some('3'),
+        egui::Key::Num4 => Some('4'),
+        egui::Key::Num5 => Some('5'),
+        egui::Key::Num6 => Some('6'),
+        egui::Key::Num7 => Some('7'),
+        egui::Key::Num8 => Some('8'),
+        egui::Key::Num9 => Some('9'),
+        _ => None,
+    }
+}
+
+fn page_scroll_offset(offsets: &[f32], page: usize) -> Option<f32> {
+    offsets
+        .get(page)
+        .map(|&top| (top + READING_PADDING + PAGE_PADDING_Y).max(0.0))
+}
+
 #[derive(Clone, Copy)]
 struct PageStyle {
     fill: egui::Color32,
@@ -524,6 +546,10 @@ pub struct ReaderApp {
     relink_error: Option<String>,
     error: Option<String>,
     notice: Option<String>,
+    pending_count: String,
+    count_notice: Option<String>,
+    pdf_reveal_page: Option<usize>,
+    pdf_page_override: Option<usize>,
     startup: Option<Instant>,
     startup_logged: bool,
     perf: Option<PerfRun>,
@@ -600,6 +626,10 @@ impl Default for ReaderApp {
             relink_error: None,
             error: None,
             notice: None,
+            pending_count: String::new(),
+            count_notice: None,
+            pdf_reveal_page: None,
+            pdf_page_override: None,
             startup: None,
             startup_logged: false,
             perf: None,
@@ -1020,6 +1050,8 @@ impl ReaderApp {
         self.follow_suspended = false;
         self.audio_follow = false;
         self.reveal = None;
+        self.pdf_reveal_page = None;
+        self.pdf_page_override = None;
         self.reading.set_cursor(paragraph, resolution.word);
         self.show_bookmarks = false;
 
@@ -1179,6 +1211,8 @@ impl ReaderApp {
         let Some(search_match) = self.search.matches().get(index).cloned() else {
             return;
         };
+        self.pdf_reveal_page = None;
+        self.pdf_page_override = None;
         let word = self
             .current
             .as_ref()
@@ -1366,6 +1400,95 @@ impl ReaderApp {
         self.loading_document.is_active() || self.pending_pdf.is_some()
     }
 
+    fn has_readable_document(&self) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|open| open.content.is_some())
+    }
+
+    /// Captures Vim-style count digits before normal shortcut dispatch. Returns
+    /// true when the frame's keys were consumed by count input or its cancel.
+    fn handle_count_keys(&mut self, ctx: &egui::Context) -> bool {
+        let events = ctx.input(|input| input.events.clone());
+        if self.count_notice.is_some()
+            && events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key { pressed: true, .. }
+                        | egui::Event::PointerButton { pressed: true, .. }
+                        | egui::Event::MouseWheel { .. }
+                )
+            })
+        {
+            self.count_notice = None;
+        }
+        if !self.reader_keys_active(ctx) || self.file_load_active() || !self.has_readable_document()
+        {
+            return false;
+        }
+        let go_pressed = self.keymap.action_pressed(ctx, Action::FirstParagraph)
+            || self.keymap.action_pressed(ctx, Action::LastParagraph);
+        self.apply_count_events(&events, go_pressed)
+    }
+
+    fn apply_count_events(&mut self, events: &[egui::Event], go_pressed: bool) -> bool {
+        let mut consumed = false;
+        for event in events {
+            let egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            let plain = !modifiers.ctrl && !modifiers.command && !modifiers.alt && !modifiers.shift;
+            if plain && let Some(digit) = digit_from_key(*key) {
+                if !self.pending_count.is_empty() || digit != '0' {
+                    self.pending_count.push(digit);
+                    self.count_notice = None;
+                    consumed = true;
+                }
+            } else if *key == egui::Key::Escape && !self.pending_count.is_empty() {
+                self.pending_count.clear();
+                consumed = true;
+            } else if !self.pending_count.is_empty() && !go_pressed {
+                self.pending_count.clear();
+            }
+        }
+        consumed
+    }
+
+    fn count_strip(&self, ctx: &egui::Context) {
+        let text = if !self.pending_count.is_empty() {
+            self.pending_count.clone()
+        } else if let Some(notice) = &self.count_notice {
+            notice.clone()
+        } else {
+            return;
+        };
+        let screen = ctx.content_rect();
+        let bottom = screen.bottom() - TRANSPORT_HEIGHT - SEARCH_STRIP_GAP;
+        let pos = egui::pos2(screen.left() + SEARCH_STRIP_MARGIN, bottom - 32.0);
+        egui::Area::new(egui::Id::unique("count_strip"))
+            .fixed_pos(pos)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(CHROME)
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        egui::Color32::from_rgb(0x3a, 0x3a, 0x3a),
+                    ))
+                    .corner_radius(6.0)
+                    .inner_margin(egui::Margin::symmetric(10, 5))
+                    .show(ui, |ui| {
+                        ui.label(egui::RichText::new(text).monospace().color(CHROME_TEXT));
+                    });
+            });
+    }
+
     /// True when the copy action fired this frame.
     ///
     /// egui-winit turns the default `Ctrl+C` into `Event::Copy` instead of a
@@ -1486,6 +1609,10 @@ impl ReaderApp {
         self.cancel_open_work();
         self.error = None;
         self.notice = None;
+        self.pending_count.clear();
+        self.count_notice = None;
+        self.pdf_reveal_page = None;
+        self.pdf_page_override = None;
         self.relink = None;
         self.relink_error = None;
     }
@@ -1527,6 +1654,10 @@ impl ReaderApp {
         self.selection = None;
         self.search.clear();
         self.show_bookmarks = false;
+        self.pending_count.clear();
+        self.count_notice = None;
+        self.pdf_reveal_page = None;
+        self.pdf_page_override = None;
         let count = content
             .as_ref()
             .map_or(0, |document| document.paragraphs().len());
@@ -1657,7 +1788,75 @@ impl ReaderApp {
         self.follow_suspended = false;
         self.audio_follow = false;
         self.reveal = None;
+        self.pdf_reveal_page = None;
+        self.pdf_page_override = None;
         self.show_chapters = false;
+    }
+
+    fn jump_to_pdf_page(&mut self, requested: usize) {
+        enum PageJump {
+            NotPdf,
+            OutOfRange { total: usize },
+            Failed(String),
+            Jumped(Option<usize>),
+        }
+
+        let outcome = match self
+            .current
+            .as_mut()
+            .and_then(|open| open.content.as_mut())
+            .and_then(|document| document.pdf_view_mut())
+        {
+            None => PageJump::NotPdf,
+            Some(pdf) => {
+                let total = pdf.page_count();
+                if requested == 0 || requested > total {
+                    PageJump::OutOfRange { total }
+                } else {
+                    let index = requested - 1;
+                    match pdf.ensure_through(index) {
+                        Err(error) => PageJump::Failed(error.to_string()),
+                        Ok(()) => {
+                            let paragraph = pdf
+                                .pages()
+                                .get(index)
+                                .and_then(|page| {
+                                    page.paragraphs.first().map(|paragraph| paragraph.paragraph)
+                                })
+                                .or_else(|| {
+                                    pdf.pages().iter().skip(index + 1).find_map(|page| {
+                                        page.paragraphs.first().map(|paragraph| paragraph.paragraph)
+                                    })
+                                });
+                            PageJump::Jumped(paragraph)
+                        }
+                    }
+                }
+            }
+        };
+
+        match outcome {
+            PageJump::NotPdf => {
+                self.count_notice = Some("Page numbers are PDF-only.".to_owned());
+            }
+            PageJump::OutOfRange { total } => {
+                self.count_notice = Some(format!("Page {requested} is out of range (1-{total})."));
+            }
+            PageJump::Failed(error) => self.error = Some(error),
+            PageJump::Jumped(paragraph) => {
+                if let Some(paragraph) = paragraph {
+                    self.reading.set_cursor(paragraph, None);
+                }
+                self.pdf_reveal_page = Some(requested - 1);
+                self.pdf_page_override = Some(requested - 1);
+                self.follow_direction = 0;
+                self.follow_suspended = true;
+                self.audio_follow = false;
+                self.reveal = None;
+                self.selection = None;
+                self.count_notice = None;
+            }
+        }
     }
 
     fn player_load_pending(&self) -> bool {
@@ -2408,8 +2607,9 @@ impl ReaderApp {
                                     ui.add_space(8.0);
                                     ui.label(
                                         "Move with j and k for paragraphs, w and b for words, \
-                                         g and G for the start and end. Use the mouse wheel or \
-                                         the scrollbar to scroll.",
+                                         g and G for the start and end. In a PDF, type a page \
+                                         number before g or G to jump to that page. Use the \
+                                         mouse wheel or the scrollbar to scroll.",
                                     );
                                     ui.add_space(8.0);
                                     ui.label(
@@ -3718,6 +3918,7 @@ impl ReaderApp {
         let dark = self.reading.is_dark();
         let style = page_style(dark);
         let viewport_height = ui.available_height();
+        let reveal_page = self.pdf_reveal_page.take();
         let last_page = {
             let Some(pdf) = self
                 .current
@@ -3728,9 +3929,16 @@ impl ReaderApp {
                 return;
             };
             let pages = pdf.pages();
+            let reveal_page = reveal_page.filter(|&page| page < pages.len());
             let page_heights = pdf_page_heights(pages, page_width);
             let offsets = page_offsets(&page_heights);
-            match &scroll_request {
+            if let Some(page) = reveal_page
+                && scroll_request.is_none()
+                && let Some(offset) = page_scroll_offset(&offsets, page)
+            {
+                scroll_request = Some(ScrollRequest::Offset(offset));
+            }
+            reveal_page.unwrap_or_else(|| match &scroll_request {
                 Some(ScrollRequest::Bottom) => pages.len().saturating_sub(1),
                 Some(ScrollRequest::Offset(offset)) => {
                     last_visible_paragraph(&offsets, *offset + viewport_height + 200.0, pages.len())
@@ -3742,7 +3950,7 @@ impl ReaderApp {
                     pages.len(),
                 )
                 .saturating_sub(1),
-            }
+            })
         };
         let extraction = self
             .current
@@ -3791,6 +3999,7 @@ impl ReaderApp {
             self.audio_follow = false;
             self.follow_suspended = true;
             self.reveal = None;
+            self.pdf_page_override = None;
         }
         if self.audio_follow
             && let Some(position) = highlight.as_ref()
@@ -4187,11 +4396,23 @@ impl ReaderApp {
         true
     }
 
-    fn handle_reading_input(&mut self, ui: &egui::Ui, count: usize) -> Option<ScrollRequest> {
+    fn handle_reading_input(
+        &mut self,
+        ui: &egui::Ui,
+        paragraph_count: usize,
+    ) -> Option<ScrollRequest> {
         if !self.document_input_active(ui.ctx()) {
             return None;
         }
         let input = ReadingInput::read(ui.ctx(), &self.keymap, true);
+        if (input.first || input.last) && !self.pending_count.is_empty() {
+            let digits = std::mem::take(&mut self.pending_count);
+            match digits.parse::<usize>() {
+                Ok(page) => self.jump_to_pdf_page(page),
+                Err(_) => self.count_notice = Some("Invalid page number.".to_owned()),
+            }
+            return None;
+        }
         if input.next
             || input.previous
             || input.previous_chapter
@@ -4207,18 +4428,20 @@ impl ReaderApp {
             self.follow_suspended = false;
             self.audio_follow = false;
             self.reveal = None;
+            self.pdf_reveal_page = None;
+            self.pdf_page_override = None;
         }
         let page_height = ui.available_height();
         if input.next {
             let before = self.reading.browse_cursor();
-            self.reading.move_browse_cursor(1, count);
+            self.reading.move_browse_cursor(1, paragraph_count);
             if self.reading.browse_cursor() != before {
                 self.follow_direction = 1;
             }
         }
         if input.previous {
             let before = self.reading.browse_cursor();
-            self.reading.move_browse_cursor(-1, count);
+            self.reading.move_browse_cursor(-1, paragraph_count);
             if self.reading.browse_cursor() != before {
                 self.follow_direction = -1;
             }
@@ -4262,11 +4485,11 @@ impl ReaderApp {
         }
 
         if input.first {
-            self.reading.move_to_first(count);
+            self.reading.move_to_first(paragraph_count);
             return Some(ScrollRequest::Offset(0.0));
         }
         if input.last {
-            self.reading.move_to_last(count);
+            self.reading.move_to_last(paragraph_count);
             return Some(ScrollRequest::Bottom);
         }
 
@@ -5989,9 +6212,13 @@ impl ReaderApp {
             return None;
         }
         let page = self
-            .reading
-            .browse_cursor()
-            .and_then(|paragraph| pdf.page_of_paragraph(paragraph))
+            .pdf_page_override
+            .filter(|&page| page < total)
+            .or_else(|| {
+                self.reading
+                    .browse_cursor()
+                    .and_then(|paragraph| pdf.page_of_paragraph(paragraph))
+            })
             .unwrap_or(0);
         Some((page + 1, total))
     }
@@ -6156,6 +6383,7 @@ impl eframe::App for ReaderApp {
         }
         if self.search.is_open() {
             self.keys_blocked = true;
+            self.pending_count.clear();
         }
 
         let perf_action = self.perf.as_mut().map(PerfRun::begin_frame);
@@ -6187,6 +6415,9 @@ impl eframe::App for ReaderApp {
         }
 
         self.poll_background_loads(&ctx);
+        if self.handle_count_keys(&ctx) {
+            self.keys_blocked = true;
+        }
 
         let poll = self.player.as_mut().map(PlaybackPlayer::poll);
         match poll {
@@ -6206,6 +6437,8 @@ impl eframe::App for ReaderApp {
             } else {
                 self.reading.clear_cursor();
                 self.audio_follow = false;
+                self.pdf_reveal_page = None;
+                self.pdf_page_override = None;
             }
             self.selection = None;
         }
@@ -6408,6 +6641,9 @@ impl eframe::App for ReaderApp {
         if self.search.is_open() {
             self.search_strip(&ctx);
         }
+        if !self.pending_count.is_empty() || self.count_notice.is_some() {
+            self.count_strip(&ctx);
+        }
         if self.show_bookmarks {
             self.bookmark_overlay(&ctx);
         }
@@ -6595,6 +6831,105 @@ fn megabytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pdf::{PdfBox, PdfChar, PdfPage};
+
+    struct TestTextDocument(Vec<String>);
+
+    impl Document for TestTextDocument {
+        fn paragraphs(&self) -> &[String] {
+            &self.0
+        }
+    }
+
+    fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    fn test_record(format: Format) -> DocumentRecord {
+        DocumentRecord {
+            id: 0,
+            path: String::new(),
+            content_hash: String::new(),
+            format,
+            title: String::new(),
+            added_at: 0,
+        }
+    }
+
+    fn pdf_test_page(lines: &[&str]) -> PdfPage {
+        let font_size = 12.0;
+        let mut chars = Vec::new();
+        for (row, text) in lines.iter().enumerate() {
+            let baseline = 700.0 - row as f32 * 18.0;
+            let mut x = 72.0;
+            for character in text.chars() {
+                chars.push(PdfChar {
+                    text: character,
+                    bounds: PdfBox {
+                        left: x,
+                        bottom: baseline,
+                        right: x + 6.0,
+                        top: baseline + font_size,
+                    },
+                    origin_x: x,
+                    origin_y: baseline,
+                    font_size,
+                    rotation_degrees: 0.0,
+                });
+                x += 6.0;
+            }
+        }
+        PdfPage {
+            text: lines.join("\n"),
+            chars,
+            width: 612.0,
+            height: 792.0,
+            structure_order: None,
+        }
+    }
+
+    fn pdf_blank_page() -> PdfPage {
+        PdfPage {
+            text: String::new(),
+            chars: Vec::new(),
+            width: 612.0,
+            height: 792.0,
+            structure_order: None,
+        }
+    }
+
+    fn pdf_test_app(pages: &[PdfPage]) -> ReaderApp {
+        let pdf = PdfReaderDocument::from_pages(pages).expect("pdf test document");
+        let count = pdf.paragraphs().len();
+        let mut app = ReaderApp {
+            current: Some(OpenDocument {
+                record: test_record(Format::Pdf),
+                content: Some(Box::new(pdf)),
+            }),
+            ..ReaderApp::default()
+        };
+        app.reading.open(count);
+        app
+    }
+
+    fn text_test_app(paragraphs: Vec<String>) -> ReaderApp {
+        let count = paragraphs.len();
+        let mut app = ReaderApp {
+            current: Some(OpenDocument {
+                record: test_record(Format::Txt),
+                content: Some(Box::new(TestTextDocument(paragraphs))),
+            }),
+            ..ReaderApp::default()
+        };
+        app.reading.open(count);
+        app
+    }
 
     #[test]
     fn speaker_click_mutes_and_restores_the_last_level() {
@@ -6929,6 +7264,154 @@ mod tests {
 
         press(egui::Key::G, egui::Modifiers::NONE, false);
         press(egui::Key::G, egui::Modifiers::SHIFT, true);
+    }
+
+    #[test]
+    fn count_digits_follow_vim_prefix_rules() {
+        let mut app = ReaderApp::default();
+        let none = egui::Modifiers::NONE;
+
+        assert!(!app.apply_count_events(&[key_event(egui::Key::Num0, none)], false));
+        assert!(app.pending_count.is_empty());
+
+        assert!(app.apply_count_events(&[key_event(egui::Key::Num1, none)], false));
+        assert_eq!(app.pending_count, "1");
+        assert!(app.apply_count_events(&[key_event(egui::Key::Num0, none)], false));
+        assert_eq!(app.pending_count, "10");
+        assert!(app.apply_count_events(
+            &[
+                key_event(egui::Key::Num2, none),
+                key_event(egui::Key::Num3, none)
+            ],
+            false
+        ));
+        assert_eq!(app.pending_count, "1023");
+
+        assert!(app.apply_count_events(&[key_event(egui::Key::Escape, none)], false));
+        assert!(app.pending_count.is_empty());
+        assert!(!app.apply_count_events(&[key_event(egui::Key::Escape, none)], false));
+
+        assert!(app.apply_count_events(&[key_event(egui::Key::Num2, none)], false));
+        assert!(!app.apply_count_events(&[key_event(egui::Key::J, none)], false));
+        assert!(app.pending_count.is_empty());
+
+        assert!(app.apply_count_events(&[key_event(egui::Key::Num2, none)], false));
+        assert!(!app.apply_count_events(&[key_event(egui::Key::Y, none)], true));
+        assert_eq!(app.pending_count, "2");
+    }
+
+    #[test]
+    fn count_go_jumps_to_pdf_page_and_updates_counter() {
+        let mut app = pdf_test_app(&[
+            pdf_test_page(&["First page."]),
+            pdf_blank_page(),
+            pdf_test_page(&["Third page."]),
+        ]);
+        app.pending_count = "2".to_owned();
+        app.audio_follow = true;
+        let ctx = egui::Context::default();
+        let mut request = None;
+
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![key_event(egui::Key::G, egui::Modifiers::NONE)],
+                ..Default::default()
+            },
+            |ui| request = app.handle_reading_input(ui, 2),
+        );
+        output.textures_delta.clear();
+
+        assert!(request.is_none());
+        assert!(app.pending_count.is_empty());
+        assert_eq!(app.pdf_reveal_page, Some(1));
+        assert_eq!(app.pdf_page_override, Some(1));
+        assert_eq!(app.pdf_page_counter(), Some((2, 3)));
+        assert_eq!(app.reading.browse_cursor(), Some(1));
+        assert!(!app.audio_follow);
+        assert!(app.follow_suspended);
+    }
+
+    #[test]
+    fn remapped_go_action_accepts_count_and_out_of_range_stays_put() {
+        let mut app = pdf_test_app(&[
+            pdf_test_page(&["First page."]),
+            pdf_blank_page(),
+            pdf_test_page(&["Third page."]),
+        ]);
+        app.keymap
+            .bind(Action::LastParagraph, Binding::plain(egui::Key::Y))
+            .unwrap();
+        app.pending_count = "3".to_owned();
+        let ctx = egui::Context::default();
+
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![key_event(egui::Key::Y, egui::Modifiers::NONE)],
+                ..Default::default()
+            },
+            |ui| {
+                let _ = app.handle_reading_input(ui, 2);
+            },
+        );
+        output.textures_delta.clear();
+        assert_eq!(app.pdf_page_override, Some(2));
+        assert_eq!(app.pdf_page_counter(), Some((3, 3)));
+        assert_eq!(app.reading.browse_cursor(), Some(1));
+
+        app.pending_count = "9".to_owned();
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![key_event(egui::Key::Y, egui::Modifiers::NONE)],
+                ..Default::default()
+            },
+            |ui| {
+                let _ = app.handle_reading_input(ui, 2);
+            },
+        );
+        output.textures_delta.clear();
+        assert_eq!(
+            app.count_notice.as_deref(),
+            Some("Page 9 is out of range (1-3).")
+        );
+        assert_eq!(app.reading.browse_cursor(), Some(1));
+    }
+
+    #[test]
+    fn count_go_on_non_pdf_stays_put_and_reports_pdf_only() {
+        let mut app = text_test_app(vec!["One.".to_owned(), "Two.".to_owned()]);
+        app.pending_count = "2".to_owned();
+        app.audio_follow = true;
+        let ctx = egui::Context::default();
+
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![key_event(egui::Key::G, egui::Modifiers::NONE)],
+                ..Default::default()
+            },
+            |ui| {
+                let _ = app.handle_reading_input(ui, 2);
+            },
+        );
+        output.textures_delta.clear();
+
+        assert_eq!(
+            app.count_notice.as_deref(),
+            Some("Page numbers are PDF-only.")
+        );
+        assert_eq!(app.reading.browse_cursor(), Some(0));
+        assert!(app.audio_follow);
+        assert!(app.pending_count.is_empty());
+    }
+
+    #[test]
+    fn page_scroll_offset_targets_the_page_top() {
+        let offsets = [0.0, 500.0];
+        assert_eq!(
+            page_scroll_offset(&offsets, 1),
+            Some(500.0 + READING_PADDING + PAGE_PADDING_Y)
+        );
+        assert_eq!(page_scroll_offset(&offsets, 2), None);
     }
 
     #[test]
