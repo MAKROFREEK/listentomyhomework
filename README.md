@@ -1,4 +1,4 @@
-# ListenToMyHomework
+# listentomyhomework
 
 **A read-aloud reader for PDF, EPUB, Markdown, and plain text.**
 Built in Rust, it speaks with Kokoro-82M on your CPU and highlights the words as
@@ -6,8 +6,8 @@ they play.
 
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)
 ![Rust](https://img.shields.io/badge/rust-1.99.1-orange)
-![Version](https://img.shields.io/badge/version-0.1.0-green)
-![Platform](https://img.shields.io/badge/platform-linux%20x86__64-lightgrey)
+![Version](https://img.shields.io/badge/version-0.2.0-green)
+![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macOS%20arm64%20%7C%20Windows%20x86__64-lightgrey)
 
 [Why](#why) · [Features](#features) · [Screenshots and demo](#screenshots-and-demo) · [How it works](#how-it-works) · [Performance](#performance) · [Storage](#storage) · [Installation](#installation) · [Package a Linux release](#package-a-linux-release) · [Keybindings](#keybindings) · [Development](#development) · [Status](#status) · [License](#license)
 
@@ -23,7 +23,7 @@ way when you want to drive.
 ## Features
 
 - **Four formats.** PDF, EPUB 2/3, Markdown, and plain text; scanned PDF pages
-  render as images (no reading support).
+  render as images (no reading support, nor is it planned).
 - **Local read-aloud.** Kokoro-82M runs on the CPU through ONNX Runtime. The
   spoken paragraph and word are highlighted as audio is consumed, and clicking a
   passage jumps there. No cloud, no account, no network after the model download.
@@ -110,12 +110,13 @@ with `LISTENTOMYHOMEWORK_DATA_DIR`.
 
 #### From a release tarball (recommended)
 
-Download `listentomyhomework-<version>-linux-x86_64.tar.gz`
+Download `listentomyhomework-<version>-linux-x86_64.tar.gz` and its `.sha256`
 from [Releases](https://github.com/MAKROFREEK/listentomyhomework/releases), then:
 
 ```sh
+sha256sum -c listentomyhomework-*.tar.gz.sha256
 tar -xzf listentomyhomework-*.tar.gz
-./listentomyhomework
+./listentomyhomework-*/listentomyhomework
 ```
 
 The extraction directory holds the binary, `libpdfium.so` beside it, `LICENSE`,
@@ -261,7 +262,7 @@ Project notes, specs, and manual test scripts live in `.agents/`.
 
 ## Status
 
-Version 0.1.0, early but usable. Linux x86_64 is the supported target; the
+Version 0.2.0, early but usable. Linux x86_64 is the supported target; the
 macOS/Windows CI work is still open. Cold-audio latency is still measured and
 tuned, but it is no longer a release gate.
 
