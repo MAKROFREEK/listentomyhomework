@@ -1,10 +1,10 @@
 # Handoff: reading, chapters, keymaps, cache, playback, and speech seams
 
-**Date:** 2026-12-28
+**Date:** 2026-12-29
 **Repo:** `/home/jonesjc/Documents/Vault/1_projects/listentoyourhomework`
-**Next focus:** GitHub issues #33 (abbreviation pauses + curly possessive joins)
-and #34 (context-aware heteronyms) are tracked. #33 is resolved after the
-user's release-build manual pass; its manual script is
+**Next focus:** None currently. GitHub issue #33 (abbreviation pauses + curly
+possessive joins) is resolved after the user's release-build manual pass; its
+manual script is
 `.agents/docs/manual-context-pronunciation.md` and fixture is
 `tests/fixtures/pronunciation/context-edge-cases.txt`. #35 (Vim count prefix
 for PDF page jumps) is resolved in `5421123` plus horizontal count-strip fix
@@ -17,9 +17,12 @@ and #32 are resolved after release-build manual passes; #30 is in `4f3bc84` on
 `.agents/docs/manual-pronunciation.md`, the fallback fixture
 `tests/fixtures/manual-pronunciation-fallback.txt`, and the PDF fixture
 `tests/fixtures/pdf/pronunciation.pdf`.
-Remaining open GitHub issues: #21 (phase timings for model load and first
-audio), #27 (macOS best-effort artifact), #28 (Windows best-effort
-artifact), and #34 (context-aware heteronyms). Older ticket notes below are
+GitHub issues #21 (phase timings for model load and first audio) and #34
+(context-aware heteronyms) are closed as not planned on 2026-12-29, with no
+implementation. GitHub issue #37 (highlight hue swatch palette) is resolved in
+`0d02be3` after the user's manual pass. Remaining open GitHub issues: #27
+(macOS best-effort artifact) and #28 (Windows best-effort artifact). Older
+ticket notes below are
 historical; ticket 68's cold-audio
 measurement was accepted and closed earlier.
 
@@ -45,6 +48,14 @@ from ending blocks, `SEGMENTATION_VERSION` is 5, and G2P normalizes curly
 apostrophes plus trailing plural-possessive apostrophes so `Smee’s` stays one
 timed word. Fixture: `tests/fixtures/pronunciation/context-edge-cases.txt`;
 manual script: `.agents/docs/manual-context-pronunciation.md`.
+
+GitHub #37 is resolved in `0d02be3` after the user's manual pass. Settings >
+Highlights uses a ten-swatch hue palette (`pink`, `red`, `orange`, `yellow`,
+`lime`, `green`, `blue`, `indigo`, `purple`, `gray`) that derives paragraph,
+word, and cursor colours from one hue with fixed per-layer
+saturation/lightness; `gray` is neutral, `blue` is the default, opacity and
+theme-aware darkening stay, and legacy per-layer colours migrate by cursor hue.
+Manual script: `.agents/docs/manual-highlights.md`.
 
 GitHub #35 is resolved in `5421123` plus horizontal count-strip fix `d5cc277`
 on `feat/35-pdf-page-jump` after the user's release-build manual pass.
