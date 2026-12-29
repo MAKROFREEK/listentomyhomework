@@ -14,7 +14,7 @@ use crate::chapters::{Chapter, ChapterTarget};
 use crate::document::{self, Document};
 use crate::epub_blocks::{BlockKind, InlineSpan};
 use crate::epub_reader::{EpubBlock, EpubReaderDocument};
-use crate::highlights::{HighlightSettings, Rgb};
+use crate::highlights::{HighlightPalette, HighlightSettings};
 use crate::keymap::{Action, Binding, Capture, Keymap, capture_binding};
 use crate::library::{BookmarkRow, DocumentRecord, Format, Library};
 use crate::loading::Loading;
@@ -704,7 +704,7 @@ impl ReaderApp {
                         self.error = Some(format!("Cannot read settings: {error}"));
                     }
                 }
-                self.load_preferences(&library);
+                let migrate_highlight = self.load_preferences(&library);
                 self.library = Some(library);
                 if let Some(library) = self.library.as_ref() {
                     match library.keybinds() {
@@ -713,6 +713,9 @@ impl ReaderApp {
                             self.error = Some(format!("Cannot read keybindings: {error}"));
                         }
                     }
+                }
+                if migrate_highlight {
+                    self.save_preferences();
                 }
                 self.refresh_recents();
             }
@@ -729,7 +732,7 @@ impl ReaderApp {
         }
     }
 
-    fn load_preferences(&mut self, library: &Library) {
+    fn load_preferences(&mut self, library: &Library) -> bool {
         match library.setting(crate::library::VOICE_KEY) {
             Ok(Some(voice)) => {
                 if VoiceMix::parse(&voice).is_ok() {
@@ -782,6 +785,7 @@ impl ReaderApp {
         }
         let mut entries = Vec::new();
         for key in [
+            HighlightSettings::PALETTE_KEY,
             HighlightSettings::PARAGRAPH_KEY,
             HighlightSettings::WORD_KEY,
             HighlightSettings::CURSOR_KEY,
@@ -793,7 +797,19 @@ impl ReaderApp {
                 Err(error) => self.error = Some(format!("Cannot read settings: {error}")),
             }
         }
+        let has_palette = entries
+            .iter()
+            .any(|(key, _)| key == HighlightSettings::PALETTE_KEY);
+        let has_legacy = entries.iter().any(|(key, _)| {
+            matches!(
+                key.as_str(),
+                HighlightSettings::PARAGRAPH_KEY
+                    | HighlightSettings::WORD_KEY
+                    | HighlightSettings::CURSOR_KEY
+            )
+        });
         self.highlight = HighlightSettings::from_entries(&entries);
+        !has_palette && has_legacy
     }
 
     fn save_preferences(&mut self) {
@@ -2820,38 +2836,60 @@ impl ReaderApp {
                                     if ui
                                         .button("Reset to defaults")
                                         .on_hover_text(
-                                            "Restores the reference palette and full opacity.",
+                                            "Restores the blue palette and full opacity.",
                                         )
                                         .clicked()
                                     {
                                         highlight.reset();
                                         save_highlight = true;
                                     }
-                                    ui.horizontal(|ui| {
-                                        ui.label("Playback paragraph");
-                                        let mut color = highlight.paragraph.color32(1.0);
-                                        if ui.color_edit_button_srgba(&mut color).changed() {
-                                            highlight.paragraph =
-                                                Rgb::new(color.r(), color.g(), color.b());
-                                            save_highlight = true;
-                                        }
-                                    });
-                                    ui.horizontal(|ui| {
-                                        ui.label("Playback word");
-                                        let mut color = highlight.word.color32(1.0);
-                                        if ui.color_edit_button_srgba(&mut color).changed() {
-                                            highlight.word =
-                                                Rgb::new(color.r(), color.g(), color.b());
-                                            save_highlight = true;
-                                        }
-                                    });
-                                    ui.horizontal(|ui| {
-                                        ui.label("Browse cursor");
-                                        let mut color = highlight.cursor.color32(1.0);
-                                        if ui.color_edit_button_srgba(&mut color).changed() {
-                                            highlight.cursor =
-                                                Rgb::new(color.r(), color.g(), color.b());
-                                            save_highlight = true;
+                                    ui.label("Colour");
+                                    ui.horizontal_wrapped(|ui| {
+                                        for swatch in HighlightPalette::ALL {
+                                            let selected = highlight.palette == swatch;
+                                            let (rect, response) = ui.allocate_exact_size(
+                                                egui::vec2(28.0, 28.0),
+                                                egui::Sense::click(),
+                                            );
+                                            let response = response.on_hover_text(swatch.name());
+                                            response.widget_info(|| {
+                                                egui::WidgetInfo::selected(
+                                                    egui::Role::Button,
+                                                    true,
+                                                    selected,
+                                                    swatch.name(),
+                                                )
+                                            });
+                                            let fill = swatch.cursor().color32(1.0);
+                                            let selected_stroke = egui::Stroke::new(
+                                                2.0,
+                                                ui.visuals().strong_text_color(),
+                                            );
+                                            let hover_stroke = egui::Stroke::new(
+                                                1.0,
+                                                ui.visuals().weak_text_color(),
+                                            );
+                                            let painter = ui.painter();
+                                            painter.rect_filled(rect.shrink(3.0), 4.0, fill);
+                                            if selected {
+                                                painter.rect_stroke(
+                                                    rect.shrink(1.0),
+                                                    5.0,
+                                                    selected_stroke,
+                                                    egui::StrokeKind::Inside,
+                                                );
+                                            } else if response.hovered() {
+                                                painter.rect_stroke(
+                                                    rect.shrink(1.0),
+                                                    5.0,
+                                                    hover_stroke,
+                                                    egui::StrokeKind::Inside,
+                                                );
+                                            }
+                                            if response.clicked() {
+                                                highlight.palette = swatch;
+                                                save_highlight = true;
+                                            }
                                         }
                                     });
                                     let response = ui.add(
